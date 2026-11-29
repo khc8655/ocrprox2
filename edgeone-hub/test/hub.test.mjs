@@ -2025,6 +2025,7 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
             enabled: true,
             routing_strategy: 'sticky_failover',
             active_key: 'prov_alpha:alpha-k1',
+            routing_options: { affinity: 'turn', rate_limit_policy: 'last', first_byte_timeout_sec: 8 },
             candidates: [
               {
                 provider: 'prov_alpha',
@@ -2053,6 +2054,9 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
       await handleVaultManifestRequest(makeNodeReq('GET', '/api/vault/manifest', scoped.node_token), TEST_ENV, kv)
     ).json();
     assert.deepEqual(Object.keys(nodeMf.agent_models), ['m-in'], 'out-of-model-scope routes must not be listed');
+    assert.deepEqual(nodeMf.agent_models['m-in'].routing_options, {
+      affinity: 'turn', rate_limit_policy: 'last', first_byte_timeout_sec: 8,
+    });
     assert.deepEqual(
       nodeMf.agent_models['m-in'].candidates.map((c) => c.provider),
       ['prov_alpha', 'prov_beta'],
@@ -3242,4 +3246,24 @@ describe('15. Model catalog storage & admin API', () => {
       assert.equal(await kv.get(MODEL_CATALOG_KV_KEY), null);
     });
   });
+});
+
+test('Lite projects compatible protocols and excludes routes pinned to unavailable keys', () => {
+  const makeRoute = (keyLabel, fallback = false) => ({
+    enabled: true, allow_key_fallback: fallback, routing_strategy: 'ordered',
+    candidates: [{ provider: 'shared', key_label: keyLabel, enabled: true }],
+  });
+  const projected = projectConfigForNode(
+    { role: 'lite', scope: { providers: ['shared'], models: ['*'] } },
+    {
+      providers: { shared: { enabled: true, origin: 'vault', protocols: ['vertex_openai'],
+        api_keys: [{ label: 'ready', key: 'synthetic-key', enabled: true }] } },
+      agent_models: { ready: makeRoute('ready'), missing: makeRoute('missing'), fallback: makeRoute('missing', true) },
+      settings: { ocr_max_inflight: 10, kb_global_max_concurrency: 16 },
+    },
+    {},
+  );
+  assert.deepEqual(Object.keys(projected.agent_models).sort(), ['fallback', 'ready']);
+  assert.deepEqual(projected.providers.shared.protocols, ['vertex_openai']);
+  assert.equal(projected.settings.ocr_max_inflight, undefined);
 });

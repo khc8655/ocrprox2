@@ -222,6 +222,10 @@ func (m *CooldownManager) IsCooledDown(provider, model, keyID string) bool {
 	if until, ok := m.cooldowns[kmt]; ok && time.Now().Before(until) {
 		return true
 	}
+	// An empty model marks account-wide quota exhaustion (HTTP 402).
+	if time.Now().Before(m.cooldowns[KeyModelTarget(provider, keyID, "")]) {
+		return true
+	}
 
 	mt := ModelTarget(provider, model)
 	if until, ok := m.cooldowns[mt]; ok && time.Now().Before(until) {
@@ -242,6 +246,7 @@ func (m *CooldownManager) RemainingFor(provider, model, keyID string) time.Durat
 	for _, target := range []string{
 		KeyTarget(provider, keyID),
 		KeyModelTarget(provider, keyID, model),
+		KeyModelTarget(provider, keyID, ""),
 		ModelTarget(provider, model),
 	} {
 		if until, ok := m.cooldowns[target]; ok {
@@ -254,6 +259,26 @@ func (m *CooldownManager) RemainingFor(provider, model, keyID string) time.Durat
 		return longest.Round(time.Second)
 	}
 	return 0
+}
+
+func (m *CooldownManager) rateLimitRemaining(provider, model, keyID string) time.Duration {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	now := time.Now()
+	return max(0, m.cooldowns[KeyModelTarget(provider, keyID, model)].Sub(now),
+		m.cooldowns[KeyModelTarget(provider, keyID, "")].Sub(now))
+}
+
+// A timed-out attempt does not prove other credentials on this provider are slow.
+func (m *CooldownManager) applyAttemptTimeout(provider, keyID string, wait time.Duration) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	target := KeyTarget(provider, keyID)
+	deadline := time.Now().Add(wait)
+	if deadline.After(m.cooldowns[target]) {
+		m.cooldowns[target] = deadline
+	}
+	return int(wait.Seconds())
 }
 
 // ParseNextQuotaReset parses a daily reset time string (e.g. "00:00+08:00", "08:00", "08:00:00", "12:00-05:00")
@@ -303,7 +328,9 @@ func (m *CooldownManager) ApplyQuotaCooldown(provider, model, keyID, resetAt str
 	defer m.mu.Unlock()
 
 	target = KeyModelTarget(provider, keyID, model)
-	m.cooldowns[target] = nextReset
+	if nextReset.After(m.cooldowns[target]) {
+		m.cooldowns[target] = nextReset
+	}
 	appliedSec = int(nextReset.Sub(now).Seconds())
 	if m.banFile != "" && appliedSec >= 300 {
 		_ = m.saveBansLocked()
@@ -355,8 +382,11 @@ func (m *CooldownManager) ApplyCooldown(
 
 	case status == 429: // Rate limit is per Key/Model quota (RPM/TPM), NOT entire provider model!
 		target = KeyModelTarget(provider, keyID, model)
-		sec := int(durRateLimit.Seconds())
-		m.cooldowns[target] = now.Add(durRateLimit)
+		deadline := now.Add(durRateLimit)
+		if deadline.After(m.cooldowns[target]) {
+			m.cooldowns[target] = deadline
+		}
+		sec := int(m.cooldowns[target].Sub(now).Seconds())
 		if m.banFile != "" && sec >= 300 {
 			_ = m.saveBansLocked()
 		}

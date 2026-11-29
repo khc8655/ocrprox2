@@ -63,7 +63,6 @@
   --chart-output: #a5b4fc;
   --overview-bar-h: 136px;
   --overview-metric-number: 26px;
-  --access-label-w: 128px;
   --overview-log-min: 640px;
 
   /* 尺寸：控件高 / 紧凑控件高 / 控件圆角 / 容器圆角 / 弹框圆角 */
@@ -93,6 +92,7 @@
   --dialog-w-sm: 460px;
   --dialog-w: 640px;
   --dialog-w-wide: 820px;
+  --provider-card-min: 16rem;
 
   /* 列表行固定列宽（§2：各列全站对齐） */
   --row-extra-w: 160px;
@@ -1265,13 +1265,17 @@ button.row {
 }
 
 .pcard-adapter {
-  margin-inline-start: auto;
-  background: var(--accent-soft);
-  color: var(--accent);
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-note);
 }
 
-.pcard-protocols {
-  margin-block: var(--gap-2);
+.fields.protocol-pills {
+  gap: var(--gap-1);
+  width: auto;
+  flex-shrink: 1;
+  justify-content: flex-start;
+  margin: 0;
 }
 
 .provider-adaptation {
@@ -1290,25 +1294,26 @@ button.row {
   overflow-wrap: anywhere;
 }
 
-.settings-advanced {
-  margin-block: var(--gap-4);
+.settings-advanced-card > .settings-advanced {
+  padding: 0;
 }
 
-@media (max-width: 640px) {
-  .dialog-fields,
-  .dialog-fields .adv-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.settings-advanced-card > .settings-advanced:first-child {
+  border-top: 0;
+}
 
-  .dialog-fields > label,
-  .dialog-fields .adv-body > label {
-    justify-content: flex-start;
-    text-align: start;
-  }
+.settings-advanced > summary {
+  justify-content: space-between;
+  min-height: var(--ctl-h);
+  padding: var(--gap-2) var(--gap-4);
+}
 
-  .dialog-fields .segp {
-    flex-wrap: wrap;
-  }
+.settings-advanced > .adv-body {
+  margin: 0 var(--gap-4) var(--gap-4);
+}
+
+.settings-advanced #settingsGrpGuards:not([hidden]) {
+  margin-top: var(--gap-3);
 }
 
 /* 体：唯一滚动区。体内默认两列表单（左标签右对齐），整行内容用 .col-full。 */
@@ -1383,6 +1388,12 @@ button.row {
   border-top: 0;
   padding-top: 0;
   margin-top: 0;
+}
+
+.dlg-secline > .fields {
+  width: auto;
+  flex-shrink: 1;
+  margin: 0;
 }
 
 /* 高级设置折叠（v2 §4.2：全站唯一允许的折叠位置，默认收起）。 */
@@ -1920,9 +1931,14 @@ button.row {
 
 /* Full 接入信息与设置共享宽弹框的宽度。 */
 .console-narrow { max-width: var(--dialog-w-wide); }
+#gwCopyChips {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+}
 .access-copy-row {
   display: grid;
-  grid-template-columns: var(--access-label-w) minmax(0, 1fr) auto;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
   gap: var(--gap-2);
   padding: var(--gap-3) var(--gap-5);
@@ -1930,26 +1946,22 @@ button.row {
   font-size: var(--fs-ctl);
 }
 .access-copy-row + .access-copy-row { border-top: 1px solid var(--line-2); }
+.access-copy-row small { display: block; color: var(--muted); font-size: var(--fs-note); }
 .access-copy-value { color: var(--fg); overflow-wrap: anywhere; }
-.access-model-chips {
+.access-model-entry {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--gap-2);
-  padding: var(--gap-3) var(--gap-4);
+  padding: var(--gap-2) var(--gap-4);
 }
-.access-model-chip { max-width: 100%; }
-.access-model-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.access-model-chip svg { color: var(--muted); flex-shrink: 0; }
+.access-model-entry + .access-model-entry { border-top: 1px solid var(--line-2); }
+.access-model-copy { display: inline-flex; align-items: center; gap: var(--gap-2); min-width: 0; text-align: start; }
+.access-model-copy span { overflow-wrap: anywhere; }
+.access-model-copy svg { color: var(--muted); flex-shrink: 0; }
 .access-model-note { margin: var(--gap-2) var(--gap-1) 0; }
 #btnCopyAllModels svg { vertical-align: middle; margin-inline-end: var(--gap-1); }
-.settings-section { margin-top: calc(2 * var(--gap-6)); }
-#settingsGrpHub { border-top: 1px solid var(--line-2); }
-#settingsSectFullSystem {
-  margin-top: calc(2 * var(--gap-6));
-  border-top: 1px solid var(--line-2);
-  padding-top: var(--gap-4);
-  margin-inline: 0;
-}
+.settings-section { margin-top: var(--gap-6); }
 #settingsContent.console-narrow #settingsGrpAccess > .glabel { margin-top: var(--gap-4); }
 #presetSyncRows:not(:empty) > .srow2:first-child,
 #systemUpdateBox:not([hidden]) + #configBackupRows > .srow2:first-child {
@@ -2446,6 +2458,7 @@ button.row {
 }
 
 #providersList > .glabel:first-child,
+#modelsList > .glabel:first-child,
 #settingsGrpAccess > .glabel {
   margin-top: 0;
 }
@@ -2481,16 +2494,16 @@ button.row {
 
 .pgrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
-  gap: var(--gap-3);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--provider-card-min)), 1fr));
+  gap: var(--gap-2);
 }
 
 .pcard {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-3);
-  min-height: 132px;
-  padding: var(--gap-4);
+  gap: var(--gap-2);
+  min-width: 0;
+  padding: var(--gap-2) var(--gap-3);
   text-align: left;
   background-color: var(--surface);
   border: 1px solid var(--line);
@@ -2521,15 +2534,6 @@ button.row {
   text-overflow: ellipsis;
 }
 
-.pcard-host {
-  display: block;
-  font-size: var(--fs-note);
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .pcard-foot {
   display: flex;
   align-items: center;
@@ -2540,8 +2544,7 @@ button.row {
   color: var(--muted);
 }
 
-.pcard-use { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.pcard-use .dot { flex: none; }
+.pcard-keys { flex: none; }
 
 /* Key 健康条（14x6 圆角横条，颜色同状态色） */
 .kdots {
@@ -2901,17 +2904,17 @@ button.row {
 /* 供应商详情弹框：Key 池 .klist（02-provider-dialog.png） */
 .klist {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-ctl);
   overflow: hidden;
   background-color: var(--surface);
 }
 
 .krow {
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) 160px 100px;
-  gap: 14px;
+  grid-template-columns: max-content minmax(0, 1fr) fit-content(var(--row-extra-w)) max-content;
+  gap: var(--gap-2);
   align-items: center;
-  padding: 10px 14px;
+  padding: var(--gap-1) var(--gap-3);
   border-top: 1px solid var(--line-2);
 }
 
@@ -2924,32 +2927,42 @@ button.row {
   font-weight: 500;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--gap-1);
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
+
+.krow-info { min-width: 0; }
+.krow-info .key-cell code { overflow-wrap: anywhere; }
 
 .krow-s {
   font-size: var(--fs-note);
   color: var(--muted);
-  margin-top: 2px;
+  margin-top: var(--gap-1);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--gap-1);
   flex-wrap: wrap;
 }
 
 .krow-st {
   font-size: var(--fs-note);
+  overflow-wrap: anywhere;
 }
 
 /* Hub 端不做 Key 探测，Key 行没有状态列和「测试」按钮，列数收成三列。 */
 .krow--plain {
-  grid-template-columns: 38px minmax(0, 1fr) auto;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
 }
 
-.krow-st .krow-s {
-  margin-top: 2px;
+.krow--plain .krow-info {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-1) var(--gap-3);
+  flex-wrap: wrap;
 }
+
+.krow--plain .krow-s { margin-top: 0; }
 
 .krow-a {
   display: flex;
@@ -2958,23 +2971,39 @@ button.row {
   gap: 2px;
 }
 
-.kadd {
-  display: flex;
-  gap: 8px;
-  padding: 10px 14px;
+.kedit {
+  padding: var(--gap-3);
+  border-top: 1px solid var(--line-2);
+}
+
+.kadd-details {
   border-top: 1px solid var(--line-2);
   background-color: var(--surface-2);
-  align-items: center;
+}
+
+.kadd-details > summary {
+  padding: var(--gap-2) var(--gap-3);
+  color: var(--accent);
+  cursor: pointer;
+  font-size: var(--fs-note);
+}
+
+.kadd {
+  display: flex;
+  gap: var(--gap-2);
+  padding: 0 var(--gap-3) var(--gap-3);
+  align-items: flex-start;
 }
 
 .kadd .kadd-lbl {
-  width: 140px;
-  flex: none;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .kadd .kadd-val {
-  flex: 1;
+  flex: 3 1 0;
   min-width: 0;
+  min-height: 0;
 }
 
 .input--short {
@@ -3138,17 +3167,20 @@ button.row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .krow {
-    grid-template-columns: 32px minmax(0, 1fr);
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
   }
-  .krow-st, .krow-a {
+  .krow-st {
     grid-column: 2;
-    justify-content: flex-start;
+  }
+  .krow-a {
+    grid-column: 3;
+    grid-row: 1;
   }
   .kadd {
     flex-wrap: wrap;
   }
   .kadd .kadd-lbl {
-    width: 100%;
+    flex-basis: 100%;
   }
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3160,10 +3192,27 @@ button.row {
 
 
 @media (max-width: 640px) {
+  .form-2col.dialog-fields,
+  .dialog-fields .form-2col {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--gap-2);
+  }
+  .dialog-fields > label,
+  .dialog-fields .adv-body > label {
+    justify-content: flex-start;
+    text-align: start;
+  }
+  .dialog-fields .segp { flex-wrap: wrap; }
+  #providerDialogHead .dialog-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .krow-st > .fields { justify-content: flex-start; margin-top: 0; }
   .overview-metric { padding: var(--gap-2); }
   .overview-metric strong { font-size: var(--fs-title); }
   .overview-bars { gap: var(--gap-1); }
   .overview-model-row .row-extra { width: auto; min-width: 0; flex: 0 1 22%; }
   .overview-model-row .row-count { min-width: 0; }
-  .access-copy-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: var(--gap-3); }
+  #gwCopyChips { grid-template-columns: minmax(0, 1fr) max-content; }
+  .access-copy-row { padding-inline: var(--gap-3); }
+  .access-copy-row .access-copy-value { grid-column: 1 / -1; grid-row: 2; }
+  .access-copy-row > button { grid-column: 2; grid-row: 1; }
+  .access-model-entry { align-items: flex-start; flex-direction: column; }
 }

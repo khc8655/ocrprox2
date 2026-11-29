@@ -65,6 +65,26 @@
     return { dot: 'err', word: '不可用' };
   }
 
+  function modelProtocols(route) {
+    const protocols = new Set();
+    if (route?.enabled !== false) {
+      for (const candidate of route?.candidates || []) {
+        if (!candidate || candidate.enabled === false) continue;
+        const provider = state.config?.providers?.[candidate.provider];
+        if (provider?.enabled === false) continue;
+        for (const protocol of providerProtocols(provider)) {
+          // OCR has its own endpoint and is labelled separately in access info.
+          if (protocol !== 'ocr') protocols.add(protocol);
+        }
+      }
+    }
+    return ['openai', 'anthropic', 'unknown'].filter((protocol) => protocols.has(protocol));
+  }
+
+  function modelProtocolStatus(protocols) {
+    return protocolPills(protocols) || '<span class="text-xs text-muted">无启用协议</span>';
+  }
+
   function modelSwitchRow(id, label, hint) {
     return `<label>${label}</label><div class="fields"><input type="hidden" id="${id}"><span class="text-xs text-muted">${hint}</span></div>`;
   }
@@ -75,6 +95,26 @@
 
   function strategyLabel(strategy) {
     return STRATEGY_LABELS[strategy] || strategy;
+  }
+
+  const MODEL_ROUTE_PURPOSES = [
+    { value: 'ordered', label: '会话', detail: '同一模型可按顺序、轮流或速度使用多个来源' },
+    { value: 'batch', label: '高并发', detail: '不同上游模型轮流接单，适合 OCR 等批量请求' },
+  ];
+
+  function routePurpose(strategy) {
+    if (['ordered', 'sticky_failover', 'round_robin', 'fast'].includes(strategy)) return 'ordered';
+    if (['batch', 'least_busy'].includes(strategy)) return 'batch';
+    return '';
+  }
+
+  function hasDispatchChoice(route) {
+    const candidates = route.candidates || [];
+    if (candidates.length > 1) return true;
+    const source = candidates[0];
+    if (!source || source.key_label) return false;
+    const keys = state.config?.providers?.[source.provider]?.api_keys || [];
+    return keys.filter((key) => key && key.enabled !== false).length > 1;
   }
 
   // 状态格统一画法：.dot + 一个词（列表、候选表、弹框头共用）。
@@ -151,19 +191,6 @@
   }
 
   // 模型在 models.dev 目录里是否支持思考（决定「思考档位」行是否出现）。
-  function thinkCap(info) {
-    if (!info || info.ok === false || !info.found) return false;
-    const efforts = Array.isArray(info.efforts) ? info.efforts.filter(Boolean) : [];
-    return efforts.length > 0 || Boolean(info.supports_toggle || info.toggle);
-  }
-
-  // ============ models.dev 目录能力（添加弹框与添加来源共用） ============
-
-  // 每个供应商最近一次成功拉取的时间（fmtTime 显示「刚刚 / N 分钟前拉取」）。
-  const probeTimes = {};
-  // 能力缓存：capKey(provId, model) -> info 或 null（查询失败也记下，
-  // 一个会话内不重复问）。
-  const modelCapCache = {};
 
   function capKey(provId, model) {
     return JSON.stringify([String(provId || ''), String(model || '')]);
@@ -650,7 +677,8 @@
 
     const models = state.config?.agent_models || {};
     const countEl = $('modelsCount');
-    if (countEl) countEl.textContent = `${Object.keys(models).length} 个`;
+    const routeCount = Object.values(models).filter((model) => model?.candidates?.length > 1).length;
+    if (countEl) countEl.textContent = `${Object.keys(models).length - routeCount} 个普通模型 · ${routeCount} 条路由`;
 
     const q = state.modelQuery || '';
     const orderedKeys = Object.keys(models).sort().filter((mName) => {
@@ -663,7 +691,7 @@
     if (orderedKeys.length === 0) {
       const filtered = Boolean(q);
       const empty = ce('div');
-      empty.className = 'card-pad';
+      empty.className = 'gcard card-pad';
       const msg = ce('p');
       msg.className = 'text-muted';
       msg.textContent = filtered
@@ -683,23 +711,34 @@
       return;
     }
 
-    for (const mName of orderedKeys) {
-      const m = models[mName];
-      const cands = m.candidates || [];
-      const first = cands[0];
-      const sub = cands.length > 1
-        ? `路由 · ${cands.length} 个来源 · ${eh(strategyLabel(routeStrategy(m)))}`
-        : first ? `${eh(providerNameOf(first.provider))} · ${eh(String(first.target_model || '').trim() || mName)}`
-          : '还没有来源：点开添加';
-      const st = routeStatusOf(m);
-      const row = listRow({
-        title: `<span>${eh(mName)}</span>`,
-        sub,
-        status: { dot: st.dot, label: st.word },
-        count: `${cands.length} 个来源`,
-        onOpen: () => openModelEditDialog(mName),
-      });
-      container.appendChild(row);
+    for (const multi of [false, true]) {
+      const names = orderedKeys.filter((name) => ((models[name]?.candidates?.length || 0) > 1) === multi);
+      if (!names.length) continue;
+      const title = ce('h2');
+      title.className = 'glabel';
+      title.textContent = multi ? '路由' : '普通模型';
+      const group = ce('div');
+      group.className = 'gcard';
+      container.append(title, group);
+      for (const mName of names) {
+        const m = models[mName];
+        const cands = m.candidates || [];
+        const first = cands[0];
+        const sub = cands.length > 1
+          ? eh(strategyLabel(routeStrategy(m)))
+          : first ? `${eh(providerNameOf(first.provider))} · ${eh(String(first.target_model || '').trim() || mName)}`
+            : '还没有来源：点开添加';
+        const st = routeStatusOf(m);
+        const row = listRow({
+          title: `<span>${eh(mName)}</span>`,
+          sub,
+          note: isHubMode() ? '' : `<div class="fields protocol-pills">${modelProtocolStatus(modelProtocols(m))}</div>`,
+          status: { dot: st.dot, label: st.word },
+          count: `${cands.length} 个来源`,
+          onOpen: () => openModelEditDialog(mName),
+        });
+        group.appendChild(row);
+      }
     }
   }
 
@@ -726,7 +765,6 @@
     strategy: '',
     pickedModels: new Set(),
     names: {},           // 上游模型 → 对外模型名草稿（'' = 跟随上游）
-    effort: '',          // 思考档位（应用到支持思考的所选模型）
     dirty: false,
     manualOpen: false,
     probingFor: '',
@@ -740,7 +778,6 @@
       onDirty: () => { amState.dirty = true; },
       onPicked: () => {
         drawAddNames();
-        drawEffortRow();
         drawAddSummary();
       },
     };
@@ -751,7 +788,6 @@
     amState.pickedKeys = [];
     amState.pickedModels = new Set();
     amState.names = {};
-    amState.effort = '';
     amState.manualOpen = false;
     amState.probeError = '';
     amState.strategy = '';
@@ -759,7 +795,6 @@
     drawAddKeySection();
     drawAddModels();
     drawAddNames();
-    drawEffortRow();
 
   }
 
@@ -785,12 +820,12 @@
     const multiple = explicit && amState.pickedKeys.length >= 2;
     toggle('am_strat_row', multiple);
     const strategy = routeStrategy({ routing_strategy: amState.strategy });
-    $('am_strat')?._syncPicker(isRoutePurpose(strategy) ? strategy : '');
+    $('am_strat')?._syncPicker(routePurpose(strategy));
     toggle('am_strat_reset', multiple && Boolean(amState.strategy));
     toggle('am_kf_label', explicit);
     toggle('am_kf_row', explicit);
     $('am_key_help').textContent = multiple
-      ? amState.strategy ? ROUTE_PURPOSES.find((p) => p.value === strategy).detail
+      ? amState.strategy ? MODEL_ROUTE_PURPOSES.find((p) => p.value === routePurpose(strategy))?.detail
         : `跟随全局 · ${strategyLabel(strategy)}`
       : '';
     drawAddSummary();
@@ -856,51 +891,6 @@
     updateAddNameHint();
   }
 
-  // 思考档位：只在目录标记支持思考时出现，默认「跟随客户端」。
-  function drawEffortRow() {
-    const label = $('am_effort_label');
-    const ctrl = $('am_effort_box');
-    if (!label || !ctrl) return;
-    const ladders = new Set();
-    let toggleOnly = false;
-    let anyCapable = false;
-    for (const m of amState.pickedModels) {
-      const info = modelCapCache[capKey(amState.provId, m)];
-      if (!thinkCap(info)) continue;
-      anyCapable = true;
-      const efforts = Array.isArray(info.efforts) ? info.efforts.filter(Boolean) : [];
-      if (efforts.length) efforts.forEach((v) => ladders.add(v));
-      else toggleOnly = true;
-    }
-    if (!anyCapable) {
-      label.hidden = true;
-      ctrl.hidden = true;
-      ctrl.innerHTML = '';
-      amState.effort = '';
-      return;
-    }
-    label.hidden = false;
-    ctrl.hidden = false;
-    const prev = amState.effort;
-    const opts = [{ value: '', label: '跟随客户端' }];
-    for (const v of [...ladders]) opts.push({ value: v, label: v });
-    if (toggleOnly) {
-      opts.push({ value: 'on', label: '强制开启' }, { value: 'off', label: '强制关闭' });
-    }
-    ctrl.innerHTML = '';
-    const ps = makePillSelect({
-      id: 'am_effort',
-      options: opts,
-      value: prev || '',
-      ariaLabel: '思考档位',
-      onChange: (v) => {
-        amState.effort = String(v || '');
-        amState.dirty = true;
-      },
-    });
-    ctrl.appendChild(ps.el);
-  }
-
   function drawAddSummary() {
     const el = $('am_summary');
     const saveBtn = $('btnSaveAddModel');
@@ -936,8 +926,6 @@
       </div>
       ${pickerTpl('am')}
       <label>对外模型名</label><div id="am_name_box"></div>
-      <label id="am_effort_label" hidden>思考档位</label>
-      <div id="am_effort_box" hidden></div>
       <details class="adv-details">
         <summary>高级</summary>
         <div class="form-2col adv-body">
@@ -962,11 +950,11 @@
     }).el);
     $('am_strat_slot').appendChild(makeSegPicker({
       id: 'am_strat', value: amState.strategy, custom: false,
-      presets: ROUTE_PURPOSES,
+      presets: MODEL_ROUTE_PURPOSES,
       onChange: (value) => {
         amState.strategy = value;
         amState.dirty = true;
-        if (value === 'least_busy') amState.reasoningSwitch.setValue(true);
+        if (value === 'batch') amState.reasoningSwitch.setValue(true);
         drawAddKeySection();
       },
     }).el);
@@ -983,7 +971,7 @@
     for (const [id, label] of [
       ['am_keyfb', 'Key 回退'], ['am_noreas', '剥离思考'], ['am_nonstream', '强制非流式'],
     ]) {
-      const control = mountFormSwitch(id, id === 'am_noreas' && routeStrategy({}) === 'least_busy',
+      const control = mountFormSwitch(id, id === 'am_noreas' && routePurpose(routeStrategy({})) === 'batch',
         label, false, () => { amState.dirty = true; });
       if (id === 'am_noreas') amState.reasoningSwitch = control;
     }
@@ -992,7 +980,6 @@
     drawAddKeySection();
     drawAddModels();
     drawAddNames();
-    drawEffortRow();
     drawAddSummary();
   }
 
@@ -1001,7 +988,6 @@
     amState.provId = typeof providerId === 'string' ? providerId : '';
     amState.strategy = '';
     amState.names = {};
-    amState.effort = '';
     amState.dirty = false;
     resetTestOut('am_test_out');
     buildAddForm();
@@ -1063,6 +1049,8 @@
     const routeFlags = {
       enabled: true,
       ...(keyLabels.length >= 2 && amState.strategy ? { routing_strategy: amState.strategy } : {}),
+      ...(keyLabels.length >= 2 && amState.strategy === 'batch'
+        ? { routing_options: { minimum_vision_effort: true } } : {}),
       active_key: '',
       no_reasoning: Boolean($('am_noreas')?.value),
       force_non_stream: Boolean($('am_nonstream')?.value),
@@ -1086,14 +1074,6 @@
           weight: 1,
           max_concurrency: maxConcurrency,
         };
-        // 思考档位只写给目录标记支持的模型。
-        const info = modelCapCache[capKey(amState.provId, model)];
-        if (amState.effort && thinkCap(info)) {
-          const efforts = Array.isArray(info.efforts) ? info.efforts.filter(Boolean) : [];
-          if (efforts.length ? efforts.includes(amState.effort) : (amState.effort === 'on' || amState.effort === 'off')) {
-            c.reasoning_effort = amState.effort;
-          }
-        }
         return c;
       };
       const fresh = keyLabels.map(mk);
@@ -1197,13 +1177,16 @@
       stEl.hidden = false;
       stEl.innerHTML = `<span class="dot dot--${st.dot}" aria-hidden="true"></span><span>${eh(st.word)}</span>`;
     }
+    $('me_protocols').innerHTML = isHubMode() ? '' : modelProtocolStatus(modelProtocols(edDlg.draft));
     const draft = edDlg.draft;
     const multi = draft.candidates.length >= 2;
     const origin = isHubMode() ? '中枢配置' : '本地配置';
     $('me_route_meta').textContent = multi ? `路由 · ${draft.candidates.length} 个来源 · ${origin}` : '';
     $('btnDelModel').textContent = multi ? '删除路由' : '删除模型';
-    toggle('ed_route_label', multi);
-    toggle('ed_route_strategies', multi);
+    const canChoose = hasDispatchChoice(draft);
+    toggle('ed_route_label', canChoose);
+    toggle('ed_route_strategies', canChoose);
+    toggle('ed_route_options', canChoose && Boolean(routePurpose(routeStrategy(draft))));
   }
 
   function syncRouteConcurrency() {
@@ -1211,33 +1194,112 @@
     if (!note) return;
     const draft = edDlg.draft;
     const strategy = routeStrategy(draft);
-    if (draft.candidates.length < 2 || !isRoutePurpose(strategy)) {
+    if (!hasDispatchChoice(draft) || !routePurpose(strategy)) {
       note.textContent = '';
       return;
     }
-    if (strategy === 'sticky_failover') {
-      note.textContent = '拖动调整顺序';
+    if (routePurpose(strategy) === 'ordered') {
+      note.textContent = strategy === 'fast' ? '优先近期响应较快的来源，未测来源先采样'
+        : draft.candidates.length === 1 ? '顺序以供应商的 Key 池为准' : '拖动调整顺序';
       return;
     }
     const enabled = draft.candidates.filter((candidate) => candidate.enabled !== false);
     const total = enabled.reduce((sum, candidate) => sum + (Number(candidate.max_concurrency) || 0), 0);
     const hasUnlimited = enabled.some((candidate) => !(Number(candidate.max_concurrency) > 0));
-    note.textContent = `合计配置上限 · ${hasUnlimited ? total ? `${total} + 不限` : '不限' : total}`;
+    const capacity = hasUnlimited ? total ? `${total} + 不限` : '不限' : total;
+    const ocrLimit = !isHubMode() && $('ed_m_name')?.value.trim() === 'ocr'
+      ? ` · OCR 预读上限 ${state.config?.settings?.ocr_max_inflight || DEFAULT_OCR_INFLIGHT}` : '';
+    note.textContent = `来源并发上限合计 ${capacity}${ocrLimit} · 按供应商总 RPM 与 Key 限额调度`;
   }
 
   function renderEditRouteStrategy() {
     const draft = edDlg.draft;
     const strategy = routeStrategy(draft);
-    const legacy = !isRoutePurpose(strategy);
+    const purpose = routePurpose(strategy);
+    const legacy = !purpose;
     toggle('ed_route_legacy', legacy);
     $('ed_route_legacy_text').textContent = legacy ? `当前策略：${strategyLabel(strategy)}（在设置的原始 JSON 中编辑）` : '';
     $('ed_route_strategies').querySelectorAll('button[data-strategy]').forEach((button) => {
-      button.setAttribute('aria-pressed', String(button.dataset.strategy === strategy));
+      button.setAttribute('aria-pressed', String(button.dataset.strategy === purpose));
     });
     $('ed_route_reset').disabled = !draft.routing_strategy;
     $('ed_route_global').textContent = draft.routing_strategy
       ? `全局默认：${strategyLabel(routeStrategy({}))}` : '跟随全局默认';
+    renderRouteOptions(strategy, purpose);
     drawEdCands();
+  }
+
+  function renderRouteOptions(strategy, purpose) {
+    const box = $('ed_route_options');
+    const draft = edDlg.draft;
+    toggle(box, hasDispatchChoice(draft) && Boolean(purpose));
+    if (!purpose) {
+      box.replaceChildren();
+      return;
+    }
+
+    const options = draft.routing_options || {};
+    const inheritedAffinity = purpose === 'ordered' && (!['round_robin', 'fast'].includes(strategy) || draft.routing_options);
+    const mode = options.affinity ?? (inheritedAffinity ? 'auto' : 'off');
+    const setOption = (key, value) => {
+      const next = draft.routing_options ??= ['round_robin', 'fast'].includes(strategy) ? { affinity: 'off' } : {};
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+    };
+    box.innerHTML = `<div class="form-2col route-options">
+      ${purpose === 'ordered' ? '<label>分配顺序</label><div id="ed_route_distribution"></div>' : ''}
+      <label>智能粘性</label>
+      <div class="fields"><input type="hidden" id="ed_route_sticky"><div id="ed_route_affinity"></div></div>
+      ${modelSwitchRow('ed_route_failover', '故障切换', '来源失败后尝试下一个可用来源')}
+      ${purpose === 'batch' ? modelSwitchRow('ed_route_vision', '最低识图思考', '使用目录已确认支持的最低档位') : ''}
+      <details class="adv-details">
+        <summary>等待与限流</summary>
+        <div class="form-2col adv-body">
+          <label>被限流时</label><div id="ed_route_rate"></div>
+          <label for="ed_route_timeout">首字等待</label><div class="fields">
+            <input class="input input--short" id="ed_route_timeout" type="number" min="1" max="300" step="1"
+              value="${eh(options.first_byte_timeout_sec || '')}" placeholder="默认"> <span class="text-xs text-muted">秒</span>
+          </div>
+        </div>
+      </details>
+    </div>`;
+    if (purpose === 'ordered') {
+      $('ed_route_distribution').appendChild(makeSegPicker({
+        presets: [{ value: 'ordered', label: '顺序' }, { value: 'round_robin', label: '轮流' }, { value: 'fast', label: '速度优先' }],
+        value: strategy === 'sticky_failover' ? 'ordered' : strategy, custom: false,
+        onChange: (value) => setEditRouteStrategy(value),
+      }).el);
+    }
+    const affinity = $('ed_route_affinity');
+    const affinityPicker = makePillSelect({
+      ariaLabel: '会话保持',
+      options: [{ value: 'auto', label: '自动' }, { value: 'session', label: '整个会话' }, { value: 'turn', label: '一轮之内' }],
+      value: mode === 'off' ? 'auto' : mode,
+      onChange: (value) => setOption('affinity', value),
+    });
+    affinity.appendChild(affinityPicker.el);
+    toggle(affinity, mode !== 'off');
+    mountFormSwitch('ed_route_sticky', mode !== 'off', '智能粘性', false, (enabled) => {
+      setOption('affinity', enabled ? affinityPicker.getValue() : 'off');
+      toggle(affinity, enabled);
+    });
+    mountFormSwitch('ed_route_failover', !options.disable_failover, '故障切换', false, (enabled) => {
+      setOption('disable_failover', enabled ? undefined : true);
+    });
+    if (purpose === 'batch') {
+      mountFormSwitch('ed_route_vision', Boolean(options.minimum_vision_effort), '最低识图思考', false,
+        (enabled) => setOption('minimum_vision_effort', enabled));
+    }
+    $('ed_route_rate').appendChild(makePillSelect({
+      ariaLabel: '被限流时',
+      options: [{ value: '', label: '默认' }, { value: 'keep', label: '保持原位' }, { value: 'last', label: '排到最后' }],
+      value: options.rate_limit_policy || '',
+      onChange: (value) => setOption('rate_limit_policy', value || undefined),
+    }).el);
+    const timeout = $('ed_route_timeout');
+    timeout.addEventListener('input', () => {
+      if (timeout.validity.valid) setOption('first_byte_timeout_sec', timeout.valueAsNumber || undefined);
+    });
   }
 
   function setEditRouteStrategy(strategy) {
@@ -1245,9 +1307,11 @@
     const previous = routeStrategy(draft);
     if (strategy) draft.routing_strategy = strategy;
     else delete draft.routing_strategy;
-    if (previous === 'manual' && routeStrategy(draft) !== 'manual') delete draft.active_key;
-    if (previous !== 'least_busy' && routeStrategy(draft) === 'least_busy') {
+    if (strategy && strategy !== previous) delete draft.active_key;
+    if (strategy === 'round_robin' || strategy === 'fast') draft.routing_options ??= {};
+    if (strategy === 'batch' && previous !== 'batch') {
       edDlg.reasoningSwitch.setValue(true);
+      (draft.routing_options ??= {}).minimum_vision_effort ??= true;
     }
     renderEditRouteStrategy();
   }
@@ -1258,8 +1322,8 @@
     const draft = edDlg.draft;
     const cands = draft.candidates;
     const strategy = routeStrategy(draft);
-    const ordered = cands.length > 1 && strategy === 'sticky_failover';
-    const concurrent = cands.length > 1 && strategy === 'least_busy';
+    const ordered = cands.length > 1 && Boolean(routePurpose(strategy));
+    const concurrent = cands.length > 1 && routePurpose(strategy) === 'batch';
     const showConcurrency = concurrent || cands.length < 2;
     const full = !isHubMode();
     toggle('ed_concurrent_label', concurrent);
@@ -1275,7 +1339,7 @@
       return;
     }
     body.innerHTML = cands.map((candidate, i) => {
-      const sortCell = ordered ? `<td class="route-order"><span aria-hidden="true">⋮⋮</span> ${i ? `备用 ${i}` : '首选'}</td>` : '';
+      const sortCell = ordered ? `<td class="route-order"><span aria-hidden="true">⋮⋮</span> ${strategy === 'ordered' || strategy === 'sticky_failover' ? i ? `备用 ${i}` : '首选' : i + 1}</td>` : '';
       const provider = state.config?.providers?.[candidate.provider];
       const key = provider?.api_keys?.find((entry) => entry?.label === candidate.key_label);
       const keyOrigin = full && provider && (key ? key.origin === 'vault' ? '中枢 Key' : '本地 Key'
@@ -1283,7 +1347,8 @@
       return `<tr data-i="${i}"${ordered ? ' draggable="true"' : ''}>
         ${sortCell}
         <td id="me_cand_enabled_${i}"></td>
-        <td>${eh(providerNameOf(candidate.provider))}${keyOrigin ? `<div class="text-xs text-muted">${keyOrigin}</div>` : ''}</td>
+        <td>${eh(providerNameOf(candidate.provider))}${full ? `<div class="fields protocol-pills">${protocolPills(providerProtocols(provider))}</div>` : ''}
+          ${keyOrigin ? `<div class="text-xs text-muted">${keyOrigin}</div>` : ''}</td>
         <td><span class="input--code">${eh(edUpstreamOf(candidate))}</span></td>
         <td id="me_cand_key_${i}"></td>
         ${showConcurrency ? `<td id="me_cand_conc_${i}"></td>` : ''}
@@ -1343,57 +1408,12 @@
         }).el);
       }
       $(`me_cand_menu_${i}`).appendChild(buildMenu([
-        { label: `思考档位${candidate.reasoning_effort ? ` · ${candidate.reasoning_effort}` : ''}`, onClick: () => editCandidateEffort(candidate, i) },
         full ? { label: '测试', onClick: () => testEdCandidate(i) } : null,
         ordered && i > 0 ? { label: '上移', onClick: () => moveEdCand(i, -1) } : null,
         ordered && i < cands.length - 1 ? { label: '下移', onClick: () => moveEdCand(i, 1) } : null,
         { label: '移除来源', danger: true, onClick: () => removeEdCand(i) },
       ], { label: `来源 ${i + 1} 的更多操作` }));
     });
-  }
-
-  async function editCandidateEffort(candidate, index) {
-    const draft = edDlg.draft;
-    const model = edUpstreamOf(candidate);
-    const key = capKey(candidate.provider, model);
-    const preset = presetIdForProvider(candidate.provider);
-    if (modelCapCache[key] === undefined && preset) {
-      modelCapCache[key] = await fetchModelInfo(preset, model).catch(() => null);
-    }
-    const info = modelCapCache[key];
-    if (edDlg.draft !== draft || !draft.candidates.includes(candidate) || $('modelEditDialog')?.hidden) return;
-    if (!thinkCap(info) && !candidate.reasoning_effort) {
-      toast('目录未标记该模型支持思考档位', 'info');
-      return;
-    }
-    const efforts = info?.efforts?.length ? info.efforts : thinkCap(info) ? ['on', 'off'] : [];
-    const options = [...new Set([...efforts, candidate.reasoning_effort].filter(Boolean))];
-    const row = $('me_cand_body').querySelector(`tr[data-i="${index}"]`);
-    if (!row || draft.candidates[index] !== candidate) return;
-    const extra = ce('tr');
-    extra.className = 'route-effort-row';
-    const cell = ce('td');
-    cell.colSpan = row.cells.length;
-    const controls = ce('div');
-    controls.className = 'fields';
-    controls.append('思考档位');
-    const select = makePillSelect({
-      sm: true, value: candidate.reasoning_effort || '', ariaLabel: '思考档位',
-      options: [{ value: '', label: '跟随客户端' }].concat(options.map((value) => ({
-        value, label: value === 'on' ? '强制开启' : value === 'off' ? '强制关闭' : value,
-      }))),
-      onChange: (value) => {
-        if (value) candidate.reasoning_effort = value;
-        else delete candidate.reasoning_effort;
-        drawEdCands();
-      },
-    });
-    controls.append(select.el);
-    cell.append(controls);
-    extra.append(cell);
-    $('me_cand_body').querySelector('.route-effort-row')?.remove();
-    row.after(extra);
-    select.el.querySelector('button').click();
   }
 
   function moveEdCand(i, dir) {
@@ -1512,15 +1532,16 @@
     box.innerHTML = `
       <label for="ed_m_name">对外模型名</label>
       <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="留空则用第一个来源的上游模型 ID"></div>
-      <label id="ed_route_label" hidden>用途</label>
+      <label id="ed_route_label" hidden>路由策略</label>
       <div id="ed_route_strategies" hidden>
         <div class="route-strategies" role="group" aria-labelledby="ed_route_label">
-          ${ROUTE_PURPOSES.map(({ value, label, detail }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span>${detail}</span></button>`).join('')}
+          ${MODEL_ROUTE_PURPOSES.map(({ value, label, detail }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span>${detail}</span></button>`).join('')}
         </div>
         <div id="ed_route_legacy" class="text-xs text-muted mt-2" hidden><span id="ed_route_legacy_text"></span><p>选择上面的用途可迁移配置。</p></div>
         <div class="fields mt-2"><span class="text-xs text-muted" id="ed_route_global"></span><button id="ed_route_reset" class="text-link" type="button">恢复跟随全局</button></div>
       </div>
-      <label id="ed_concurrent_label" hidden>剥离思考</label><div id="ed_concurrent_slot" hidden></div>
+      <div class="col-full" id="ed_route_options" hidden></div>
+      <label id="ed_concurrent_label" hidden>关闭思考</label><div id="ed_concurrent_slot" hidden></div>
       <div class="dlg-secline"><span>来源</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button>'}</div>
       <div class="col-full">
         <div class="table-wrap"><table class="data-table">
@@ -1546,7 +1567,12 @@
       </details>
     `;
     $('ed_route_strategies').querySelectorAll('button[data-strategy]').forEach((button) => {
-      clk(button, () => setEditRouteStrategy(button.dataset.strategy));
+      clk(button, () => {
+        if (routeStrategy(draft) !== button.dataset.strategy &&
+            !(['round_robin', 'fast'].includes(routeStrategy(draft)) && button.dataset.strategy === 'ordered')) {
+          setEditRouteStrategy(button.dataset.strategy);
+        }
+      });
     });
     clk($('ed_route_reset'), () => setEditRouteStrategy(''));
     for (const [id, key, label] of [
@@ -1560,6 +1586,7 @@
     edDlg.reasoningControl = $('ed_m_noreas_control');
     renderEditRouteStrategy();
     wireEdCandBody($('me_cand_body'));
+    $('ed_m_name').addEventListener('input', syncRouteConcurrency);
     clk($('me_add_src'), () => openEdAddSourcePanel());
     clk($('me_test_all'), () => testAllEdCandidates());
   }
@@ -1693,6 +1720,11 @@
     const finalName = typedName || fallbackName;
     if (!finalName) return toast('请填写对外模型名，或先添加一个来源', 'warn');
     if (draft.candidates.length === 0) return toast('请至少添加一个来源', 'warn');
+    const timeout = $('ed_route_timeout');
+    if (timeout && !timeout.checkValidity()) {
+      timeout.reportValidity();
+      return;
+    }
 
     state.config = state.config || { providers: {}, agent_models: {} };
     state.config.agent_models = state.config.agent_models || {};

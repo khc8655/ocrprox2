@@ -76,6 +76,7 @@ export function projectConfigForNode(node, config, presetsMap = {}) {
       model_aliases: pData.model_aliases || {},
     };
     if (pData.rpm_per_key) projectedProvider.rpm_per_key = pData.rpm_per_key;
+    if (Array.isArray(pData.protocols) && pData.protocols.length > 0) projectedProvider.protocols = pData.protocols;
     if (pData.quota_reset_at) projectedProvider.quota_reset_at = pData.quota_reset_at;
     if (pData.hide_client_name) projectedProvider.hide_client_name = true;
 
@@ -106,7 +107,9 @@ export function projectConfigForNode(node, config, presetsMap = {}) {
     // Filter candidates to ensure they only reference projected providers
     const validCandidates = (mRoute.candidates || []).filter((c) => {
       if (!c || !c.enabled) return false;
-      return Boolean(projectedProviders[c.provider]);
+      const provider = projectedProviders[c.provider];
+      if (!provider?.enabled) return false;
+      return !c.key_label || mRoute.allow_key_fallback || provider.api_keys.some((key) => key.label === c.key_label);
     });
 
     if (validCandidates.length > 0) {
@@ -119,6 +122,7 @@ export function projectConfigForNode(node, config, presetsMap = {}) {
       if (mRoute.no_reasoning) projectedRoute.no_reasoning = true;
       if (mRoute.force_non_stream) projectedRoute.force_non_stream = true;
       if (mRoute.allow_key_fallback) projectedRoute.allow_key_fallback = true;
+      if (mRoute.routing_options) projectedRoute.routing_options = mRoute.routing_options;
       projectedModels[mName] = projectedRoute;
     }
   }

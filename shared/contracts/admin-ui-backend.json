@@ -396,7 +396,14 @@
         },
         "agent_models": {
           "<model>": {
-            "routing_strategy": "string",
+            "routing_strategy": "string (ordered, round_robin, batch, or existing strategies)",
+            "routing_options": {
+              "affinity": "optional enum (auto, off, session, turn; omitted = strategy default)",
+              "disable_failover": "optional boolean (default false)",
+              "rate_limit_policy": "optional enum (keep, last; omitted = keep)",
+              "first_byte_timeout_sec": "optional integer (1..300; omitted = inherit)",
+              "minimum_vision_effort": "optional boolean (default false)"
+            },
             "active_key": "string",
             "no_reasoning": "boolean",
             "force_non_stream": "boolean",

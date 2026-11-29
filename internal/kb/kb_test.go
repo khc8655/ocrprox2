@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -931,4 +932,97 @@ func (d *dynamicMockKBSource) Current(ctx context.Context, forceRefresh bool) (*
 
 func (d *dynamicMockKBSource) HealthState() (status string, state string, leaseValid bool, configVer int64) {
 	return "healthy", "ready", true, 1
+}
+
+func TestPipeline_OCRBatchRotatesTenModelsAndSharesProviderRPM(t *testing.T) {
+	const count = 10
+	arrivals := make(chan string, count+1)
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if _, exists := payload["reasoning_effort"]; exists {
+			t.Error("batch OCR forwarded an unsupported thinking parameter")
+		}
+		model, _ := payload["model"].(string)
+		arrivals <- model
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"read"}}]}`))
+	}))
+	defer upstream.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+
+	route := &types.AgentModelRoute{Enabled: true, RoutingStrategy: "batch", NoReasoning: true}
+	for i := 1; i <= count; i++ {
+		route.Candidates = append(route.Candidates, &types.RouteCandidate{
+			Provider: "vision", TargetModel: fmt.Sprintf("vision-%d", i), Enabled: true, MaxConc: 1,
+		})
+	}
+	source := &mockKBSource{config: &types.ProxyConfig{
+		AgentModels: map[string]*types.AgentModelRoute{"ingest": route},
+		Providers: map[string]*types.ProviderConfig{
+			"vision": {
+				ID: "vision", Enabled: true, BaseURL: upstream.URL, APIType: "openai-completions", RPMPerKey: count,
+				APIKeys: []*types.KeyEntry{{Label: "shared", Key: "synthetic-secret", Enabled: true}},
+			},
+		},
+	}}
+	pipe := NewPipeline(source, DefaultMaxOCR, DefaultMaxGlobal, true)
+	request := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/v1/ocr", strings.NewReader(`{"model":"ingest","image_url":"https://images.example.test/page.png","reasoning_effort":"max"}`))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		pipe.HandleOCR(w, r)
+		return w
+	}
+	responses := make(chan *httptest.ResponseRecorder, count)
+	for i := 0; i < count; i++ {
+		go func() { responses <- request() }()
+	}
+	seen := make(map[string]bool)
+	deadline := time.After(5 * time.Second)
+	for i := 0; i < count; i++ {
+		select {
+		case model := <-arrivals:
+			if seen[model] || model == "" {
+				t.Fatalf("upstream model repeated or empty: %q", model)
+			}
+			seen[model] = true
+		case response := <-responses:
+			t.Fatalf("request stopped before all ten were admitted: %d %s", response.Code, response.Body)
+		case <-deadline:
+			t.Fatalf("only %d models got a simultaneous request", len(seen))
+		}
+	}
+	close(release)
+	for i := 0; i < count; i++ {
+		select {
+		case response := <-responses:
+			if response.Code != http.StatusOK {
+				t.Fatalf("response %d: %s", response.Code, response.Body)
+			}
+		case <-deadline:
+			t.Fatal("waiting for OCR responses")
+		}
+	}
+	extra := request()
+	if extra.Code != http.StatusServiceUnavailable || !strings.Contains(extra.Body.String(), "provider RPM limit") {
+		t.Fatalf("eleventh request should respect the provider's shared limit: %d %s", extra.Code, extra.Body)
+	}
+	select {
+	case model := <-arrivals:
+		t.Fatalf("saturated provider still received request for %s", model)
+	default:
+	}
 }

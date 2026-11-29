@@ -104,6 +104,10 @@ type AgentModelRoute struct {
 	Candidates      []*RouteCandidate `json:"candidates"`
 }
 
+// RouteOptions: optional per-route session affinity, failover, 429 ordering,
+// upstream first-byte timeout, and minimum vision effort.
+// The wire fields live in ADMIN_UI_BACKEND_CONTRACT.md §7.3.3.
+
 // RouteCandidate 模型候选池条目
 type RouteCandidate struct {
 	Provider    string `json:"provider"`

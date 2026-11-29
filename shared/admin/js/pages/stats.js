@@ -217,7 +217,7 @@
   }
 
   // ================================================================
-  // 统计页（Hub，#statsView）：原节点页折叠的 #hubOverviewBox 展开为独立页签。
+  // 中枢概览（#statsView）使用节点上报的数据。
   // 顶部一条指标带（在线节点 / 节点累计调用与成功率 / 下发规模 / 配置同步）+
   // 「模型使用分布」「节点分布」两张表；数据只来自节点上报（node.usage），
   // 聚合口径与原 renderHubOverview 一致（15 分钟在线窗口、model_stats 优先、
@@ -399,50 +399,3 @@
     const tEl = $('statsUpdatedAt');
     if (tEl) tEl.textContent = `数据来自节点同步时的上报 · 更新于 ${fmtTime(statsUpdatedAt)}`;
   }
-
-  async function showStatsView() {
-    const statsView = $('statsView');
-    if (!statsView) return;
-    // switchTab 的 views 表没有 stats 项，进统计页时把承载它的 viewActivity 打开
-    // （Full 端 #navStats 保持隐藏，不会走到这里）。
-    const activityView = $('viewActivity');
-    statsView.hidden = false;
-    if (activityView) activityView.hidden = false;
-    renderStatsView();
-    await loadNodesData();
-    if (state.activeTab === 'stats') renderStatsView();
-  }
-
-  function setupStatsPage() {
-    const statsView = $('statsView');
-    if (!statsView) return;
-    const navStats = $('navStats');
-    if (navStats) navStats.hidden = !isHubMode();
-    if (!isHubMode()) {
-      statsView.hidden = true;
-      return;
-    }
-    clk($('btnStatsRefresh'), async () => {
-      await loadNodesData();
-      if (state.activeTab === 'stats') renderStatsView();
-    });
-    const seg = $('navSeg');
-    if (seg) {
-      seg.addEventListener('click', () => {
-        // switchTab 在 seg-btn 自己的监听器里执行；这里排一个宏任务，
-        // 在本次事件分发结束后修正统计页可见性并收尾节点弹框。
-        setTimeout(() => {
-          // 节点弹框（详情 / 添加）是 fixed 定位，不能悬在别的页签上：
-          // 离开节点页签（包括切到统计页）时静默关掉；创建草稿保留，重开时带回。
-          if (state.activeTab !== 'nodes' && nodeDialogState.open) closeNodeEditDialog();
-          if (state.activeTab === 'stats') {
-            showStatsView();
-            return;
-          }
-          if (!statsView.hidden) statsView.hidden = true;
-        }, 0);
-      });
-    }
-  }
-
-  window.addEventListener('DOMContentLoaded', setupStatsPage);

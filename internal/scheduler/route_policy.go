@@ -1,0 +1,274 @@
+package scheduler
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/khc8655/llmproxy2/internal/types"
+)
+
+func (s *Scheduler) claimBatchOpening(ctx context.Context, candidates []*CandidateKey) (string, func()) {
+	choices := make([]LaneChoice, 0, len(candidates))
+	for _, candidate := range candidates {
+		if s.isCandidateHealthy(candidate) {
+			choices = append(choices, LaneChoice{Tag: candidate.laneTag(), Cap: candidate.MaxConc})
+		}
+	}
+	if len(choices) == 0 {
+		return "", nil
+	}
+	if tag, release, ok := s.lanes.TryAcquireFirst(choices); ok {
+		return tag, release
+	}
+	tag, release, _ := s.lanes.WaitAcquireChoices(ctx, choices, laneQueueWait)
+	return tag, release
+}
+
+func effectiveStrategy(route *types.AgentModelRoute, fallback string) string {
+	if route.RoutingStrategy != "" {
+		return route.RoutingStrategy
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return "sticky_failover"
+}
+
+// A legacy sticky route with automatic affinity retains its existing key and
+// cache-prefix selection. New strategies compose their ordering with affinity.
+func routeAffinity(route *types.AgentModelRoute, strategy string) string {
+	if mode := route.Options().Affinity; mode != "" {
+		return mode
+	}
+	switch strategy {
+	case "ordered", "sticky_failover":
+		return "auto"
+	case "round_robin", "fast":
+		if route.RoutingOptions != nil {
+			return "auto"
+		}
+	}
+	return "off"
+}
+
+func usesRouteOrder(route *types.AgentModelRoute, strategy string) bool {
+	return strategy == "ordered" || strategy == "batch" || route.RoutingOptions != nil
+}
+
+func routeIdentity(r *http.Request, body []byte, route *types.AgentModelRoute, strategy string) SessionIdentity {
+	switch routeAffinity(route, strategy) {
+	case "off":
+		return SessionIdentity{}
+	case "turn":
+		id := ExtractSessionIdentity(r, body)
+		id.Key = turnIdentity(r, body, id.Key)
+		id.PrefixKey = ""
+		return id
+	case "session":
+		return SessionIdentity{Key: ExtractSessionKey(r, body), AgentID: ExtractAgentID(r)}
+	default:
+		return ExtractSessionIdentity(r, body)
+	}
+}
+
+func turnIdentity(r *http.Request, body []byte, session string) string {
+	if r != nil {
+		if id := strings.TrimSpace(r.Header.Get("X-Turn-Id")); id != "" && len(id) <= 256 {
+			return session + "\x00hdr:" + id
+		}
+	}
+	fields := scanTopLevelJSONFields(body)
+	sequence := fields["messages"]
+	if len(sequence) == 0 {
+		sequence = fields["input"]
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(sequence, &items) != nil {
+		return ""
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		var message struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(items[i], &message) != nil || message.Role != "user" {
+			continue
+		}
+		// Anthropic wraps tool results in a user message. They are part of
+		// the last human turn and must keep its binding.
+		var parts []struct{ Type string }
+		if json.Unmarshal(message.Content, &parts) == nil && len(parts) > 0 {
+			toolOnly := true
+			for _, part := range parts {
+				toolOnly = toolOnly && part.Type == "tool_result"
+			}
+			if toolOnly {
+				continue
+			}
+		}
+		digest := sha256.Sum256(items[i])
+		return session + "\x00" + strconv.Itoa(i) + ":" + hex.EncodeToString(digest[:12])
+	}
+	return ""
+}
+
+func routeAffinityKey(model, mode string) string {
+	return model + "\x00" + mode
+}
+
+func (s *Scheduler) orderRouteCandidates(candidates []*CandidateKey, route *types.AgentModelRoute, strategy, model string, id SessionIdentity) []*CandidateKey {
+	mode := routeAffinity(route, strategy)
+	scope := routeAffinityKey(model, mode)
+	if s.sessionSticky != nil && mode != "off" {
+		tag, _ := s.sessionSticky.GetWithLead(scope, id.Key, id.AgentID)
+		if tag == "" && mode == "auto" {
+			tag = s.sessionSticky.GetPrefix(scope, id.PrefixKey)
+		}
+		if tag != "" {
+			if reordered, moved := moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool { return routeCandidateID(c) == tag }); moved {
+				return s.applyRateLimitOrder(reordered, route, model)
+			}
+		}
+	}
+
+	switch strategy {
+	case "batch", "round_robin":
+		candidates = s.rotateSources(candidates, model)
+	case "least_busy":
+		candidates = s.orderLeastBusy(candidates, model)
+	case "weighted":
+		candidates = s.orderWeighted(candidates, model)
+	case "fast":
+		candidates = s.orderFast(candidates)
+	}
+
+	if reordered, moved := moveCandidateFirst(candidates, route.ActiveKey); moved {
+		candidates = reordered
+	}
+	return s.applyRateLimitOrder(candidates, route, model)
+}
+
+func (s *Scheduler) rotateSources(candidates []*CandidateKey, model string) []*CandidateKey {
+	// A provider with multiple keys still receives one turn per upstream model.
+	groups := make(map[string][]*CandidateKey)
+	var sourceIDs []string
+	for _, candidate := range candidates {
+		id := candidate.Provider.ID + "\x00" + candidate.TargetModel
+		if _, seen := groups[id]; !seen {
+			sourceIDs = append(sourceIDs, id)
+		}
+		groups[id] = append(groups[id], candidate)
+	}
+	s.mu.Lock()
+	cursor := s.rrIndex[model]
+	s.rrIndex[model] = cursor + 1
+	s.mu.Unlock()
+
+	ordered := make([]*CandidateKey, 0, len(candidates))
+	for i := range sourceIDs {
+		group := groups[sourceIDs[(cursor+i)%len(sourceIDs)]]
+		// Rotate the Keys inside each source without giving the source more turns.
+		keyStart := (cursor / len(sourceIDs)) % len(group)
+		ordered = append(ordered, group[keyStart:]...)
+		ordered = append(ordered, group[:keyStart]...)
+	}
+	return s.partitionFreeCandidates(ordered)
+}
+
+func (s *Scheduler) applyRateLimitOrder(candidates []*CandidateKey, route *types.AgentModelRoute, model string) []*CandidateKey {
+	if route.Options().RateLimitPolicy != "last" {
+		return candidates
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	times := s.rateLimited[model]
+	if len(times) > 0 {
+		sort.SliceStable(candidates, func(i, j int) bool {
+			return times[routeCandidateID(candidates[i])].Before(times[routeCandidateID(candidates[j])])
+		})
+	}
+	return candidates
+}
+
+func routeCandidateID(candidate *CandidateKey) string {
+	return candidate.KeyTag + "\x00" + candidate.TargetModel
+}
+
+func (s *Scheduler) rateLimitCooldown(route *types.AgentModelRoute, model string, candidate *CandidateKey, value string, duration time.Duration) time.Duration {
+	if route.Options().RateLimitPolicy == "last" {
+		s.mu.Lock()
+		if s.rateLimited[model] == nil {
+			s.rateLimited[model] = make(map[string]time.Time)
+		}
+		s.rateLimited[model][routeCandidateID(candidate)] = time.Now()
+		s.mu.Unlock()
+	}
+	if seconds, err := time.ParseDuration(strings.TrimSpace(value) + "s"); err == nil {
+		return max(duration, seconds)
+	}
+	if deadline, err := http.ParseTime(value); err == nil {
+		return max(duration, time.Until(deadline))
+	}
+	return duration
+}
+
+func (s *Scheduler) applyUpstreamCooldown(route *types.AgentModelRoute, model string, candidate *CandidateKey, keyID string,
+	status int, reason, retryAfter string, rate, server, network, auth time.Duration) int {
+	targetModel := candidate.TargetModel
+	switch reason {
+	case ReasonRateLimited:
+		rate = s.rateLimitCooldown(route, model, candidate, retryAfter, rate)
+	case ReasonQuotaExhausted:
+		if candidate.Provider.QuotaResetAt != "" {
+			if sec, _, err := s.cooldowns.ApplyQuotaCooldown(candidate.Provider.ID, targetModel, keyID, candidate.Provider.QuotaResetAt); err == nil {
+				return sec
+			}
+		}
+		if status == http.StatusPaymentRequired {
+			status = http.StatusTooManyRequests
+			targetModel = "" // exhausted account, across every model using this key
+			rate = max(rate, auth)
+		}
+	}
+	sec, _ := s.cooldowns.ApplyCooldown(candidate.Provider.ID, targetModel, keyID, status, rate, server, network, auth)
+	return sec
+}
+
+// When every usable key has an upstream limit, keep reporting 429 even on the
+// next request, when cooldowns avoid making any HTTP calls.
+func (s *Scheduler) exhaustedQuota(w http.ResponseWriter, candidates []*CandidateKey) bool {
+	var earliest time.Duration
+	for _, candidate := range candidates {
+		keyID := candidate.KeyEntry.ID
+		if keyID == "" {
+			keyID = candidate.KeyEntry.Label
+		}
+		wait := s.cooldowns.rateLimitRemaining(candidate.Provider.ID, candidate.TargetModel, keyID)
+		if wait <= 0 {
+			return false
+		}
+		if earliest == 0 || wait < earliest {
+			earliest = wait
+		}
+	}
+	if earliest <= 0 {
+		return false
+	}
+	seconds := int((earliest-1)/time.Second) + 1
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	return true
+}
+
+func routeFirstByteSeconds(route *types.AgentModelRoute, fallback int) int {
+	if seconds := route.Options().FirstByteTimeoutSec; seconds > 0 {
+		return min(seconds, int(HardBudgetTimeout/time.Second))
+	}
+	return fallback
+}

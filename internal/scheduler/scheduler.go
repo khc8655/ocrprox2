@@ -56,6 +56,7 @@ type Scheduler struct {
 	rpmLimiter         *RPMLimiter
 	providerRPMLimiter *RPMLimiter
 	rrIndex            map[string]int
+	rateLimited        map[string]map[string]time.Time
 	swrrCurrent        map[string]map[string]int
 	latency            *LatencyTracker
 	sessionSticky      *SessionStickyCache
@@ -114,6 +115,7 @@ func NewScheduler(
 		rpmLimiter:         NewRPMLimiter(60 * time.Second),
 		providerRPMLimiter: NewRPMLimiter(60 * time.Second),
 		rrIndex:            make(map[string]int),
+		rateLimited:        make(map[string]map[string]time.Time),
 		swrrCurrent:        make(map[string]map[string]int),
 		latency:            NewLatencyTracker(),
 		sessionSticky:      NewSessionStickyCache(defaultSessionStickyTTL, defaultSessionStickyMaxSize),
@@ -236,6 +238,14 @@ type CandidateKey struct {
 	// ReasoningEffort is the operator's per-candidate thinking level ("" = follow
 	// the client). applyCandidateReasoning turns it into the dialect's wire knob.
 	ReasoningEffort string
+	lane            string
+}
+
+func (c *CandidateKey) laneTag() string {
+	if c.lane != "" {
+		return c.lane
+	}
+	return c.KeyTag
 }
 
 // DescribeRouteCandidates explains, per configured candidate, why it cannot be
@@ -448,16 +458,30 @@ func (s *Scheduler) orderCandidates(
 		}
 	}
 
-	strategy := route.RoutingStrategy
-	if strategy == "" {
-		strategy = globalStrategy
+	strategy := effectiveStrategy(route, globalStrategy)
+	if len(route.Candidates) > 1 {
+		seen := make(map[string]bool, len(candidates))
+		unique := candidates[:0]
+		for _, candidate := range candidates {
+			id := routeCandidateID(candidate)
+			if !seen[id] {
+				unique = append(unique, candidate)
+				seen[id] = true
+			}
+		}
+		candidates = unique
 	}
-	if strategy == "" {
-		strategy = "sticky_failover"
+	if strategy == "batch" {
+		for _, candidate := range candidates {
+			candidate.lane = candidate.KeyTag + "|model:" + candidate.TargetModel
+		}
 	}
-
 	if len(candidates) <= 1 {
 		return CandidateOrder{List: candidates}
+	}
+
+	if usesRouteOrder(route, strategy) && strategy != "manual" {
+		return CandidateOrder{List: s.orderRouteCandidates(candidates, route, strategy, reqModel, ident)}
 	}
 
 	switch strategy {
@@ -574,10 +598,14 @@ func moveCandidateFirst(candidates []*CandidateKey, keyTag string) ([]*Candidate
 	if keyTag == "" {
 		return candidates, false
 	}
+	return moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool { return c.KeyTag == keyTag })
+}
+
+func moveMatchingCandidateFirst(candidates []*CandidateKey, matches func(*CandidateKey) bool) ([]*CandidateKey, bool) {
 	var active *CandidateKey
 	var others []*CandidateKey
 	for _, c := range candidates {
-		if c.KeyTag == keyTag && active == nil {
+		if active == nil && matches(c) {
 			active = c
 		} else {
 			others = append(others, c)
@@ -843,13 +871,20 @@ func (s *Scheduler) Dispatch(
 				})
 				return ErrProtocolUnsupported
 			}
+			// Filter before ordering so an incompatible provider can't claim a
+			// sticky opening or consume an attempt on a mixed route.
+			route = routeForProtocol(route, snap.Config.Providers, proto)
 		}
 	}
 
-	ident := ExtractSessionIdentity(r, reqBody)
 	globalStrategy := snap.Config.Settings.AgentRoutingStrategy
+	strategy := effectiveStrategy(route, globalStrategy)
+	ident := routeIdentity(r, reqBody, route, strategy)
 	order := s.orderCandidates(route, snap.Config.Providers, reqModel, globalStrategy, ident, true)
 	candidates := order.List
+	if strategy == "batch" && s.anyCandidateCapped(candidates) {
+		order.Claim, order.ClaimRelease = s.claimBatchOpening(budgetCtx, candidates)
+	}
 	// The claim is a real lane slot, taken while ordering so a burst cannot all
 	// see the same free slot. The attempt loop reuses it for the claimed key; if
 	// this request never reaches that key, the slot is given back on return.
@@ -901,7 +936,7 @@ func (s *Scheduler) Dispatch(
 		durAuth = 0
 	}
 
-	firstByteSec := settings.AgentFirstByteTimeoutSec
+	firstByteSec := routeFirstByteSeconds(route, settings.AgentFirstByteTimeoutSec)
 	if firstByteSec <= 0 {
 		firstByteSec = 120
 	}
@@ -915,9 +950,10 @@ func (s *Scheduler) Dispatch(
 	// an empty "all candidate keys failed: ".
 	var skips []string
 
+	attemptedUpstream := false
+	options := route.Options()
 	for i, cand := range candidates {
-		// Check budget
-		if budgetCtx.Err() != nil {
+		if budgetCtx.Err() != nil || (attemptedUpstream && options.DisableFailover) {
 			break
 		}
 
@@ -988,7 +1024,7 @@ func (s *Scheduler) Dispatch(
 
 			// 3. Concurrency tracking: start waiting (guaranteed cleanup via defer)
 			queuedStart := time.Now()
-			cancelWait := s.lanes.StartWaiting(cand.KeyTag)
+			cancelWait := s.lanes.StartWaiting(cand.laneTag())
 			defer cancelWait()
 
 			tryStart := time.Now()
@@ -1031,8 +1067,15 @@ func (s *Scheduler) Dispatch(
 			}
 			// The route editor lets the operator pin a thinking level per
 			// candidate; honour it on the wire instead of only storing it.
+			if route.NoReasoning && usesRouteOrder(route, strategy) {
+				mutatedBody, _ = applyRouteNormalization(mutatedBody, true, false)
+			}
 			if cand.ReasoningEffort != "" && !route.NoReasoning {
 				mutatedBody = applyCandidateReasoning(mutatedBody, cand, cand.Provider, s.reasoningCatalog())
+			}
+			if (options.MinimumVisionEffort || route.NoReasoning) && usesRouteOrder(route, strategy) &&
+				(strategy == "batch" || strategy == "least_busy") {
+				mutatedBody = applyBatchThinking(mutatedBody, cand, endpoint, route, s.reasoningCatalog())
 			}
 
 			// Construct URL
@@ -1043,7 +1086,13 @@ func (s *Scheduler) Dispatch(
 				targetURL = upstream.JoinUpstream(cand.Provider.BaseURL, endpoint)
 			}
 
-			upReq, reqErr := http.NewRequestWithContext(budgetCtx, http.MethodPost, targetURL, bytes.NewReader(mutatedBody))
+			attemptCtx := budgetCtx
+			if !clientStream {
+				var cancelAttempt context.CancelFunc
+				attemptCtx, cancelAttempt = context.WithTimeout(budgetCtx, durFirstByte)
+				defer cancelAttempt()
+			}
+			upReq, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodPost, targetURL, bytes.NewReader(mutatedBody))
 			if reqErr != nil {
 				return
 			}
@@ -1059,11 +1108,18 @@ func (s *Scheduler) Dispatch(
 			cancelWait()
 
 			var releaseBusy func()
-			if claimRelease != nil && cand.KeyTag == order.Claim {
-				// Ordering already took this key's slot; the attempt inherits it.
+			if claimRelease != nil && cand.laneTag() == order.Claim {
+				// Ordering already took this slot; the attempt inherits it.
 				releaseBusy, claimRelease = claimRelease, nil
+			} else if strategy == "batch" {
+				var ok bool
+				releaseBusy, ok = s.lanes.TryAcquireOne(cand.laneTag(), cand.MaxConc)
+				if !ok {
+					skips = append(skips, fmt.Sprintf("%s (max concurrency)", keyID))
+					return
+				}
 			} else {
-				releaseBusy = s.lanes.Acquire(cand.KeyTag, cand.MaxConc)
+				releaseBusy = s.lanes.Acquire(cand.laneTag(), cand.MaxConc)
 			}
 			var relOnce sync.Once
 			rel := func() { relOnce.Do(releaseBusy) }
@@ -1072,6 +1128,7 @@ func (s *Scheduler) Dispatch(
 			// Execute HTTP call
 			sendStart := time.Now()
 			onWire = true
+			attemptedUpstream = true
 			resp, callErr := client.Do(upReq)
 			sentMillis := time.Since(sendStart).Milliseconds()
 			tryElapsed := time.Since(tryStart).Milliseconds()
@@ -1081,7 +1138,12 @@ func (s *Scheduler) Dispatch(
 				lastErrSnippet = callErr.Error()
 				kind := classifyTransportError(callErr, ctx)
 				reason, errType := ClassifyFailure(504, []byte(lastErrSnippet), kind)
-				cooldownSec, _ := s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, 504, durRateLimit, durServerError, durNetwork, durAuth)
+				var cooldownSec int
+				if kind == FailureKindTimeout {
+					cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+				} else if kind != FailureKindClientAbort {
+					cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, 504, durRateLimit, durServerError, durNetwork, durAuth)
+				}
 				tries = append(tries, types.Try{
 					Attempt:            i + 1,
 					Provider:           cand.Provider.ID,
@@ -1110,19 +1172,9 @@ func (s *Scheduler) Dispatch(
 				rel()
 				lastErrSnippet = string(errBytes)
 
-				// Classify first: the daily-reset quota cooldown is only correct for a
-				// real balance/quota exhaustion. A plain 429 (RPM/TPM throttling) must
-				// keep the short rate-limit cooldown — otherwise one busy minute parks
-				// every key until the next quota_reset_at (observed: 7h12m), and the
-				// whole provider answers 502 no_candidate for the rest of the day.
 				reason, errType := ClassifyFailure(resp.StatusCode, errBytes, FailureKindHTTP)
-
-				cooldownSec, _ := s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, resp.StatusCode, durRateLimit, durServerError, durNetwork, durAuth)
-				if cand.Provider.QuotaResetAt != "" && reason == ReasonQuotaExhausted {
-					if sec, _, err := s.cooldowns.ApplyQuotaCooldown(cand.Provider.ID, cand.TargetModel, keyID, cand.Provider.QuotaResetAt); err == nil {
-						cooldownSec = sec
-					}
-				}
+				cooldownSec := s.applyUpstreamCooldown(route, reqModel, cand, keyID,
+					resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 
 				requestID := ExtractRequestID(resp.Header)
 
@@ -1197,7 +1249,9 @@ func (s *Scheduler) Dispatch(
 			if clientStream || upstreamStream {
 				streamHeadersCommitted := false
 				var keepaliveCb func()
-				if clientStream {
+				// Do not commit 200 before there is usable output when another
+				// key could still answer, or the first slow key ends failover.
+				if clientStream && (len(candidates) == 1 || options.DisableFailover) {
 					keepaliveCb = func() {
 						if !streamHeadersCommitted {
 							w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -1215,7 +1269,8 @@ func (s *Scheduler) Dispatch(
 					}
 				}
 
-				peekRes, peekErr := PeekFirstChunk(budgetCtx, resp.Body, s.keepaliveDur(), durFirstByte, keepaliveCb)
+				waitForContent := max(time.Nanosecond, durFirstByte-time.Since(sendStart))
+				peekRes, peekErr := PeekFirstChunk(attemptCtx, resp.Body, s.keepaliveDur(), waitForContent, keepaliveCb)
 
 				ttftMillis := time.Since(reqStart).Milliseconds()
 				tryTTFT := time.Since(tryStart).Milliseconds()
@@ -1232,16 +1287,22 @@ func (s *Scheduler) Dispatch(
 					// The upstream header said 200; the body is what failed. Keep the
 					// response status in step with the try (502), or the all-failed
 					// fallthrough would answer the client with 200 + an error body.
-					lastStatus = 502
+					lastStatus = http.StatusBadGateway
 					kind := classifyPeekError(peekErr, ctx)
-					reason, errType := ClassifyFailure(502, []byte(lastErrSnippet), kind)
-					cooldownSec, _ := s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, 502, durRateLimit, durServerError, durNetwork, durAuth)
+					var cooldownSec int
+					if kind == FailureKindTimeout {
+						lastStatus = http.StatusGatewayTimeout
+						cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+					} else if kind != FailureKindClientAbort {
+						cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, lastStatus, durRateLimit, durServerError, durNetwork, durAuth)
+					}
+					reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 					tries = append(tries, types.Try{
 						Attempt:            i + 1,
 						Provider:           cand.Provider.ID,
 						KeyID:              cand.KeyEntry.Label,
 						Model:              cand.TargetModel,
-						Status:             502,
+						Status:             lastStatus,
 						Millis:             tryElapsed,
 						TTFTMillis:         tryTTFT,
 						Reason:             reason,
@@ -1270,7 +1331,7 @@ func (s *Scheduler) Dispatch(
 							Mode:        "agent",
 							Endpoint:    endpoint,
 							ReqModel:    reqModel,
-							Status:      502,
+							Status:      lastStatus,
 							Stream:      clientStream,
 							TotalMillis: time.Since(reqStart).Milliseconds(),
 							ReqHeaders:  reqHeaders,
@@ -1319,7 +1380,7 @@ func (s *Scheduler) Dispatch(
 					w.Header().Set("X-Routed-Via", cand.Provider.ID)
 					w.WriteHeader(http.StatusOK)
 					_, _ = w.Write(aggBytes)
-					s.latency.Record(cand.KeyTag, tryElapsed)
+					s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
 					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand)
 
 					var usageTracker *StreamUsageTracker
@@ -1526,7 +1587,7 @@ func (s *Scheduler) Dispatch(
 				resp.Body.Close()
 				rel()
 
-				s.latency.Record(cand.KeyTag, tryTTFT)
+				s.latency.Record(routeCandidateID(cand), time.Since(sendStart).Milliseconds())
 				s.updateStickyKey(reqModel, ident, route, globalStrategy, cand)
 
 				if usageTracker != nil {
@@ -1592,23 +1653,28 @@ func (s *Scheduler) Dispatch(
 				lastStatus = http.StatusBadGateway
 				lastErrSnippet = readErr.Error()
 				kind := classifyTransportError(readErr, ctx)
-				if kind != FailureKindClientAbort {
+				var cooldownSec int
+				if kind == FailureKindTimeout {
+					lastStatus = http.StatusGatewayTimeout
+					cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+				} else if kind != FailureKindClientAbort {
 					kind = FailureKindBadResponse
 				}
-				reason, errType := ClassifyFailure(502, []byte(lastErrSnippet), kind)
+				reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 				tries = append(tries, types.Try{
-					Attempt:      i + 1,
-					Provider:     cand.Provider.ID,
-					KeyID:        cand.KeyEntry.Label,
-					Model:        cand.TargetModel,
-					Status:       http.StatusBadGateway,
-					Millis:       tryElapsed,
-					Reason:       reason,
-					ErrType:      errType,
-					Error:        compressErrorText(lastErrSnippet, usedSecrets),
-					RequestID:    ExtractRequestID(resp.Header),
-					ErrorSnippet: obs.ScrubStringWithSecrets(lastErrSnippet, usedSecrets...),
-					RespHeaders:  tryRespHeaders,
+					Attempt:            i + 1,
+					Provider:           cand.Provider.ID,
+					KeyID:              cand.KeyEntry.Label,
+					Model:              cand.TargetModel,
+					Status:             lastStatus,
+					Millis:             time.Since(tryStart).Milliseconds(),
+					CooldownAppliedSec: cooldownSec,
+					Reason:             reason,
+					ErrType:            errType,
+					Error:              compressErrorText(lastErrSnippet, usedSecrets),
+					RequestID:          ExtractRequestID(resp.Header),
+					ErrorSnippet:       obs.ScrubStringWithSecrets(lastErrSnippet, usedSecrets...),
+					RespHeaders:        tryRespHeaders,
 				})
 				return
 			}
@@ -1619,8 +1685,9 @@ func (s *Scheduler) Dispatch(
 			if errStatus, errSnippet, isErr := errInSuccessBody(respBody); isErr {
 				lastStatus = errStatus
 				lastErrSnippet = errSnippet
-				cooldownSec, _ := s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, errStatus, durRateLimit, durServerError, durNetwork, durAuth)
 				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), FailureKindHTTP)
+				cooldownSec := s.applyUpstreamCooldown(route, reqModel, cand, keyID,
+					errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 				currAttempt := TryAttempt{
 					Provider:     cand.Provider.ID,
 					KeyID:        keyID,
@@ -1694,7 +1761,7 @@ func (s *Scheduler) Dispatch(
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(respBody)
 
-			s.latency.Record(cand.KeyTag, tryElapsed)
+			s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
 			s.updateStickyKey(reqModel, ident, route, globalStrategy, cand)
 			if hasObs {
 				usageTracker := NewStreamUsageTracker(reqStart, tryElapsed)
@@ -1787,6 +1854,16 @@ func (s *Scheduler) Dispatch(
 	if len(tries) == 0 && len(skips) > 0 {
 		status = http.StatusServiceUnavailable
 	}
+	if ctx.Err() == nil && budgetCtx.Err() != nil {
+		status = http.StatusGatewayTimeout
+	}
+	problemType := "upstream_error"
+	if s.exhaustedQuota(w, candidates) {
+		status = http.StatusTooManyRequests
+	}
+	if status == http.StatusTooManyRequests {
+		problemType = "rate_limit_error"
+	}
 	lastStatus = status // keep the failure log line in step with what the client saw
 	reason := lastErrSnippet
 	if reason == "" && len(skips) > 0 {
@@ -1808,7 +1885,7 @@ func (s *Scheduler) Dispatch(
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error": map[string]any{
 			"message": fmt.Sprintf("all candidate keys failed: %s", obs.ScrubStringWithSecrets(reason, usedSecrets...)),
-			"type":    "upstream_error",
+			"type":    problemType,
 		},
 	})
 
@@ -1831,12 +1908,20 @@ func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, rout
 	if route == nil || cand == nil || s.sessionSticky == nil {
 		return
 	}
-	strategy := route.RoutingStrategy
-	if strategy == "" {
-		strategy = globalStrategy
+	strategy := effectiveStrategy(route, globalStrategy)
+	mode := routeAffinity(route, strategy)
+	if mode == "off" {
+		return
 	}
-	if strategy == "" {
-		strategy = "sticky_failover"
+	if usesRouteOrder(route, strategy) && strategy != "manual" {
+		model := routeAffinityKey(reqModel, mode)
+		if ident.Key != "" {
+			s.sessionSticky.Set(model, ident.Key, ident.AgentID, routeCandidateID(cand))
+		}
+		if mode == "auto" && ident.AgentID == "" && ident.PrefixKey != "" {
+			s.sessionSticky.SetPrefix(model, ident.PrefixKey, routeCandidateID(cand))
+		}
+		return
 	}
 	if strategy != "sticky_failover" {
 		return

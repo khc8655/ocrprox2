@@ -96,6 +96,7 @@
     for (const id of ['settingsSectFullLocal', 'settingsGrpGuards', 'settingsGrpHub', 'settingsSectFullSystem']) {
       $(id).hidden = hub;
     }
+    $('settingsAdvancedRouting').textContent = hub ? 'Lite 节点高级调度设置' : '高级调度设置';
     $('settingsContent').classList.toggle('console-narrow', !hub);
   }
 
@@ -110,7 +111,7 @@
       ].join('');
       const cooldownRows = $('cooldownRows');
       cooldownRows.insertAdjacentHTML('beforeend', [
-        settingRow('首字超时', '等待上游首个字片的时限，超时自动切换来源。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
+        settingRow('上游响应超时', '流式等首段内容，非流式等完整响应。超时后按路由规则切换 Key。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
         settingRow('429 限流', 'Key 被上游限流（HTTP 429）后暂停调度的时长。', `<div id="cfgCooldown429Slot"></div>`),
         settingRow('5xx 错误', '上游返回 5xx 服务端异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldown5xxSlot"></div>`),
         settingRow('网络超时', '网络异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldownNetSlot"></div>`),
@@ -157,8 +158,8 @@
       ].join('');
       mountSegControl($('cfgOcrInflightSlot'), {
         id: 'cfgOcrInflight',
-        presets: [{ value: '2', label: '2' }, { value: '4', label: '4' }, { value: '8', label: '8' }],
-        value: '4',
+        presets: ['2', '4', DEFAULT_OCR_INFLIGHT].map((value) => ({ value, label: value })),
+        value: DEFAULT_OCR_INFLIGHT,
         min: 1,
         max: 64,
       });
@@ -419,7 +420,7 @@
     setVal('cfgCooldown5xx', isZeroVersion && !s.cooldown_server_error_sec ? 30 : (s.cooldown_server_error_sec ?? 30));
     setVal('cfgCooldownNet', isZeroVersion && !s.cooldown_network_error_sec ? 15 : (s.cooldown_network_error_sec ?? 15));
     setVal('cfgCooldownAuth', isZeroVersion && !s.cooldown_auth_error_sec ? 86400 : (s.cooldown_auth_error_sec ?? 86400));
-    setVal('cfgOcrInflight', s.ocr_max_inflight || 4);
+    setVal('cfgOcrInflight', s.ocr_max_inflight || DEFAULT_OCR_INFLIGHT);
     setVal('cfgKbConcurrency', s.kb_global_max_concurrency || 16);
 
     const gwBaseUrlGroup = $('gwBaseUrlGroup');
@@ -533,7 +534,7 @@
     if (cdNet.error) return toast(cdNet.error, 'err');
     const cdAuth = parseBoundedInt('cfgCooldownAuth', '鉴权失败冷却', 0, 604800, 86400);
     if (cdAuth.error) return toast(cdAuth.error, 'err');
-    const ocrInf = parseBoundedInt('cfgOcrInflight', 'OCR 预读并发上限', 1, 64, 4);
+    const ocrInf = parseBoundedInt('cfgOcrInflight', 'OCR 预读并发上限', 1, 64, Number(DEFAULT_OCR_INFLIGHT));
     if (ocrInf.error) return toast(ocrInf.error, 'err');
     const kbConc = parseBoundedInt('cfgKbConcurrency', '固定通道全局并发上限', 1, 256, 16);
     if (kbConc.error) return toast(kbConc.error, 'err');

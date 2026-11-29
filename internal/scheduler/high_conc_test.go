@@ -106,9 +106,10 @@ func TestScheduler_HighConcurrencyStrategies_Weighted_LeastBusy_Fast_RoundRobin(
 			{Provider: "p1", KeyLabel: "k3", Enabled: true},
 		},
 	}
-	sched.Latency().Record("p1:k1", 420)
-	sched.Latency().Record("p1:k2", 85)
-	sched.Latency().Record("p1:k3", 210)
+	samples := map[string]int64{"p1:k1": 420, "p1:k2": 85, "p1:k3": 210}
+	for _, candidate := range sched.OrderCandidates(fastRoute, providers, "fast-model") {
+		sched.Latency().Record(routeCandidateID(candidate), samples[candidate.KeyTag])
+	}
 	ordFast := sched.OrderCandidates(fastRoute, providers, "fast-model")
 	if ordFast[0].KeyTag != "p1:k2" || ordFast[1].KeyTag != "p1:k3" || ordFast[2].KeyTag != "p1:k1" {
 		t.Errorf("fast order mismatch: got [%s, %s, %s]", ordFast[0].KeyTag, ordFast[1].KeyTag, ordFast[2].KeyTag)

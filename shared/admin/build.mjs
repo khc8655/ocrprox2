@@ -65,7 +65,9 @@ const presetDisplay = presetCatalog.providers.map((preset) => {
   };
 });
 const presetDisplayJs = JSON.stringify(presetDisplay).replace(/</g, '\\u003c');
-const appJs = `(function () {\nconst BUILTIN_PRESET_DISPLAY = ${presetDisplayJs};\n${appJsPaths
+const settingsSchema = JSON.parse(readFileSync(join(projectRoot, 'shared/config/settings.schema.json'), 'utf8'));
+const ocrInflight = settingsSchema.properties.ocr_max_inflight.default;
+const appJs = `(function () {\nconst DEFAULT_OCR_INFLIGHT = '${ocrInflight}';\nconst BUILTIN_PRESET_DISPLAY = ${presetDisplayJs};\n${appJsPaths
   .map((f) => readFileSync(join(adminDir, f), 'utf8').replace(/\s+$/, ''))
   .join('\n')}\n})();`;
 

@@ -16,8 +16,10 @@ package scheduler
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
+	"github.com/khc8655/llmproxy2/internal/adapters"
 	"github.com/khc8655/llmproxy2/internal/modelcatalog"
 	"github.com/khc8655/llmproxy2/internal/types"
 )
@@ -99,6 +101,92 @@ func applyCandidateReasoning(body []byte, cand *CandidateKey, provider *types.Pr
 		return body
 	}
 	return out
+}
+
+func applyBatchThinking(body []byte, candidate *CandidateKey, endpoint string, route *types.AgentModelRoute, catalog *modelcatalog.Catalog) []byte {
+	protocol := EntryProtocol(endpoint)
+	if catalog == nil || protocol == "" {
+		return body
+	}
+	preset := candidate.Provider.PresetID
+	if preset == "" || preset == "custom" {
+		preset = candidate.Provider.ID
+	}
+	levels := catalog.Efforts(preset, candidate.TargetModel)
+	budget, _, hasBudget := catalog.BudgetRange(preset, candidate.TargetModel)
+	if len(levels) == 0 && !hasBudget {
+		if _, found := catalog.Lookup(preset, candidate.TargetModel); !found {
+			// Generic providers have no preset binding. Reuse an agreed model
+			// signature, leaving ambiguous resellers on their own defaults.
+			if cap, matching, total := catalog.CapabilityByModelID(candidate.TargetModel); cap.Found && matching == total {
+				levels, budget, hasBudget = cap.Efforts, cap.BudgetMin, cap.HasBudget
+			}
+		}
+	}
+	if (protocol == ProtoAnthropic && (!hasBudget || budget <= 0)) || (protocol == ProtoOpenAI && len(levels) == 0) {
+		return body
+	}
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
+		return body
+	}
+	vision := route.Options().MinimumVisionEffort && (containsImage(payload["messages"]) || containsImage(payload["input"]))
+	if protocol == ProtoAnthropic {
+		if !vision {
+			return body
+		}
+		maxTokens, ok := numberField(payload["max_tokens"])
+		if !ok || int64(budget) >= maxTokens {
+			return body
+		}
+		payload["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
+	} else {
+		effort := "none"
+		if vision {
+			effort = modelcatalog.NearestEffort("none", levels)
+		} else if !route.NoReasoning {
+			return body
+		}
+		if !slices.Contains(levels, effort) {
+			return body
+		}
+		if strings.HasSuffix(endpoint, "/responses") {
+			reasoning, ok := payload["reasoning"].(map[string]any)
+			if !ok {
+				reasoning = make(map[string]any)
+			}
+			reasoning["effort"] = effort
+			payload["reasoning"] = reasoning
+		} else {
+			payload["reasoning_effort"] = effort
+			rules := adapters.ResolveAdapterRules(candidate.Provider)
+			if (rules != nil && rules.GeminiCompat) || strings.Contains(strings.ToLower(candidate.TargetModel), "gemini") {
+				adapters.ApplyGeminiThinking(payload, candidate.TargetModel)
+			}
+		}
+	}
+	if encoded, err := json.Marshal(payload); err == nil {
+		return encoded
+	}
+	return body
+}
+
+func containsImage(content any) bool {
+	items, _ := content.([]any)
+	for _, item := range items {
+		part, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch part["type"] {
+		case "image", "image_url", "input_image":
+			return true
+		}
+		if containsImage(part["content"]) {
+			return true
+		}
+	}
+	return false
 }
 
 // providerIsAnthropic mirrors protocolHints: an explicit anthropic api_type, or

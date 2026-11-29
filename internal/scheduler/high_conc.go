@@ -31,7 +31,7 @@ const (
 // runs out.
 var laneQueueWait = defaultMaxConcWait
 
-// LatencyTracker records smoothed EWMA latencies (ms) per candidate KeyTag
+// LatencyTracker records smoothed EWMA latencies (ms) per key and upstream model
 // to power Magpie-style "fast" adaptive routing under high concurrency.
 type LatencyTracker struct {
 	mu      sync.RWMutex
@@ -89,7 +89,7 @@ func (s *Scheduler) isCandidateSaturated(c *CandidateKey) bool {
 	if c == nil || c.MaxConc <= 0 || s.lanes == nil {
 		return false
 	}
-	return s.lanes.ActiveCount(c.KeyTag) >= c.MaxConc
+	return s.lanes.ActiveCount(c.laneTag()) >= c.MaxConc
 }
 
 // partitionFreeCandidates moves unsaturated candidates (ActiveCount < MaxConc)
@@ -241,8 +241,8 @@ func (s *Scheduler) orderFast(candidates []*CandidateKey) []*CandidateKey {
 		if si != sj {
 			return !si
 		}
-		li, oki := s.latency.Get(ci.KeyTag)
-		lj, okj := s.latency.Get(cj.KeyTag)
+		li, oki := s.latency.Get(routeCandidateID(ci))
+		lj, okj := s.latency.Get(routeCandidateID(cj))
 		if oki != okj {
 			return !oki // Probe unmeasured candidates first
 		}
@@ -451,7 +451,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	if orderModelKey == "" {
 		orderModelKey = spec.Category
 	}
-	candidates := s.OrderCandidatesForSession(route, snap.Config.Providers, orderModelKey, fallbackStrat, "")
+	strategy := effectiveStrategy(route, fallbackStrat)
+	ident := routeIdentity(r, normBody, route, strategy)
+	candidates := s.orderCandidates(route, snap.Config.Providers, orderModelKey, fallbackStrat, ident, false).List
 	if len(candidates) == 0 {
 		msg := fmt.Sprintf("no candidate keys available for %s", orderModelKey)
 		if notes := DescribeRouteCandidates(route, snap.Config.Providers); len(notes) > 0 {
@@ -474,7 +476,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	if timeoutSec <= 0 {
 		timeoutSec = 60
 	}
+	timeoutSec = routeFirstByteSeconds(route, timeoutSec)
 	client := s.getClient(timeoutSec)
+	options := route.Options()
 
 	var (
 		tries          []types.Try
@@ -507,10 +511,11 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		if cid == "" {
 			cid = c.KeyEntry.Label
 		}
-		if s.cooldowns.IsCooledDown(c.Provider.ID, c.TargetModel, cid) {
+		if s.cooldowns.IsCooledDown(c.Provider.ID, c.TargetModel, cid) ||
+			(strategy == "batch" && !s.isCandidateHealthy(c)) {
 			continue
 		}
-		laneChoices = append(laneChoices, LaneChoice{Tag: c.KeyTag, Cap: c.MaxConc})
+		laneChoices = append(laneChoices, LaneChoice{Tag: c.laneTag(), Cap: c.MaxConc})
 	}
 	claimTag, claimRel, _ := s.lanes.TryAcquireFirst(laneChoices)
 	if claimRel == nil && len(laneChoices) > 0 {
@@ -531,8 +536,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		defer claimRel()
 	}
 
+	attemptedUpstream := false
 	for _, cand := range candidates {
-		if budgetCtx.Err() != nil {
+		if budgetCtx.Err() != nil || (attemptedUpstream && options.DisableFailover) {
 			break
 		}
 		keyID := cand.KeyEntry.ID
@@ -553,11 +559,11 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		// key with room.
 		var releaseBusy func()
 		usedClaim := false
-		if claimTag == cand.KeyTag && claimRel != nil {
+		if claimTag == cand.laneTag() && claimRel != nil {
 			releaseBusy = claimRel
 			usedClaim = true
 		} else {
-			rel, ok := s.lanes.TryAcquireOne(cand.KeyTag, cand.MaxConc)
+			rel, ok := s.lanes.TryAcquireOne(cand.laneTag(), cand.MaxConc)
 			if !ok {
 				skips = append(skips, fmt.Sprintf("%s (max concurrency)", keyID))
 				continue
@@ -630,7 +636,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				}
 			}()
 			queuedStart := time.Now()
-			cancelWait := s.lanes.StartWaiting(cand.KeyTag)
+			cancelWait := s.lanes.StartWaiting(cand.laneTag())
 			defer cancelWait()
 			tryStart := time.Now()
 
@@ -674,8 +680,18 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			if buildErr != nil {
 				return
 			}
+			if route.NoReasoning && usesRouteOrder(route, strategy) {
+				reqBytes, _ = applyRouteNormalization(reqBytes, true, false)
+			}
+			if (options.MinimumVisionEffort || route.NoReasoning) && usesRouteOrder(route, strategy) &&
+				(strategy == "batch" || strategy == "least_busy") && spec.Category == "ocr" &&
+				strings.HasSuffix(strings.SplitN(targetURL, "?", 2)[0], "/chat/completions") {
+				reqBytes = applyBatchThinking(reqBytes, cand, "/v1/chat/completions", route, s.reasoningCatalog())
+			}
 
-			upReq, reqErr := http.NewRequestWithContext(budgetCtx, http.MethodPost, targetURL, bytes.NewReader(reqBytes))
+			attemptCtx, cancelAttempt := context.WithTimeout(budgetCtx, time.Duration(timeoutSec)*time.Second)
+			defer cancelAttempt()
+			upReq, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodPost, targetURL, bytes.NewReader(reqBytes))
 			if reqErr != nil {
 				return
 			}
@@ -690,6 +706,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 			sendStart := time.Now()
 			onWire = true
+			attemptedUpstream = true
 			resp, callErr := client.Do(upReq)
 			sentMillis := time.Since(sendStart).Milliseconds()
 			tryElapsed := time.Since(tryStart).Milliseconds()
@@ -698,14 +715,20 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				lastStatus = http.StatusBadGateway
 				lastErrSnippet = callErr.Error()
 				kind := classifyTransportError(callErr, ctx)
-				reason, errType := ClassifyFailure(http.StatusBadGateway, []byte(lastErrSnippet), kind)
-				cooldownSec, _ := s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, http.StatusBadGateway, durRateLimit, durServerError, durNetwork, durAuth)
+				var cooldownSec int
+				if kind == FailureKindTimeout {
+					lastStatus = http.StatusGatewayTimeout
+					cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+				} else if kind != FailureKindClientAbort {
+					cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, lastStatus, durRateLimit, durServerError, durNetwork, durAuth)
+				}
+				reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 				tries = append(tries, types.Try{
 					Attempt:            len(tries) + 1,
 					Provider:           cand.Provider.ID,
 					KeyID:              cand.KeyEntry.Label,
 					Model:              cand.TargetModel,
-					Status:             http.StatusBadGateway,
+					Status:             lastStatus,
 					Millis:             tryElapsed,
 					Reason:             reason,
 					ErrType:            errType,
@@ -729,17 +752,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				releaseSlot()
 				lastErrSnippet = string(errBytes)
 
-				// Same rule as the streaming path (scheduler.go): the daily-reset
-				// quota cooldown is only for a genuine balance/quota exhaustion; a
-				// plain 429 keeps the short rate-limit cooldown.
 				reason, errType := ClassifyFailure(resp.StatusCode, errBytes, FailureKindHTTP)
-
-				cooldownSec, _ := s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, resp.StatusCode, durRateLimit, durServerError, durNetwork, durAuth)
-				if cand.Provider.QuotaResetAt != "" && reason == ReasonQuotaExhausted {
-					if sec, _, qErr := s.cooldowns.ApplyQuotaCooldown(cand.Provider.ID, cand.TargetModel, keyID, cand.Provider.QuotaResetAt); qErr == nil {
-						cooldownSec = sec
-					}
-				}
+				cooldownSec := s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
+					resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 
 				currAttempt := TryAttempt{
 					Provider:     cand.Provider.ID,
@@ -784,6 +799,19 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			if readErr != nil {
 				lastStatus = http.StatusBadGateway
 				lastErrSnippet = readErr.Error()
+				kind := classifyTransportError(readErr, ctx)
+				var cooldownSec int
+				if kind == FailureKindTimeout {
+					lastStatus = http.StatusGatewayTimeout
+					cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+				}
+				reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
+				tries = append(tries, types.Try{
+					Attempt: len(tries) + 1, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
+					Model: cand.TargetModel, Status: lastStatus, Reason: reason, ErrType: errType,
+					Millis: time.Since(tryStart).Milliseconds(), CooldownAppliedSec: cooldownSec,
+					Error: compressErrorText(lastErrSnippet, usedSecrets),
+				})
 				trailParts = append(trailParts, fmt.Sprintf("%s=read_err", cand.KeyTag))
 				return
 			}
@@ -796,7 +824,8 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				lastStatus = errStatus
 				lastErrSnippet = errSnippet
 				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), FailureKindHTTP)
-				cooldownSec, _ := s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, errStatus, durRateLimit, durServerError, durNetwork, durAuth)
+				cooldownSec := s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
+					errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 				currAttempt := TryAttempt{
 					Provider:     cand.Provider.ID,
 					KeyID:        keyID,
@@ -834,7 +863,10 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			}
 
 			// Success! Record latency for "fast" strategy and transform response
-			s.latency.Record(cand.KeyTag, tryElapsed)
+			s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
+			if usesRouteOrder(route, strategy) {
+				s.updateStickyKey(orderModelKey, ident, route, fallbackStrat, cand)
+			}
 			if spec.TransformBody != nil {
 				respBody = spec.TransformBody(cand, respBody)
 			}
@@ -939,6 +971,16 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	if len(tries) == 0 && len(skips) > 0 {
 		status = http.StatusServiceUnavailable
 	}
+	if ctx.Err() == nil && budgetCtx.Err() != nil {
+		status = http.StatusGatewayTimeout
+	}
+	problemType := "upstream_error"
+	if s.exhaustedQuota(w, candidates) {
+		status = http.StatusTooManyRequests
+	}
+	if status == http.StatusTooManyRequests {
+		problemType = "rate_limit_error"
+	}
 	reason := lastErrSnippet
 	if reason == "" && len(skips) > 0 {
 		reason = "skipped: " + strings.Join(skips, "; ")
@@ -952,7 +994,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error": map[string]any{
 			"message": fmt.Sprintf("all candidate keys failed: %s", obs.ScrubStringWithSecrets(reason, usedSecrets...)),
-			"type":    "upstream_error",
+			"type":    problemType,
 		},
 	})
 

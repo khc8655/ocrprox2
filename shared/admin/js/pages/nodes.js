@@ -244,14 +244,14 @@
 
   // Node list auto-refresh: the promised UX is "install succeeds → the row turns
   // online", and a node's only signal is its periodic config sync (last_seen).
-  // 15s mirrors the hub overview's online threshold granularity. 统计页（stats）
+  // 15s mirrors the hub overview's online threshold granularity. 概览
   // 与节点列表共用这一路轮询：节点上报变了，两处一起刷新。
   function startNodesPolling() {
     if (state.nodesTimer) clearInterval(state.nodesTimer);
     if (!window.HOST.capabilities.nodeManager) return;
     state.nodesTimer = setInterval(async () => {
       if (document.visibilityState === 'hidden' || !window.HOST.getToken()) return;
-      if (state.activeTab !== 'nodes' && state.activeTab !== 'stats') return;
+      if (state.activeTab !== 'nodes' && state.activeTab !== 'activity') return;
       // Skip while the install dialog is open: re-rendering under it is fine,
       // but a failed refresh behind the modal silently resets the editor state.
       if (!$('nodeInstallOverlay')?.hidden) return;
@@ -262,7 +262,7 @@
         if (res && res.ok) {
           state.nodes = res.nodes || [];
           renderNodesList();
-          if (state.activeTab === 'stats') renderStatsView();
+          if (state.activeTab === 'activity') renderStatsView();
         }
       } catch (_) {}
     }, 15000);
@@ -374,7 +374,7 @@
       ${role === 'full' ? `<div class="notice-strip notice-strip--warn mb-2">
         <span>Full 节点后台登录密码 (请妥善保存): <strong class="tabular">${eh(adminPass)}</strong></span>
         <button class="btn btn--sm" data-copy-admin-pass type="button">复制密码</button>
-      </div>` : ''}
+      </div>` : '<div class="notice-strip mb-2"><span>Lite 从 Hub 拉取已授权的模型和运行设置。安装后可用 <code>/v1/models</code> 查看同步的模型，用 <code>/healthz</code> 检查状态。</span></div>'}
       <div class="notice-strip mb-2">
         <span>客户端接入信息 — <strong class="tabular" data-client-base-hint></strong> · API Key: <strong class="tabular">${eh(clientKey || '请先在系统设置配置主客户端密钥')}</strong></span>
         ${clientKey ? '<button class="btn btn--sm" data-copy-client-key type="button">复制 API Key</button>' : ''}

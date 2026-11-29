@@ -82,6 +82,7 @@ active_key: mRoute.active_key || '',
 no_reasoning: Boolean(mRoute.no_reasoning),
 force_non_stream: Boolean(mRoute.force_non_stream),
 allow_key_fallback: Boolean(mRoute.allow_key_fallback),
+...(mRoute.routing_options ? { routing_options: mRoute.routing_options } : {}),
 candidates,
 };
 }

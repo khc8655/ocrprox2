@@ -824,7 +824,7 @@ func TestLocalSource_StrictNoMixedKeys_And_DefaultSettings(t *testing.T) {
 		snapInit.Config.Settings.CooldownServerErrorSec != 30 ||
 		snapInit.Config.Settings.CooldownNetworkErrorSec != 15 ||
 		snapInit.Config.Settings.CooldownAuthErrorSec != 86400 ||
-		snapInit.Config.Settings.OCRMaxInflight != 4 ||
+		snapInit.Config.Settings.OCRMaxInflight != types.DefaultOCRMaxInflight ||
 		snapInit.Config.Settings.KBGlobalMaxConcurrency != 16 {
 		t.Fatalf("P1-3: expected cold-start schema defaults, got %+v", snapInit.Config.Settings)
 	}
@@ -964,8 +964,8 @@ func TestLocalSource_EnforceVaultLock(t *testing.T) {
 	if got.ID != "vk-1" || got.Label != "vk-1" || got.Key != "sk-test-vault-real-1" {
 		t.Errorf("key lock: expected vk-1 value/label restored, got %+v", got)
 	}
-	if got.Enabled != false {
-		t.Errorf("key lock: expected Enabled toggle from submission to pass through, got %v", got.Enabled)
+	if !got.Enabled {
+		t.Error("key lock: a submitted toggle must not change a Hub-managed key")
 	}
 	if got.LastTest == nil || !got.LastTest.OK || got.LastTest.LatencyMS != 42 || got.LastTest.ReplyText != "你好" {
 		t.Errorf("key lock: expected submitted last_test metadata to survive, got %+v", got.LastTest)

@@ -496,7 +496,7 @@ func TestScheduler_KeepaliveHeadersAndStreamOnlyJsonSafety(t *testing.T) {
 		t.Errorf("expected X-Routed-Via=p-so, got %q", rec.Header().Get("X-Routed-Via"))
 	}
 
-	// 2. Streaming client with slow TTFT commits SSE headers once on keepalive, and on post-commit peek error writes SSE error without failing over
+	// 2. An explicitly single-attempt stream may commit on keepalive and return a later error as SSE.
 	var k2Hit bool
 	tsSlowFail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.Header.Get("Authorization"), "sk-2") {
@@ -526,7 +526,8 @@ func TestScheduler_KeepaliveHeadersAndStreamOnlyJsonSafety(t *testing.T) {
 		},
 		AgentModels: map[string]*types.AgentModelRoute{
 			"m-st": {
-				Enabled: true,
+				Enabled:        true,
+				RoutingOptions: &types.RouteOptions{DisableFailover: true},
 				Candidates: []*types.RouteCandidate{
 					{Provider: "p-stream", KeyLabel: "k1", Enabled: true},
 					{Provider: "p-stream", KeyLabel: "k2", Enabled: true},

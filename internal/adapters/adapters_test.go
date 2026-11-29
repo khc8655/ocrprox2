@@ -880,3 +880,22 @@ func TestExtendedAdapterRules_PresetFallback_Ceiling_GooglePrefix_SystemFirst_No
 		t.Errorf("expected aggregated len %d, got %d", len(bigContent), len(gotAggContent))
 	}
 }
+
+func TestResolveOfficialGoogleCompatibility(t *testing.T) {
+	for _, test := range []struct {
+		url    string
+		gemini bool
+		prefix bool
+	}{
+		{"https://generativelanguage.googleapis.com/v1beta/openai", true, false},
+		{"https://aiplatform.googleapis.com/v1/projects/test/locations/global/endpoints/openapi", true, true},
+		{"https://region-aiplatform.googleapis.com/v1beta1/projects/test/locations/region/endpoints/openapi", true, true},
+		{"https://aiplatform.googleapis.com.example.test/v1/projects/test/locations/global/endpoints/openapi", false, false},
+		{"https://generativelanguage.googleapis.com/v1beta/models", false, false},
+	} {
+		rules := ResolveAdapterRules(&types.ProviderConfig{PresetID: "custom", BaseURL: test.url})
+		if (rules != nil && rules.GeminiCompat) != test.gemini || (rules != nil && rules.EnsureGooglePrefix) != test.prefix {
+			t.Errorf("%s: unexpected compatibility rules: %+v", test.url, rules)
+		}
+	}
+}

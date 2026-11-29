@@ -145,7 +145,7 @@
     const navModels = $('navModels');
     const navNodes = $('navNodes');
     const navAccess = $('navAccess');
-    const navActivity = $('navActivity');
+    const statsView = $('statsView');
     const topVersionBox = $('topVersionBox');
     const cfgVaultLinkBox = $('cfgVaultLinkBox');
     const fullOverviewBox = $('fullOverviewBox');
@@ -155,9 +155,7 @@
     // 接入信息 only describes a gateway this console can answer for: the Hub is
     // a config plane with no data plane of its own.
     if (navAccess) navAccess.hidden = isHub;
-    // Hub 没有独立概览页：导航只剩「节点 / 供应商 / 模型 / 设置」，
-    // 登录后默认进「节点」；活跃节点信息由节点列表本身承担。
-    if (navActivity) navActivity.hidden = isHub;
+    if (statsView) statsView.hidden = !isHub;
     if (topVersionBox) topVersionBox.hidden = !caps.vaultHub;
     if (cfgVaultLinkBox) cfgVaultLinkBox.hidden = !caps.vaultClient;
     if (fullOverviewBox) fullOverviewBox.hidden = isHub;
@@ -175,9 +173,7 @@
     if (modelsTitle) {
       modelsTitle.textContent = '模型';
     }
-    // Hub 登录后默认进「节点」（导航已无「概览」页）；Full 仍是「概览」。
-    state.activeTab = isHub ? 'nodes' : 'activity';
-    switchTab(state.activeTab);
+    switchTab('activity');
   }
 
   function setupTheme() {
@@ -584,9 +580,9 @@
     if (/\/messages\b/i.test(url)) {
       protocol = 'anthropic-messages';
       base = url.replace(/\/messages.*$/i, '');
-    } else if (/\/chat\/completions\b/i.test(url)) {
+    } else if (/\/(chat\/completions|responses)\b/i.test(url)) {
       protocol = 'openai-completions';
-      base = url.replace(/\/chat\/completions.*$/i, '');
+      base = url.replace(/\/(chat\/completions|responses).*$/i, '');
     } else if (/\/v1beta\b/i.test(url) || /generativelanguage/i.test(url)) {
       protocol = 'gemini';
     }
@@ -666,9 +662,8 @@
     }
 
     // 节点页的「刷新」。
-    clk($('btnHubRefreshOverview'), async () => {
-      await loadNodesData();
-    });
+    clk($('btnHubRefreshOverview'), loadNodesData);
+    if (isHubMode()) clk($('btnStatsRefresh'), loadNodesData);
   }
 
   function setupConfigBackup() {
@@ -884,7 +879,9 @@
       if (el) el.disabled = dis;
     };
     setDisabled('newProvName', vaultMode);
-    setDisabled('newProvBaseUrl', vaultMode);
+    setDisabled('add_p_base', vaultMode);
+    setDisabled('add_p_ant', vaultMode);
+    setDisabled('newProvKeyName', vaultMode);
     setDisabled('newProvApiKey', vaultMode);
     toggle('newProvVaultGroup', vaultMode);
     toggle('newProvForm', !vaultMode);
@@ -898,7 +895,6 @@
       renderVaultProviderPicks();
     } else {
       state.addProvVaultPick = '';
-      applyPresetAutoMatch();
     }
   }
 
@@ -1020,15 +1016,6 @@
     }
     const all = Object.values(PRESETS_META);
     return (idKey && byId(all)) || (nameKey && byName(all)) || null;
-  }
-
-  // 预设匹配：按操作者在下拉里显式选的预设，或按输入的名称 / ID / Base URL 主机名
-  // 自动匹配（规则 A）。地址未填时用预设地址回填。
-  function applyPresetAutoMatch() {
-    if (($('newProvSource')?.value || 'custom') !== 'custom') return;
-    const meta = matchPresetMeta($('newProvName')?.value, $('newProvBaseUrl')?.value);
-    const baseEl = $('newProvBaseUrl');
-    if (meta && baseEl && !baseEl.value.trim() && meta.base_url) baseEl.value = meta.base_url;
   }
 
   // --- 4b. 接入信息 view (its own tab) --------------------------------------

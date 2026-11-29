@@ -167,12 +167,12 @@
 | `POST /v1/responses` | ✓ | ✓ | `404` (模式门禁) | `CLIENT_KEY` 强制 |
 | `POST /v1/embeddings` | `404` | `404` | ✓ (需已配置 `embedding` 同名路由，否则 `404`) | `CLIENT_KEY` 强制 |
 | `POST /v1/rerank` | `404` | `404` | ✓ (需已配置 `reranker` 同名路由，否则 `404`) | `CLIENT_KEY` 强制 |
-| `POST /v1/ocr` | `404` | `404` | ✓ (预读信号量 + 零拷贝流式；需已配置 `ocr` 同名路由，否则 `404`) | `CLIENT_KEY` 强制 |
+| `POST /v1/ocr` | `404` | `404` | ✓（预读并发保护；可用请求中的 `model` 选择已配置路由，缺省使用 `ocr`） | `CLIENT_KEY` 强制 |
 | `GET/POST /admin*`, `/api/admin/*` | **不注册 (`404`/`403`)** | ✓ | ✓ | `ADMIN_PASSWORD` 强制 |
 
 > 注：所有 `/v1/*` 路由同时兼容挂载在 `/api/v1/*` 下，以无缝兼容各类第三方客户端的 Base URL 习惯。
 >
-> 注：kb 模式的四通道端点**不再无条件可用**——前端已停止默认生成 chat/embedding/reranker/ocr 路由（可手动删除），端点仅在配置了同名路由（agent_models）或残留 legacy `kb_models` 时可达，否则统一回 `404 model "…" not configured or disabled`（`internal/scheduler/scheduler.go`）。要用 KB 就自行建同名路由。
+> 注：KB 入口依赖已配置路由。可通过请求中的 `model` 选择路由，或使用按入口命名的默认路由及旧 `kb_models`。缺少可匹配的配置时返回 404。
 
 ---
 
@@ -534,7 +534,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 - Full 侧另有 `GET /api/admin/model-catalog`（节点自身目录状态，`source: bundled|cache`）与 `POST /api/admin/model-catalog/sync`（用已存 Vault 配置里的 Hub 地址 + 节点 Token 拉取；调用方不能指定 Hub 地址）。
 
 ### 6.12 路由候选的思考档位 `reasoning_effort`
-路由候选对象新增 `reasoning_effort: string`（`types.RouteCandidate`，`omitempty`）：空 = **跟随客户端**（客户端传什么就透什么），具体档位名来自上面的 `efforts`，仅开关模型用 `"on"` / `"off"`。控制台在候选行按该候选 `(provider.preset_id, target_model)` 的真实档位渲染下拉，并把它写进候选 JSON。
+已有路由候选的 `reasoning_effort: string`（`types.RouteCandidate`，`omitempty`）继续生效。空值跟随客户端，已配置的档位按模型目录映射。
 > **状态**：**已生效**（调度器消费）。落到请求体的规则：
 > - **OpenAI 方言**（`api_type: openai-completions` 等）：写 `body.reasoning_effort = <档位>`；若模型目录对该 `(preset_id, target_model)` 有档位列表，先就近映射到模型真实支持的档位（永不降到 `none`），避免上游 400。
 > - **Anthropic 方言**（`api_type: anthropic-messages` 或配了 `anthropic_base_url`）：写 `body.thinking = {type:"enabled", budget_tokens:N}`（档位→预算：minimal 1024 / low 2048 / medium 8192 / high 16384 / xhigh 24576 / max 32768，目录给了预算区间则夹到区间内）。Anthropic 要求 `budget_tokens < max_tokens`，因此**响应上限不够时整段跳过**（body 原样转发），不冒必 400 的险；客户端没给 `max_tokens` 时补 `max_tokens = 预算 + 1024`。
@@ -650,6 +650,20 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 - 返回 `version` / `semver` / `release_date`，用于判断线上 Hub 部署是否落后于仓库/节点版本。
 
 ### 7.3.3 模型路由 `allow_key_fallback`
+
+路由可选 `routing_options` 对象。中枢投影、模板清单和 Full 导入保留该对象。
+
+| 字段 | 行为 |
+| --- | --- |
+| `affinity` | 会话策略默认自动复用会话和可缓存前缀，高并发默认逐请求调度。可选 `auto`、`off`、`session`、`turn`。一轮之内按消息历史或 `X-Turn-Id` 识别。空闲会话绑定按节点缓存过期 |
+| `disable_failover` | 默认开启故障切换。设为 `true` 时只尝试第一个符合冷却、并发和限流条件的上游 |
+| `rate_limit_policy` | `keep` 保持次序，`last` 把返回真实限流的来源向后排。默认保持次序 |
+| `first_byte_timeout_sec` | 每次上游尝试的等待上限。流式等首段有效内容，非流式等完整响应。省略使用入口默认值，请求总预算仍为 300 秒 |
+| `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考移除调用者指定的思考参数，目录确认支持 `none` 时可明确禁用。其它模型取决于厂商默认行为 |
+
+`routing_strategy` 支持 `ordered`（按来源和 Key 池顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。
+
+一次请求最多尝试每个 Key 与上游模型组合一次。尝试超时进入该 Key 的短暂冷却，同供应商的其它 Key 仍可尝试。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。仅触及本机配置的 RPM 预算时沿用本机拒绝状态。
 - `agent_models.<model>.allow_key_fallback`（默认 `false`）：当候选引用的 `key_label` 被禁用或删除时，允许回退到**同供应商**其它启用 Key。
 - 默认关闭以保持「候选按 provider+key_label 精确绑定」的语义；控制台模型编辑器可勾选开启。
 

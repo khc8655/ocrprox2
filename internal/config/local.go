@@ -169,7 +169,7 @@ func DefaultRuntimeSettings() types.RuntimeSettings {
 		CooldownServerErrorSec:   30,
 		CooldownNetworkErrorSec:  15,
 		CooldownAuthErrorSec:     86400,
-		OCRMaxInflight:           4,
+		OCRMaxInflight:           types.DefaultOCRMaxInflight,
 		KBGlobalMaxConcurrency:   16,
 	}
 }
@@ -980,9 +980,8 @@ func enforceVaultLock(target, source *types.ProxyConfig) error {
 				p.AdapterRules = nil
 			}
 
-			// Key lock: vault keys are matched by Label/ID; a tampered value or label is
-			// restored from storage, and the Enabled toggle from the submission passes
-			// through. A stored key missing from the submission counts as a local deletion
+			// Key lock: vault keys are matched by Label/ID and their fields come
+			// from storage. A stored key missing from the submission counts as a local deletion
 			// (allowed — the Hub copy is unaffected and a re-fetch restores it).
 			var storedVaultKeys []*types.KeyEntry
 			for _, sk := range srcP.APIKeys {
@@ -1007,7 +1006,6 @@ func enforceVaultLock(target, source *types.ProxyConfig) error {
 					m := *sk.OAuthMeta
 					cp.OAuthMeta = &m
 				}
-				cp.Enabled = submitted.Enabled
 				// LastTest is console metadata, not a credential: the submitted
 				// verdict (POST /api/admin/verify-key) is newer than storage, so it
 				// rides through the vault lock and survives the next config save.

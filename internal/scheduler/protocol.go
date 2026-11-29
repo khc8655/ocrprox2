@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/khc8655/llmproxy2/internal/types"
@@ -61,7 +62,7 @@ func protocolHints(p *types.ProviderConfig) (anthropic, openai, explicit bool) {
 	case "anthropic-messages", "anthropic", "messages":
 		anthropic = true
 		explicit = true
-	case "openai-completions", "openai", "chat", "chat/completions", "responses", "gemini", "vertex", "vertexai":
+	case "openai-completions", "openai", "chat", "chat/completions", "responses", "gemini", "vertex", "vertexai", "google_openai", "vertex_openai":
 		openai = true
 		explicit = true
 	}
@@ -70,7 +71,7 @@ func protocolHints(p *types.ProviderConfig) (anthropic, openai, explicit bool) {
 		case "anthropic", "messages", "anthropic-messages":
 			anthropic = true
 			explicit = true
-		case "openai", "chat", "responses", "openai-completions", "chat/completions":
+		case "openai", "chat", "responses", "openai-completions", "chat/completions", "google_openai", "vertex_openai":
 			openai = true
 			explicit = true
 		}
@@ -143,6 +144,20 @@ func RouteServesProtocol(route *types.AgentModelRoute, providers map[string]*typ
 		return false, nil
 	}
 	return false, notes
+}
+
+func routeForProtocol(route *types.AgentModelRoute, providers map[string]*types.ProviderConfig, proto string) *types.AgentModelRoute {
+	incompatible := func(cand *types.RouteCandidate) bool {
+		return cand == nil || (cand.Enabled && !ProviderServesProtocol(providers[cand.Provider], proto))
+	}
+	for _, cand := range route.Candidates {
+		if incompatible(cand) {
+			filtered := *route
+			filtered.Candidates = slices.DeleteFunc(slices.Clone(route.Candidates), incompatible)
+			return &filtered
+		}
+	}
+	return route
 }
 
 // protocolMismatchMessage builds the 4xx body for a call whose dialect no

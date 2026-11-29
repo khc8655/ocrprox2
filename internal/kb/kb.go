@@ -28,7 +28,7 @@ import (
 
 const (
 	MaxBodyBytes     = 20 << 20 // 20 MiB
-	DefaultMaxOCR    = 4
+	DefaultMaxOCR    = types.DefaultOCRMaxInflight
 	DefaultMaxGlobal = 16
 )
 
@@ -593,14 +593,20 @@ func (p *Pipeline) HandleOCR(w http.ResponseWriter, r *http.Request) {
 	sched := p.getScheduler()
 	engine := sched.Engine()
 
-	if snap, sErr := p.configSrc.Current(r.Context(), false); sErr == nil {
+	routeName := "ocr"
+	if snap, sErr := p.configSrc.Current(r.Context(), false); sErr == nil && snap != nil && snap.Config != nil {
 		p.syncDynamicLimits(snap)
+		if name := strings.TrimSpace(parsed.Model); name != "" {
+			if route := snap.Config.AgentModels[name]; route != nil {
+				routeName = name
+			}
+		}
 	}
 
 	spec := scheduler.EndpointRequestSpec{
 		Endpoint:      "/v1/ocr",
 		Category:      "ocr",
-		ReqModel:      "ocr",
+		ReqModel:      routeName,
 		TraceMode:     "kb",
 		RawBody:       bodyBytes,
 		ForceStrategy: "round_robin",
@@ -627,6 +633,9 @@ func (p *Pipeline) HandleOCR(w http.ResponseWriter, r *http.Request) {
 			}
 
 			// Vision ChatCompletion dispatch
+			if !scheduler.ProviderServesProtocol(cand.Provider, scheduler.ProtoOpenAI) {
+				return "", nil, nil, scheduler.ErrProtocolUnsupported
+			}
 			targetModel := cand.TargetModel
 			if targetModel == "" || targetModel == "ocr" {
 				if parsed.Model != "" && parsed.Model != "ocr" {

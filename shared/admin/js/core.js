@@ -141,6 +141,30 @@
     return 'openai-completions';
   }
 
+  const PROTOCOL_LABELS = {
+    openai: 'OpenAI 兼容', anthropic: 'Anthropic', unknown: '协议未声明',
+    embedding: '向量嵌入', reranker: '重排', ocr: 'OCR',
+  };
+
+  // Keep these declarations aligned with protocolHints in internal/scheduler/protocol.go.
+  // An undeclared legacy provider can be tried by the gateway, but has no confirmed dialect.
+  function providerProtocols(provider) {
+    if (!provider) return [];
+    const type = String(provider.api_type || '').trim().toLowerCase();
+    const hints = [type, ...(provider.protocols || [])].map((hint) => String(hint).trim().toLowerCase());
+    const protocols = [];
+    if (hints.some((hint) => ['openai', 'openai-completions', 'chat', 'chat/completions', 'responses', 'google_openai', 'vertex_openai'].includes(hint))
+        || ['gemini', 'vertex', 'vertexai'].includes(type)) protocols.push('openai');
+    if (String(provider.anthropic_base_url || '').trim()
+        || hints.some((hint) => ['anthropic-messages', 'anthropic', 'messages'].includes(hint))) protocols.push('anthropic');
+    if (hints.some((hint) => ['ocr', 'native_ocr', 'native'].includes(hint))) protocols.push('ocr');
+    return protocols.length ? protocols : ['unknown'];
+  }
+
+  function protocolPills(protocols) {
+    return protocols.map((protocol) => `<span class="pill${protocol === 'unknown' ? '' : ' pill--accent'}">${PROTOCOL_LABELS[protocol]}</span>`).join('');
+  }
+
   function findKeyCooldown(pId, k, idx) {
     const cdMap = state.cooldowns || {};
     const candidates = [k?.id, k?.label, `key-${idx}`].filter(Boolean);
@@ -267,29 +291,24 @@
     return `${prefix}${i}`;
   }
 
-  // Default to local: a credential is only vault-owned when the caller explicitly
-  // says so (hub console, or a vault sync). Defaulting to vault used to mark
-  // node-side keys as read-only hub keys.
-  function parseMultiApiKeys(raw, rawLabel, existing = [], origin = 'local') {
-    const items = String(raw || '').split(/\r?\n|,/).map((s) => s.trim()).filter(Boolean);
-    if (!items.length) return { keys: [] };
-    const lbl = String(rawLabel || '').trim();
-    const used = new Set((existing || []).map((k) => k?.label || k?.id).filter(Boolean));
-    if (items.length === 1 && lbl) {
-      if (used.has(lbl)) return { error: `标签 ${lbl} 已存在，请更换标签（或留空自动递增）` };
-      return { keys: [{ id: `k_${Date.now().toString(36)}`, label: lbl, key: items[0], enabled: true, origin }] };
+  function namedApiKey(raw, rawLabel, existing, origin) {
+    const key = raw.trim();
+    const label = rawLabel.trim();
+    if (!label) return { error: '请输入 Key 名称' };
+    if (!key || /\s/.test(key)) return { error: '请填写一把完整的 API Key' };
+    if (existing.some((entry) => (entry?.label || entry?.id) === label)) {
+      return { error: `Key 名称「${label}」已存在` };
     }
-    const prefix = lbl ? `${lbl}-` : 'k';
-    const out = [];
-    let idx = 1;
-    for (const secret of items) {
-      while (used.has(`${prefix}${idx}`)) idx++;
-      const tag = `${prefix}${idx}`;
-      used.add(tag);
-      out.push({ id: `k_${Date.now().toString(36)}_${idx}`, label: tag, key: secret, enabled: true, origin });
-      idx++;
-    }
-    return { keys: out };
+    return { key: { id: `k_${generateRandomAlphaNum(12)}`, label, key, enabled: true, origin } };
+  }
+
+  function rejectMultilineKeyPaste(input) {
+    input.addEventListener('paste', (event) => {
+      if (event.clipboardData.getData('text').trim().split(/\r?\n/).length > 1) {
+        event.preventDefault();
+        toast('请一次只粘贴一把 Key', 'warn');
+      }
+    });
   }
 
   function getNodeSyncSnapshotStatus(n) {
@@ -334,7 +353,7 @@
     const safeMask = eh(masked);
     return `<span class="key-cell">`
       + `<code class="tabular" id="${cellId}" data-full="${safeFull}" data-mask="${safeMask}" data-masked="1">${safeMask}</code>`
-      + `<button class="btn btn--sm btn_reveal_key" type="button" data-target="${cellId}" aria-label="显示或隐藏完整密钥">显示</button>`
+      + `<button class="btn btn--sm btn--ghost btn_reveal_key" type="button" data-target="${cellId}" aria-label="显示完整密钥" aria-pressed="false">显示</button>`
       + `</span>`;
   }
 
@@ -363,10 +382,12 @@
   const isRoutePurpose = (value) => ROUTE_PURPOSES.some((purpose) => purpose.value === value);
   const STRATEGY_LABELS = {
     sticky_failover: '粘性',
-    round_robin: '空闲优先轮询',
+    ordered: '顺序',
+    round_robin: '轮流',
+    batch: '高并发轮流',
     weighted: '按权重比例分摊',
     least_busy: '并发',
-    fast: '动态低延迟优先',
+    fast: '速度优先',
     manual: '手动严格直通',
   };
   // Which routes reference this provider/key pair? Used to warn before a key is

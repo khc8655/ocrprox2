@@ -19,13 +19,10 @@
 
       <nav class="nav-wrap" aria-label="主导航">
         <div class="seg" id="navSeg">
-          <!-- Hub = 节点 / 供应商 / 模型 / 统计 / 设置；Full = 概览 / 供应商 / 模型 / 接入信息 / 设置。
-               显隐由 setupCapabilities 按 host 能力切换。 -->
+          <button class="seg-btn active" id="navActivity" data-tab="activity" type="button" aria-current="page">概览</button>
           <button class="seg-btn" id="navNodes" data-tab="nodes" type="button" hidden>节点</button>
-          <button class="seg-btn active" id="navActivity" data-tab="activity" type="button">概览</button>
           <button class="seg-btn" id="navProviders" data-tab="providers" type="button">供应商</button>
           <button class="seg-btn" id="navModels" data-tab="models" type="button">模型</button>
-          <button class="seg-btn" id="navStats" data-tab="stats" type="button" hidden>统计</button>
           <button class="seg-btn" id="navAccess" data-tab="access" type="button">接入信息</button>
           <button class="seg-btn" id="navSettings" data-tab="settings" type="button">设置</button>
         </div>
@@ -42,8 +39,7 @@
   <!-- /shared -->
 
   <main class="main-wrap">
-    <!-- page:activity（概览与统计共用 viewActivity：page:overview 是 Full 的概览，
-         page:stats 是 Hub 的统计页，由 nodes-stats 包展开落地） -->
+    <!-- Full / Hub 共用概览页，各自展示对应角色的数据。 -->
     <section id="viewActivity">
       <!-- page:overview -->
       <div id="fullOverviewBox" hidden>
@@ -89,15 +85,10 @@
       </div>
       <!-- /page:overview -->
 
-      <!-- page:stats -->
-      <!-- 统计页（Hub）：一条指标带 + 「模型使用分布」「节点分布」两张表。
-           原节点页折叠的 #hubOverviewBox 展开为这一页（id 保留，内容即原中枢概览）；
-           数据只来自节点上报，页头注明更新时间；导航入口 #navStats 由
-           nodes-stats 包在运行时按 host 能力放开。 -->
       <div id="statsView" hidden>
         <div class="view-header">
           <div class="view-headings">
-            <h1 class="view-title">统计</h1>
+            <h1 class="view-title">概览</h1>
           </div>
           <div class="view-actions">
             <span class="view-count" id="statsUpdatedAt"></span>
@@ -230,7 +221,7 @@
         </div>
       </div>
 
-      <div class="gcard" id="modelsList"></div>
+      <div id="modelsList"></div>
 
       <!-- 添加模型弹框（宽弹框，一个窗口不分步） -->
       <div class="dialog hidden" id="addModelDialog" hidden>
@@ -266,6 +257,7 @@
               <h2 class="dialog-title" id="me_title">模型</h2>
               <span class="text-xs text-muted" id="me_route_meta"></span>
               <span class="row-status" id="me_status" hidden></span>
+              <span class="fields protocol-pills" id="me_protocols"></span>
             </div>
             <button class="dialog-close" id="btnCloseEditModel" type="button" aria-label="关闭">✕</button>
           </div>
@@ -364,11 +356,11 @@
       <div class="console-narrow">
         <div class="gcard" id="gwCopyChips">
           <div class="access-copy-row">
-            <span>OpenAI 地址</span><span class="access-copy-value tabular" id="accessOpenAI"></span>
+            <div>OpenAI 兼容 <small id="accessOpenAIModels"></small></div><span class="access-copy-value tabular" id="accessOpenAI"></span>
             <button class="btn btn--sm btn--ghost" type="button" data-copy="openai" aria-label="复制 OpenAI 地址">复制</button>
           </div>
           <div class="access-copy-row">
-            <span>Claude 地址</span><span class="access-copy-value tabular" id="accessClaude"></span>
+            <div>Anthropic / Claude <small id="accessClaudeModels"></small></div><span class="access-copy-value tabular" id="accessClaude"></span>
             <button class="btn btn--sm btn--ghost" type="button" data-copy="claude" aria-label="复制 Claude 地址">复制</button>
           </div>
           <div class="access-copy-row">
@@ -380,8 +372,8 @@
           <span id="gwModelCount">模型</span>
           <button class="text-link" type="button" id="btnCopyAllModels" disabled>复制全部</button>
         </div>
-        <div class="gcard access-model-chips" id="gwModelChips"></div>
-        <p class="access-model-note text-xs text-muted">点一下模型名即复制。</p>
+        <div class="gcard" id="gwModelChips"></div>
+        <p class="access-model-note text-xs text-muted">点击模型名复制。协议标识来自已启用的来源配置，网关按入口协议透传。</p>
       </div>
     </section>
     <!-- /page:access -->
@@ -413,26 +405,6 @@
           <div class="gcard" id="routingPolicyRows"></div>
         </div>
 
-        <details class="adv-details settings-advanced">
-          <summary>高级调度设置</summary>
-          <div class="adv-body">
-            <div class="gcard" id="cooldownRows"></div>
-            <div id="settingsGrpGuards">
-              <div class="glabel"><span>并发护栏</span></div>
-              <div class="gcard" id="concurrencyGuardRows"></div>
-            </div>
-          </div>
-        </details>
-
-        <details class="adv-details settings-advanced" id="settingsGrpHub" hidden>
-          <summary>中枢连接与预设</summary>
-          <div class="gcard adv-body" id="cfgVaultLinkBox">
-            <div id="vaultLinkRows"></div>
-            <div id="presetSyncRows"></div>
-            <div class="srow2-stack hidden" id="presetSyncResult" hidden></div>
-          </div>
-        </details>
-
         <div class="sect-head" id="settingsSectHubSelf" hidden>
           <h2>中枢</h2>
           <p>只影响中枢本身，不下发给任何节点。</p>
@@ -457,20 +429,40 @@
               <div class="srow2-stack hidden" id="systemUpdateResult" hidden></div>
             </div>
             <div id="configBackupRows"></div>
-            <div class="srow2-stack" id="settingsRawConfig">
-              <details class="adv-details" id="rawJsonDetails">
-                <summary>高级（原始 JSON 查看与直接保存）</summary>
-                <div class="adv-body">
-                  <textarea class="textarea textarea--json" id="rawConfigTextarea" placeholder="展开后自动加载当前配置 JSON..."></textarea>
-                  <div class="form-actions">
-                    <button class="btn" id="btnRefreshRawJson" type="button">重新载入当前配置</button>
-                    <button class="btn" id="btnFormatRawJson" type="button">格式化 JSON</button>
-                    <button class="btn btn--primary" id="btnSaveRawJson" type="button">应用此 JSON 配置</button>
-                  </div>
-                </div>
-              </details>
-            </div>
           </div>
+        </div>
+        <div class="sect-head settings-section"><h2>高级</h2></div>
+        <div class="gcard settings-advanced-card">
+          <details class="adv-details settings-advanced">
+            <summary id="settingsAdvancedRouting">高级调度设置</summary>
+            <div class="adv-body">
+              <div class="gcard" id="cooldownRows"></div>
+              <div id="settingsGrpGuards">
+                <div class="glabel"><span>并发护栏</span></div>
+                <div class="gcard" id="concurrencyGuardRows"></div>
+              </div>
+            </div>
+          </details>
+
+          <details class="adv-details settings-advanced" id="settingsGrpHub" hidden>
+            <summary>中枢连接与预设</summary>
+            <div class="gcard adv-body" id="cfgVaultLinkBox">
+              <div id="vaultLinkRows"></div>
+              <div id="presetSyncRows"></div>
+              <div class="srow2-stack hidden" id="presetSyncResult" hidden></div>
+            </div>
+          </details>
+          <details class="adv-details settings-advanced" id="rawJsonDetails">
+            <summary>原始 JSON</summary>
+            <div class="adv-body">
+              <textarea class="textarea textarea--json" id="rawConfigTextarea" placeholder="展开后自动加载当前配置 JSON..."></textarea>
+              <div class="form-actions">
+                <button class="btn" id="btnRefreshRawJson" type="button">重新载入当前配置</button>
+                <button class="btn" id="btnFormatRawJson" type="button">格式化 JSON</button>
+                <button class="btn btn--primary" id="btnSaveRawJson" type="button">应用此 JSON 配置</button>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
     </section>

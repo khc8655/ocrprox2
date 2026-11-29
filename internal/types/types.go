@@ -92,15 +92,31 @@ type OAuthMeta struct {
 
 // AgentModelRoute 统一路由模式下的模型路由绑定（兼容 1 代 agent_models 与固定 4 KB 模型槽位）
 type AgentModelRoute struct {
-	Enabled         bool   `json:"enabled"`
-	Origin          string `json:"origin,omitempty"`           // "vault" (中枢同步模板) | "local" (节点本地路由)
-	ActiveKey       string `json:"active_key,omitempty"`       // 格式: "{provider}:{key_label}"（sticky_failover 首选粘性 Key）
-	RoutingStrategy string `json:"routing_strategy,omitempty"` // 覆盖全局: "sticky_failover" | "round_robin" | "weighted" | "least_busy" | "fast" | "manual"
-	NoReasoning     bool   `json:"no_reasoning,omitempty"`     // 强制剥离思考/推理参数（KB RAG chat 推荐开启）
-	ForceNonStream  bool   `json:"force_non_stream,omitempty"` // 强制改写 stream=false 非流式输出
+	Enabled         bool          `json:"enabled"`
+	Origin          string        `json:"origin,omitempty"`           // "vault" (中枢同步模板) | "local" (节点本地路由)
+	ActiveKey       string        `json:"active_key,omitempty"`       // 格式: "{provider}:{key_label}"（sticky_failover 首选粘性 Key）
+	RoutingStrategy string        `json:"routing_strategy,omitempty"` // ordered, round_robin, batch, or a legacy strategy
+	RoutingOptions  *RouteOptions `json:"routing_options,omitempty"`
+	NoReasoning     bool          `json:"no_reasoning,omitempty"`     // 强制剥离思考/推理参数（KB RAG chat 推荐开启）
+	ForceNonStream  bool          `json:"force_non_stream,omitempty"` // 强制改写 stream=false 非流式输出
 	// AllowKeyFallback: 当候选引用的 key_label 被禁用/删除时，回退到同供应商其它启用 Key（默认关闭，保持精确绑定语义）。
 	AllowKeyFallback bool              `json:"allow_key_fallback,omitempty"`
 	Candidates       []*RouteCandidate `json:"candidates"`
+}
+
+type RouteOptions struct {
+	Affinity            string `json:"affinity,omitempty"`
+	DisableFailover     bool   `json:"disable_failover,omitempty"`
+	RateLimitPolicy     string `json:"rate_limit_policy,omitempty"`
+	FirstByteTimeoutSec int    `json:"first_byte_timeout_sec,omitempty"`
+	MinimumVisionEffort bool   `json:"minimum_vision_effort,omitempty"`
+}
+
+func (r *AgentModelRoute) Options() RouteOptions {
+	if r.RoutingOptions != nil {
+		return *r.RoutingOptions
+	}
+	return RouteOptions{}
 }
 
 // RouteCandidate 模型候选池条目
@@ -128,6 +144,8 @@ type KBCandidate struct {
 }
 
 // RuntimeSettings 与 shared/config/settings.schema.json 一一对齐的规范化设置项
+const DefaultOCRMaxInflight = 10
+
 type RuntimeSettings struct {
 	ClientKey                string `json:"client_key,omitempty"`         // 客户端鉴权密钥 (等同 PROXY_API_KEY)
 	ProxyAPIKey              string `json:"proxy_api_key,omitempty"`      // 1 代兼容字段名
@@ -137,7 +155,7 @@ type RuntimeSettings struct {
 	CooldownServerErrorSec   int    `json:"cooldown_server_error_sec"`    // 5xx 模型级冷却秒数，默认 30
 	CooldownNetworkErrorSec  int    `json:"cooldown_network_error_sec"`   // 网络超时冷却秒数，默认 15
 	CooldownAuthErrorSec     int    `json:"cooldown_auth_error_sec"`      // 401/402/403 Key 级冷却秒数，默认 86400 (24h)
-	OCRMaxInflight           int    `json:"ocr_max_inflight"`             // OCR 预读信号量上限，默认 4
+	OCRMaxInflight           int    `json:"ocr_max_inflight"`             // OCR 预读信号量上限
 	KBGlobalMaxConcurrency   int    `json:"kb_global_max_concurrency"`    // 固定通道全局并发上限，默认 16
 }
 

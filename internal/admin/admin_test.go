@@ -1091,7 +1091,7 @@ func TestAdminServer_AnthropicProbe_EmptyKeyLabelCandidate_And_NumericSettingsVa
 		Settings types.RuntimeSettings `json:"settings"`
 	}
 	_ = json.Unmarshal(getRec.Body.Bytes(), &coldCfg)
-	if coldCfg.Settings.AgentFirstByteTimeoutSec != 120 || coldCfg.Settings.OCRMaxInflight != 4 || coldCfg.Settings.KBGlobalMaxConcurrency != 16 {
+	if coldCfg.Settings.AgentFirstByteTimeoutSec != 120 || coldCfg.Settings.OCRMaxInflight != types.DefaultOCRMaxInflight || coldCfg.Settings.KBGlobalMaxConcurrency != 16 {
 		t.Fatalf("P1-3: expected cold-start default settings on GET /api/config, got %+v", coldCfg.Settings)
 	}
 

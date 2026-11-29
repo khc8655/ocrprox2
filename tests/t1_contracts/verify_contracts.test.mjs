@@ -51,7 +51,7 @@ describe('T1 Static Contracts & Schema Gate Suite', () => {
       // Lite profile explicitly omits KB concurrency settings (Decision #2)
       assert.strictEqual(runtimeProfiles.profiles.lite.settings.ocr_max_inflight, undefined);
       assert.strictEqual(runtimeProfiles.profiles.lite.settings.kb_global_max_concurrency, undefined);
-      assert.strictEqual(runtimeProfiles.profiles.full.settings.ocr_max_inflight, 4);
+      assert.strictEqual(runtimeProfiles.profiles.full.settings.ocr_max_inflight, 10);
       assert.strictEqual(runtimeProfiles.profiles.full.settings.kb_global_max_concurrency, 16);
 
       // 3. Extract RuntimeSettings json tags from Go types.go

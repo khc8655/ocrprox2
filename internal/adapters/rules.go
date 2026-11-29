@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -40,8 +41,23 @@ func ResolveAdapterRules(prov *types.ProviderConfig) *types.AdapterRules {
 	if prov.AdapterRules != nil {
 		return prov.AdapterRules
 	}
-	if prov.PresetID != "" {
+	if prov.PresetID != "" && prov.PresetID != "custom" {
 		return providerpkg.DefaultPresetAdapterRules(prov.PresetID)
+	}
+	// The generic provider form can still recognize the actual Google endpoint.
+	// Restrict automatic adaptation to the official hosts and compatible paths.
+	if prov.AnthropicBaseURL == "" && strings.Contains(prov.BaseURL, "googleapis.com/") {
+		if base, err := url.Parse(prov.BaseURL); err == nil {
+			host := strings.ToLower(base.Hostname())
+			path := strings.TrimRight(base.Path, "/")
+			switch {
+			case host == "generativelanguage.googleapis.com" && strings.HasSuffix(path, "/openai"):
+				return providerpkg.DefaultPresetAdapterRules("google")
+			case (host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com")) &&
+				strings.HasSuffix(path, "/endpoints/openapi"):
+				return providerpkg.DefaultPresetAdapterRules("vertex")
+			}
+		}
 	}
 	return nil
 }

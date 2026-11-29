@@ -152,6 +152,59 @@ func TestDispatch_RejectsProtocolMismatch(t *testing.T) {
 	}
 }
 
+func TestDispatch_MixedRouteOnlyCallsCompatibleProviders(t *testing.T) {
+	var openAIHits, anthropicHits atomic.Int32
+	makeUpstream := func(path string, hits *atomic.Int32) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			if r.URL.Path != path {
+				t.Errorf("received %s, want %s", r.URL.Path, path)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"ok"}`))
+		}))
+	}
+	openAI := makeUpstream("/v1/chat/completions", &openAIHits)
+	defer openAI.Close()
+	anthropic := makeUpstream("/v1/messages", &anthropicHits)
+	defer anthropic.Close()
+
+	cfg := &types.ProxyConfig{
+		Providers: map[string]*types.ProviderConfig{
+			"openai": {
+				ID: "openai", BaseURL: openAI.URL, APIType: "openai-completions", Enabled: true,
+				APIKeys: []*types.KeyEntry{{Label: "k1", Key: "synthetic-openai", Enabled: true}},
+			},
+			"anthropic": {
+				ID: "anthropic", BaseURL: anthropic.URL, APIType: "anthropic-messages", Enabled: true,
+				APIKeys: []*types.KeyEntry{{Label: "k1", Key: "synthetic-anthropic", Enabled: true}},
+			},
+		},
+		AgentModels: map[string]*types.AgentModelRoute{
+			"mixed": {
+				Enabled: true, RoutingStrategy: "sticky_failover",
+				Candidates: []*types.RouteCandidate{
+					{Provider: "openai", Enabled: true},
+					{Provider: "anthropic", Enabled: true},
+				},
+			},
+		},
+	}
+	s := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
+	body := []byte(`{"model":"mixed","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`)
+	for _, path := range []string{"/v1/messages", "/v1/chat/completions", "/v1/messages"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+		req.Header.Set("X-Session-Id", "same-session")
+		rec := httptest.NewRecorder()
+		if err := s.Dispatch(req.Context(), path, body, "mixed", false, rec, req); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: received status %d, err %v, body %s", path, rec.Code, err, rec.Body.String())
+		}
+	}
+	if a, b := openAIHits.Load(), anthropicHits.Load(); a != 1 || b != 2 {
+		t.Fatalf("upstream hits: OpenAI %d, Anthropic %d; want 1 and 2", a, b)
+	}
+}
+
 // An Anthropic-only provider serves /v1/messages on its base_url even without an
 // explicit anthropic_base_url — that is how a Claude-native vendor is configured.
 func TestDispatch_AnthropicProviderServesMessages(t *testing.T) {

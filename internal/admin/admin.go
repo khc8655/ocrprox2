@@ -382,7 +382,7 @@ func validateAndNormalizeSettings(st *types.RuntimeSettings) error {
 		st.AgentFirstByteTimeoutSec = 120
 	}
 	if st.OCRMaxInflight == 0 {
-		st.OCRMaxInflight = 4
+		st.OCRMaxInflight = types.DefaultOCRMaxInflight
 	}
 	if st.KBGlobalMaxConcurrency == 0 {
 		st.KBGlobalMaxConcurrency = 16
@@ -802,6 +802,9 @@ func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 				}
 				if inM.RoutingStrategy != "" {
 					exM.RoutingStrategy = inM.RoutingStrategy
+				}
+				if inM.RoutingOptions != nil {
+					exM.RoutingOptions = inM.RoutingOptions
 				}
 				if inM.ActiveKey != "" {
 					exM.ActiveKey = inM.ActiveKey

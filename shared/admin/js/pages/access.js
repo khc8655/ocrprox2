@@ -15,25 +15,46 @@
 
   function renderGatewayModels() {
     const models = state.gwModels || [];
+    const rows = models.map((name) => {
+      const route = state.config?.agent_models?.[name];
+      const legacy = state.config?.kb_models?.[name] || [];
+      let protocols = modelProtocols(route);
+      if (legacy.some((source) => source?.enabled) && (!route?.enabled || !route.candidates?.length)) {
+        if (name === 'chat') protocols = modelProtocols({ candidates: legacy });
+        if (['embedding', 'reranker', 'ocr'].includes(name)) protocols = [name];
+      }
+      return { name, protocols };
+    });
+    for (const [id, protocol] of [['accessOpenAIModels', 'openai'], ['accessClaudeModels', 'anthropic']]) {
+      const count = rows.filter((row) => row.protocols.includes(protocol)).length;
+      $(id).textContent = count ? `${count} 个已配置模型` : '无已声明模型';
+    }
     $('gwModelCount').textContent = `模型 · ${models.length}`;
     $('btnCopyAllModels').disabled = !models.length;
     const box = $('gwModelChips');
     box.replaceChildren();
     if (!models.length) {
       const empty = ce('span');
-      empty.className = 'text-muted text-sm';
-      empty.textContent = '暂无可用模型';
+      empty.className = 'card-pad text-muted text-sm';
+      empty.textContent = '暂无对外模型';
       box.appendChild(empty);
       return;
     }
-    for (const name of models) {
+    for (const { name, protocols } of rows) {
+      const row = ce('div');
+      row.className = 'access-model-entry';
       const btn = ce('button');
       btn.type = 'button';
-      btn.className = 'btn access-model-chip';
+      btn.className = 'text-link access-model-copy';
       btn.innerHTML = `<span>${eh(name)}</span>${window.uiIcon('copy')}`;
       btn.title = `复制 ${name}`;
       clk(btn, () => copyToClipboard(name, `已复制 ${name}`));
-      box.appendChild(btn);
+      row.appendChild(btn);
+      const badges = ce('div');
+      badges.className = 'fields protocol-pills';
+      badges.innerHTML = modelProtocolStatus(protocols);
+      row.appendChild(badges);
+      box.appendChild(row);
     }
   }
 
@@ -45,7 +66,7 @@
     $('accessKey').textContent = key
       ? (key.length > 12 ? `${key.slice(0, 6)}••••••••${key.slice(-4)}` : '••••••••')
       : '未配置，可在设置中生成';
-    const copyLabels = { openai: 'OpenAI 地址', claude: 'Claude 地址', key: 'API Key' };
+    const copyLabels = { openai: 'OpenAI 兼容地址', claude: 'Anthropic 地址', key: 'API Key' };
     $('gwCopyChips').querySelectorAll('[data-copy]').forEach((btn) => {
       const kind = btn.dataset.copy;
       btn.disabled = !values[kind];
