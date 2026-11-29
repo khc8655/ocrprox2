@@ -143,37 +143,6 @@
     return set;
   }
 
-  // 思考档位胶囊下拉（per 候选）：档位阶梯来自 models.dev 目录（异步）。
-  function mountEffortPill(box, current, info, onChange) {
-    if (!box) return;
-    box.innerHTML = '';
-    if (!info || info.ok === false || !info.found) {
-      box.innerHTML = '<span class="text-xs text-muted">—</span>';
-      return;
-    }
-    const efforts = Array.isArray(info.efforts) ? info.efforts.filter(Boolean) : [];
-    const opts = [{ value: '', label: '跟随客户端' }];
-    if (efforts.length > 0) {
-      if (current && !efforts.includes(current) && current !== 'on' && current !== 'off') {
-        opts.push({ value: current, label: `${current}（当前已保存）` });
-      }
-      for (const lv of efforts) opts.push({ value: lv, label: lv });
-    } else if (info.supports_toggle || info.toggle) {
-      opts.push({ value: 'on', label: '强制开启' }, { value: 'off', label: '强制关闭' });
-    } else {
-      box.innerHTML = '<span class="text-xs text-muted">无档位</span>';
-      return;
-    }
-    const ps = makePillSelect({
-      sm: true,
-      options: opts,
-      value: current || '',
-      ariaLabel: '思考档位',
-      onChange,
-    });
-    box.appendChild(ps.el);
-  }
-
   // 模型在 models.dev 目录里是否支持思考（决定「思考档位」行是否出现）。
   function thinkCap(info) {
     if (!info || info.ok === false || !info.found) return false;
@@ -322,7 +291,7 @@
         btn.disabled = false;
         btn.textContent = old;
       }
-      if (saveBtn) saveBtn.disabled = false;
+      if (saveBtn) saveBtn.disabled = saveBtnId === 'btnSaveAddModel' && amState.pickedModels.size === 0;
     }
   }
 
@@ -605,7 +574,7 @@
     if (filter) {
       const n = (state.probedModelsByProvider[st.provId] || []).length;
       filter.placeholder = st.provId
-        ? `筛选该供应商的 ${n || '?'} 个上游模型`
+        ? (n > 0 ? `筛选该供应商的 ${n} 个上游模型` : '筛选上游模型')
         : '选择供应商后筛选上游模型';
     }
     const manualBox = $(`${prefix}_manual_box`);
@@ -636,7 +605,7 @@
       const ok = await confirmDialog({
         title: '更换供应商？',
         message: '已选的 Key 与上游模型会被清空。',
-        danger: false,
+        danger: true,
         confirmText: '更换',
       });
       if (!ok) {
@@ -943,8 +912,10 @@
 
   function drawAddSummary() {
     const el = $('am_summary');
-    if (!el) return;
+    const saveBtn = $('btnSaveAddModel');
     const n = amState.pickedModels.size;
+    if (saveBtn) saveBtn.disabled = n === 0;
+    if (!el) return;
     if (!n) {
       el.textContent = '还没有选择模型';
       return;
@@ -1028,7 +999,7 @@
       const ok = await confirmDialog({
         title: '放弃添加模型？',
         message: '已选的供应商、Key 与上游模型不会被保存。',
-        danger: false,
+        danger: true,
         confirmText: '放弃修改',
       });
       if (!ok) return;
@@ -1182,7 +1153,7 @@
       const ok = await confirmDialog({
         title: '放弃修改？',
         message: `${edDlg.orig} 的修改还没有保存，放弃后这些改动会丢失。`,
-        danger: false,
+        danger: true,
         confirmText: '放弃修改',
       });
       if (!ok) return;
@@ -1218,7 +1189,7 @@
     if (!body) return;
     const cands = edDlg.draft.candidates;
     if (cands.length === 0) {
-      body.innerHTML = '<tr><td colspan="7" class="text-muted">还没有来源：点「添加来源」挑一个供应商与上游模型</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="text-muted">还没有来源：点「添加来源」挑一个供应商与上游模型</td></tr>';
       return;
     }
     body.innerHTML = cands.map((c, i) => `<tr data-i="${i}" draggable="true">
@@ -1227,7 +1198,6 @@
         <td><span class="input--code">${eh(edUpstreamOf(c))}</span></td>
         <td><span class="m-cand-key" id="me_cand_key_${i}"></span></td>
         <td id="me_cand_st_${i}">${candStatusHtml(c)}</td>
-        <td><span class="m-cand-eff" id="me_cand_eff_${i}"></span></td>
         <td><div class="fields m-cand-ops"><button class="btn btn--sm btn--ghost" data-a="t" type="button" title="用这个来源真实发一句「你好」">测试</button></div></td>
       </tr>`).join('');
     cands.forEach((c, i) => {
@@ -1256,7 +1226,6 @@
           { label: '移除来源', danger: true, onClick: () => removeEdCand(i) },
         ], { label: `来源 ${i + 1} 的更多操作` }));
       }
-      fillEdCandEffort(i, c);
     });
   }
 
@@ -1305,43 +1274,6 @@
       const btn = e.target instanceof Element ? e.target.closest('button[data-a="t"]') : null;
       if (!btn) return;
       testEdCandidate(Number(btn.closest('[data-i]')?.dataset.i));
-    });
-    // Key 下拉与思考档位直接写进草稿。
-    body.addEventListener('change', (e) => {
-      const el = e.target instanceof Element ? e.target.closest('select[data-eff], select[data-key]') : null;
-      if (!el) return;
-      const c = edDlg.draft.candidates[Number(el.closest('[data-i]')?.dataset.i)];
-      if (!c) return;
-      if (el.dataset.key !== undefined) {
-        const v = String(el.value || '');
-        if (v) c.key_label = v;
-        else delete c.key_label;
-        drawEdCands();
-        drawEdHeader();
-        return;
-      }
-      const v = String(el.value || '');
-      if (v) c.reasoning_effort = v;
-      else delete c.reasoning_effort;
-    });
-  }
-
-  function fillEdCandEffort(i, c) {
-    const box = $(`me_cand_eff_${i}`);
-    if (!box || !c) return;
-    const preset = presetIdForProvider(c.provider);
-    const model = String(c.target_model || '').trim();
-    if (!preset || !model) {
-      box.innerHTML = '';
-      return;
-    }
-    fetchModelInfo(preset, model).then((info) => {
-      // 候选表可能已重排：过期的查询结果不能写进别人的格子。
-      if (!box.isConnected || edDlg.draft.candidates[i] !== c) return;
-      mountEffortPill(box, String(c.reasoning_effort || ''), info, (v) => {
-        if (v) c.reasoning_effort = v;
-        else delete c.reasoning_effort;
-      });
     });
   }
 
@@ -1442,7 +1374,7 @@
       <div class="dlg-secline"><span>来源 · 按顺序尝试</span><button class="btn btn--sm" id="me_test_all" type="button" title="逐个真实测试来源列表里的每一个来源，并刷新状态列">测试全部</button></div>
       <div class="col-full">
         <div class="table-wrap"><table class="data-table">
-          <thead><tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th><th>状态</th><th>思考档位</th><th></th></tr></thead>
+          <thead><tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th><th>状态</th><th></th></tr></thead>
           <tbody id="me_cand_body"></tbody>
         </table></div>
         <div class="fields mt-2">

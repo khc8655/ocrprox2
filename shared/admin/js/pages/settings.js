@@ -489,7 +489,6 @@
     // 分组显隐：Base URL 行与 Hub 投影提示按端互换；模型目录只有 Hub 有。
     const gwBaseUrlGroup = $('gwBaseUrlGroup');
     const gwHubNotice = $('gwHubNotice');
-    const gwSummaryPill = $('gwAccessSummaryPill');
     const sysBox = $('systemUpdateBox');
 
     if (gwBaseUrlGroup) gwBaseUrlGroup.hidden = !isFull;
@@ -506,13 +505,6 @@
     const baseOrigin = location.origin || 'http://127.0.0.1:3425';
     const localBase = `${baseOrigin}/v1`;
     const clientKey = s.client_key || s.proxy_api_key || '';
-
-    if (gwSummaryPill) {
-      gwSummaryPill.textContent = clientKey
-        ? '主密钥已配置'
-        : (isFull ? '主密钥未配置' : '待设置下发至节点');
-      gwSummaryPill.className = clientKey ? 'pill' : 'pill pill--amber';
-    }
 
     const gwBaseUrl = $('gwBaseUrl');
     if (gwBaseUrl) gwBaseUrl.value = localBase;
@@ -542,9 +534,14 @@
     // 预设与中枢同步：Full only（Hub 没有这两个接口，不显示入口，约定 D）。
     renderPresetSyncRow();
 
-    // 锚点计数摘要（Hub 5 组 / Full 6 组）。
+    // 锚点计数摘要（Hub 5 组 / Full 6 组；Hub 未设主密钥时以灰色摘要提示）。
     const countEl = $('settingsCount');
-    if (countEl) countEl.textContent = `${settingsAnchorTargets().length} 组`;
+    if (countEl) {
+      const s = state.config.settings || {};
+      const hasClientKey = Boolean(s.client_key || s.proxy_api_key);
+      const grp = `${settingsAnchorTargets().length} 组`;
+      countEl.textContent = !isFull && !hasClientKey ? `${grp} · 待设置下发至节点` : grp;
+    }
 
     const gwClientKey = $('gwClientKey');
     const btnGen = $('btnGenClientKey');

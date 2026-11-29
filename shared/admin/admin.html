@@ -247,7 +247,7 @@
           <span class="view-count" id="providersCount"></span>
         </div>
         <div class="view-actions">
-          <button class="btn" id="btnHubBatchVerifyAll" type="button" hidden>一键探活全部 Key</button>
+          <button class="btn" id="btnHubBatchVerifyAll" type="button" hidden>测试全部 Key</button>
           <button class="btn btn--primary" id="btnAddProvider" type="button">添加供应商</button>
         </div>
       </div>
@@ -338,7 +338,7 @@
             </div>
             <div class="dialog-foot-right">
               <button class="btn btn--ghost" id="btnCancelAddModel" type="button">取消</button>
-              <button class="btn btn--primary" id="btnSaveAddModel" type="button">添加模型</button>
+              <button class="btn btn--primary" id="btnSaveAddModel" type="button" disabled>添加模型</button>
             </div>
           </div>
         </div>
@@ -533,10 +533,7 @@
         <nav class="set2-nav" id="settingsAnchorSeg" aria-label="设置分组锚点"></nav>
         <div>
           <div id="settingsGrpAccess">
-            <div class="glabel">
-              <span>接入</span>
-              <span class="fields" id="gwAccessSummaryPill"></span>
-            </div>
+            <div class="glabel"><span>接入</span></div>
             <div class="gcard" id="gatewayAccessRows"></div>
           </div>
 

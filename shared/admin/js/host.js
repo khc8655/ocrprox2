@@ -248,9 +248,10 @@
     },
 
     async request(path, options = {}) {
+      const { allowUpstream401 = false, ...reqOpts } = options || {};
       const headers = {
         'content-type': 'application/json',
-        ...(options.headers || {}),
+        ...(reqOpts.headers || {}),
       };
 
       const token = HOST.getToken();
@@ -261,7 +262,7 @@
       const send = () =>
         fetch(path, {
           credentials: 'same-origin',
-          ...options,
+          ...reqOpts,
           headers,
         });
 
@@ -285,11 +286,20 @@
       }
 
       if (res.status === 401) {
-        // Drop the stale credential: otherwise the 3s lane poll keeps retrying
-        // with a bad token, and 5 such hits put the admin IP into the 10-minute
-        // anti-bruteforce lockout — even for the correct password.
-        HOST.setToken('');
-        HOST.showLogin();
+        let isUpstream = false;
+        if (allowUpstream401) {
+          try {
+            const b = await res.clone().json();
+            isUpstream = Boolean(b && b.error !== 'unauthorized' && b.status === 401);
+          } catch (_) {}
+        }
+        if (!isUpstream) {
+          // Drop the stale credential: otherwise the 3s lane poll keeps retrying
+          // with a bad token, and 5 such hits put the admin IP into the 10-minute
+          // anti-bruteforce lockout — even for the correct password.
+          HOST.setToken('');
+          HOST.showLogin();
+        }
       }
 
       return res;
@@ -394,6 +404,7 @@
       const res = await HOST.request('/api/admin/probe-models', {
         method: 'POST',
         body: JSON.stringify(data),
+        allowUpstream401: true,
       });
       try {
         return await res.json();
@@ -406,6 +417,7 @@
       const res = await HOST.request('/api/admin/verify-key', {
         method: 'POST',
         body: JSON.stringify(data),
+        allowUpstream401: true,
       });
       try {
         return await res.json();

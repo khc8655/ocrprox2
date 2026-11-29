@@ -278,10 +278,8 @@
         if (state.activeEditorKey) {
           state.activeEditorKey = null;
           state.nodeInstallFor = null;
-          closedSomething = true;
           renderTabList(state.activeTab);
         }
-        if (closedSomething) toast('已取消操作并关闭弹层', 'info');
       } else if (e.key === '/') {
         const targetTag = (e.target.tagName || '').toLowerCase();
         if (targetTag !== 'input' && targetTag !== 'textarea' && targetTag !== 'select') {

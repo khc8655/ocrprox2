@@ -605,10 +605,10 @@
 
   // 节点最近生效的配置版本 vs 中枢当前版本（都是后端已有字段）。
   function nodeConfigVersionText(node) {
-    const v = Number(node?.last_config_version) || 0;
+    const v = Number(node?.last_config_version ?? node?.config_version) || 0;
     if (!v) return '—';
     const hubV = Number(state.config?._version) || 0;
-    return hubV && v >= hubV ? `#${v}（最新）` : `#${v}（中枢 #${hubV}）`;
+    return hubV && v >= hubV ? `v${v}（最新）` : `v${v}（中枢 v${hubV}）`;
   }
 
   function markNodeDialogDirty() {
@@ -637,7 +637,7 @@
       } else {
         const st = nodeStatusWord(node);
         statusEl.hidden = false;
-        statusEl.innerHTML = `<span class="dot ${st.dot}" aria-hidden="true"></span><span>${eh(st.word)}</span>`;
+        statusEl.innerHTML = `<span class="dot dot--${st.dot}" aria-hidden="true"></span><span>${eh(st.word)}</span>`;
       }
     }
     const saveBtn = $('btnNodeEditSave');
@@ -846,7 +846,7 @@
         message: '当前弹框里有尚未保存的修改，关闭后将丢弃。',
         confirmText: '放弃更改',
         cancelText: '继续编辑',
-        danger: false,
+        danger: true,
       });
       if (!ok) {
         // 用户选择继续编辑：把页头按钮的创建状态拨回来，保持 flag 与弹框一致。

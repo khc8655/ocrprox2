@@ -664,14 +664,6 @@ input[type="checkbox"] {
   padding: 6px 12px;
 }
 
-/* Per-candidate 思考档位 select inside a route-editor row: the row's actions are
-   .btn--sm (28px), so this select is 28px too and sizes to its content. */
-.m-cand-eff {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-}
-
 /* 候选子表里的长串（供应商 / 上游模型 / Key）：超长省略，字号沿用 .input--code。 */
 .editor .data-table td .input--code {
   display: inline-block;
@@ -1648,11 +1640,11 @@ button.row {
   color: var(--err);
 }
 
-/* Toast 保持现状。 */
+/* Toast 置于顶栏下方右上角，避免遮挡弹框底栏或底部保存浮条。 */
 .toast-box {
   position: fixed;
+  top: 64px;
   right: 16px;
-  bottom: 16px;
   z-index: 120;
   display: flex;
   flex-direction: column;
@@ -2328,14 +2320,83 @@ button.row {
   }
 
   .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 10px;
     padding: 10px 12px;
-    flex-wrap: wrap;
   }
 
-  /* 窄屏：状态与计数列不再占固定宽，跟随内容换行。 */
-  .row-status,
-  .row-count {
-    flex: 0 1 auto;
+  .row:has(> .av),
+  .row:has(> .avatar-initial),
+  .row:has(> label.fields) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .row > .who {
+    display: contents;
+  }
+
+  .row > .av,
+  .row > .avatar-initial,
+  .row > label.fields {
+    grid-column: 1;
+    grid-row: 1;
+    margin: 0;
+  }
+
+  .row > .who > .name {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .row:has(> .av) > .who > .name,
+  .row:has(> .avatar-initial) > .who > .name,
+  .row:has(> label.fields) > .who > .name {
+    grid-column: 2;
+  }
+
+  .mlistbox-sc .row > .who > .name {
+    display: flex;
+    white-space: normal;
+  }
+
+  .row > .row-status {
+    grid-column: -2 / -1;
+    grid-row: 1;
+    justify-self: end;
+    min-width: 0;
+  }
+
+  .row > .who > .sub {
+    grid-column: 1 / -2;
+    grid-row: 2;
+    min-width: 0;
+    margin-top: 0;
+  }
+
+  .row > .who > .row-note {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    min-width: 0;
+    margin-top: 0;
+  }
+
+  .row > .row-count {
+    grid-column: -2 / -1;
+    grid-row: 2;
+    justify-self: end;
+    min-width: 0;
+  }
+
+  .row > .row-extra,
+  .row > .row-chev {
+    display: none;
   }
 
   .fields {
@@ -2353,17 +2414,11 @@ button.row {
   }
 
   .toast-box {
+    top: 60px;
     left: 12px;
     right: 12px;
-    bottom: 12px;
     max-width: none;
   }
-}
-
-/* 模型路由编辑器：路由组参数块（≥2 个候选才出现）与候选行操作。 */
-.m-group {
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
 }
 
 .m-cand-ops {
@@ -2433,7 +2488,8 @@ button.row {
   gap: 8px;
 }
 
-.glabel:first-child {
+#providersList > .glabel:first-child,
+#settingsGrpAccess > .glabel {
   margin-top: 0;
 }
 
@@ -2489,12 +2545,17 @@ button.row {
 .segp {
   display: inline-flex;
   align-items: center;
+  width: fit-content;
+  max-width: 100%;
   background-color: var(--seg-track);
-  border-radius: var(--r-box);
   border-radius: 8px;
   padding: 2px;
   gap: 0;
   flex-wrap: wrap;
+}
+
+.form-2col > .segp {
+  justify-self: start;
 }
 
 .segp-btn {
@@ -2840,7 +2901,6 @@ button.row {
 /* 供应商详情弹框：Key 池 .klist（02-provider-dialog.png） */
 .klist {
   border: 1px solid var(--line);
-  border-radius: var(--r-box);
   border-radius: 8px;
   overflow: hidden;
   background-color: var(--surface);
@@ -3098,10 +3158,6 @@ button.row {
   }
   .kadd .kadd-lbl {
     width: 100%;
-  }
-  .row-extra {
-    flex: 0 1 auto;
-    min-width: 0;
   }
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
