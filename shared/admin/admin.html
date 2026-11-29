@@ -247,7 +247,6 @@
           <span class="view-count" id="providersCount"></span>
         </div>
         <div class="view-actions">
-          <button class="btn" id="btnHubBatchVerifyAll" type="button" hidden>测试全部 Key</button>
           <button class="btn btn--primary" id="btnAddProvider" type="button">添加供应商</button>
         </div>
       </div>
@@ -542,6 +541,7 @@
               <span>路由与冷却</span>
               <button class="btn btn--sm btn--danger" id="btnClearAllCooldowns" type="button" hidden>解除全部冷却</button>
             </div>
+            <div class="notice-strip mb-2" id="hubRoutingScopeNote" hidden><span>中枢没有数据面：这里改的是「下发给 Lite 节点的默认值」，由 Lite 节点按它分流、冷却、超时。已装好的 Full 节点用自己的本地设置，不受这里影响。</span></div>
             <div class="gcard" id="routingPolicyRows"></div>
           </div>
 
@@ -549,6 +549,7 @@
             <div class="glabel">
               <span id="concurrencyGuardTitle">并发护栏</span>
             </div>
+            <div class="notice-strip mb-2" id="hubGuardScopeNote" hidden><span>同样只是下发默认值：Lite 节点按这里的上限限制并发，超出时会排队而不是打爆上游。Full 节点用自己的本地设置。</span></div>
             <div class="gcard" id="concurrencyGuardRows"></div>
           </div>
 

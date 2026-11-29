@@ -1188,8 +1188,16 @@
     const body = $('me_cand_body');
     if (!body) return;
     const cands = edDlg.draft.candidates;
+    // 权重只在「按权重比例分流」下有意义，所以那一列跟着策略出现 / 消失。
+    // 并发上限与权重都落在来源行上：以前「高级设置」里又把同一批来源列一遍，
+    // 同一个来源出现两次，没人知道该在哪一处配（2026-11-29 反馈）。
+    const showWeight = (edDlg.draft.routing_strategy || 'sticky_failover') === 'weighted';
+    const head = $('me_cand_head');
+    if (head) {
+      head.innerHTML = `<tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th>${showWeight ? '<th title="仅按权重比例分流时生效">权重</th>' : ''}<th title="每个来源同时处理的请求数，0 = 不限">并发</th><th>状态</th><th></th></tr>`;
+    }
     if (cands.length === 0) {
-      body.innerHTML = '<tr><td colspan="6" class="text-muted">还没有来源：点「添加来源」挑一个供应商与上游模型</td></tr>';
+      body.innerHTML = `<tr><td colspan="${showWeight ? 8 : 7}" class="text-muted">还没有来源：点「添加来源」挑一个供应商与上游模型</td></tr>`;
       return;
     }
     body.innerHTML = cands.map((c, i) => `<tr data-i="${i}" draggable="true">
@@ -1197,6 +1205,8 @@
         <td>${eh(providerNameOf(c.provider))}</td>
         <td><span class="input--code">${eh(edUpstreamOf(c))}</span></td>
         <td><span class="m-cand-key" id="me_cand_key_${i}"></span></td>
+        ${showWeight ? `<td><input class="input input--compact tabular" data-w="${i}" type="number" min="1" value="${Number(c.weight) || 1}" aria-label="权重（越大分到的请求越多）"></td>` : ''}
+        <td><input class="input input--compact tabular" data-x="${i}" type="number" min="0" value="${Number(c.max_concurrency) || 0}" aria-label="并发上限（0 = 不限）"></td>
         <td id="me_cand_st_${i}">${candStatusHtml(c)}</td>
         <td><div class="fields m-cand-ops"><button class="btn btn--sm btn--ghost" data-a="t" type="button" title="用这个来源真实发一句「你好」">测试</button></div></td>
       </tr>`).join('');
@@ -1240,7 +1250,7 @@
   function removeEdCand(i) {
     edDlg.draft.candidates.splice(i, 1);
     drawEdCands();
-    drawEdAdv();
+    drawEdCands();
     drawEdHeader();
   }
 
@@ -1264,7 +1274,7 @@
         const [moved] = cands.splice(edDragIdx, 1);
         cands.splice(to, 0, moved);
         drawEdCands();
-        drawEdAdv();
+        drawEdCands();
       }
       edDragIdx = -1;
     });
@@ -1275,22 +1285,15 @@
       if (!btn) return;
       testEdCandidate(Number(btn.closest('[data-i]')?.dataset.i));
     });
-  }
-
-  function drawEdAdv() {
-    const box = $('me_ca');
-    if (!box) return;
-    const cands = edDlg.draft.candidates;
-    if (cands.length === 0) {
-      box.innerHTML = '';
-      return;
-    }
-    const showWeight = (edDlg.draft.routing_strategy || 'sticky_failover') === 'weighted';
-    box.innerHTML = `<table class="data-table"><thead><tr><th>来源</th>${showWeight ? '<th>权重</th>' : ''}<th>并发上限</th></tr></thead><tbody>`
-      + cands.map((c, i) => `<tr><td>${eh(providerNameOf(c.provider))} · <span class="input--code">${eh(edUpstreamOf(c))}</span>${c.key_label ? ` · ${eh(c.key_label)}` : ''}</td>`
-        + `${showWeight ? `<td><input class="input input--compact tabular" data-w="${i}" type="number" min="1" value="${Number(c.weight) || 1}" aria-label="权重"></td>` : ''}`
-        + `<td><input class="input input--compact tabular" data-x="${i}" type="number" min="0" value="${Number(c.max_concurrency) || 0}" aria-label="并发上限（0 = 不限）"></td></tr>`).join('')
-      + '</tbody></table>';
+    // 行内「权重 / 并发」输入框：权重与并发都直接写草稿，重绘不丢。
+    body.addEventListener('change', (e) => {
+      const el = e.target;
+      if (!(el instanceof Element)) return;
+      const c = edDlg.draft.candidates[Number(el.dataset.w ?? el.dataset.x)];
+      if (!c) return;
+      if (el.dataset.w !== undefined) c.weight = Math.max(1, Number(el.value) || 1);
+      else c.max_concurrency = Math.max(0, Number(el.value) || 0);
+    });
   }
 
   // 单个来源测试（来源行上的「测试」）：用候选自己的 Key 绑定真实发「你好」。
@@ -1374,7 +1377,7 @@
       <div class="dlg-secline"><span>来源 · 按顺序尝试</span><button class="btn btn--sm" id="me_test_all" type="button" title="逐个真实测试来源列表里的每一个来源，并刷新状态列">测试全部</button></div>
       <div class="col-full">
         <div class="table-wrap"><table class="data-table">
-          <thead><tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th><th>状态</th><th></th></tr></thead>
+          <thead id="me_cand_head"><tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th><th>并发</th><th>状态</th><th></th></tr></thead>
           <tbody id="me_cand_body"></tbody>
         </table></div>
         <div class="fields mt-2">
@@ -1390,8 +1393,6 @@
           ${checkRow('ed_m_keyfb', draft.allow_key_fallback, '指定的 Key 不可用时，改用同供应商其它启用的 Key')}
           ${checkRow('ed_m_noreas', draft.no_reasoning, '剥离思考 / 推理参数')}
           ${checkRow('ed_m_nonstream', draft.force_non_stream, '强制非流式（stream=false）')}
-          <div class="col-full" id="me_ca"></div>
-          <div class="col-full text-xs text-muted">并发上限 0 = 不限；权重越大分到的请求越多（仅按权重比例分流时生效）</div>
         </div>
       </details>
     `;
@@ -1409,7 +1410,7 @@
         ariaLabel: '分流策略',
         onChange: (val) => {
           edDlg.draft.routing_strategy = String(val || 'sticky_failover');
-          drawEdAdv();
+          drawEdCands();
         },
       });
       stratSlot.appendChild(ps.el);
@@ -1417,13 +1418,6 @@
     wireEdCandBody($('me_cand_body'));
     clk($('me_add_src'), () => openEdAddSourcePanel());
     clk($('me_test_all'), () => testAllEdCandidates());
-    $('me_ca')?.addEventListener('change', (e) => {
-      const el = e.target;
-      const c = edDlg.draft.candidates[Number(el.dataset.w ?? el.dataset.x)];
-      if (!c) return;
-      if (el.dataset.w !== undefined) c.weight = Math.max(1, Number(el.value) || 1);
-      else c.max_concurrency = Math.max(0, Number(el.value) || 0);
-    });
   }
 
   function openModelEditDialog(mName) {
@@ -1438,7 +1432,7 @@
     edDlg.snapshot = JSON.stringify({ name: mName, draft: edDlg.draft });
     drawEdHeader();
     drawEdCands();
-    drawEdAdv();
+    drawEdCands();
     openDialog('modelEditDialog', { focus: 'ed_m_name' });
   }
 
@@ -1543,7 +1537,7 @@
     edDlg.draft.candidates.push(...fresh);
     closeEdAddSourcePanel();
     drawEdCands();
-    drawEdAdv();
+    drawEdCands();
     drawEdHeader();
   }
 

@@ -151,7 +151,6 @@
     const cfgVaultLinkBox = $('cfgVaultLinkBox');
     const fullOverviewBox = $('fullOverviewBox');
     const btnClearAllCooldowns = $('btnClearAllCooldowns');
-    const btnHubBatchVerifyAll = $('btnHubBatchVerifyAll');
 
     if (navModels) navModels.hidden = false;
     if (navNodes) navNodes.hidden = !caps.nodeManager;
@@ -165,8 +164,12 @@
     if (cfgVaultLinkBox) cfgVaultLinkBox.hidden = !caps.vaultClient;
     if (fullOverviewBox) fullOverviewBox.hidden = isHub;
     if (btnClearAllCooldowns) btnClearAllCooldowns.hidden = !caps.kbModels;
-    // Hub 端「一键探活全部 Key」：逐把探活，不消耗推理额度。
-    if (btnHubBatchVerifyAll) btnHubBatchVerifyAll.hidden = !isHub;
+    // 中枢没有数据面：这两个分组的参数只是「下发给 Lite 节点的默认值」，
+    // 不说明白的话没人知道改了它影响谁。
+    const hubRoutingScopeNote = $('hubRoutingScopeNote');
+    if (hubRoutingScopeNote) hubRoutingScopeNote.hidden = !isHub;
+    const hubGuardScopeNote = $('hubGuardScopeNote');
+    if (hubGuardScopeNote) hubGuardScopeNote.hidden = !isHub;
     const sysBox = $('systemUpdateBox');
     if (sysBox) sysBox.hidden = !caps.systemUpdate;
     // 「中枢连接与升级」分组（Vault 连接 + 版本与升级）只有 Full 有这两个能力；
@@ -775,7 +778,6 @@
     clk($('btnHubRefreshOverview'), async () => {
       await loadNodesData();
     });
-    clk($('btnHubBatchVerifyAll'), verifyAllHubKeys);
   }
 
   function setupConfigBackup() {

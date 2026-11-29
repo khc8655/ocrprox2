@@ -2942,6 +2942,11 @@ button.row {
   font-size: var(--fs-note);
 }
 
+/* Hub 端不做 Key 探测，Key 行没有状态列和「测试」按钮，列数收成三列。 */
+.krow--plain {
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+}
+
 .krow-st .krow-s {
   margin-top: 2px;
 }

@@ -302,7 +302,7 @@
         <label>启用</label><div id="ed_p_enable_slot"></div>
         <label>预设</label><div id="ed_p_preset_slot_${pId}"></div>
         <label>接口地址</label><div class="input-row"><input class="input input--code" id="ed_p_base_${pId}" value="${eh(p.base_url || '')}" placeholder="${eh(baseDefault || 'https://api.example.com/v1')}"${lockAttr}><button class="btn btn--sm" id="btn_base_default_${pId}" type="button" title="重置为预设默认"${baseDefault ? '' : ' disabled'}${lockAttr}>默认</button></div>
-        <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields"><button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="用每把 Key 真发一句「你好」">${isHubMode() ? '逐把测 Key' : '全部测试'}</button><button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
+        <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="用每把 Key 真发一句「你好」">全部测试</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
         <div class="col-full">
           <div class="klist">
             <div id="p_keys_tbody_${pId}"></div>
@@ -423,7 +423,9 @@
     const okCount = keys.filter((k) => keyHealthFlag(k) === true).length;
     const headEl = $('pKeysSectionHead');
     if (headEl) {
-      headEl.textContent = `Key 池 · ${keys.length} 把${keys.length ? `，${okCount} 把可用` : ''}`;
+      headEl.textContent = isHubMode()
+        ? `Key 池 · ${keys.length} 把`
+        : `Key 池 · ${keys.length} 把${keys.length ? `，${okCount} 把可用` : ''}`;
     }
     const tbody = $(`p_keys_tbody_${pId}`);
     if (!tbody) return;
@@ -450,7 +452,10 @@
   // 状态+最近测试时间（冷却中在状态下方给「立即解除」）/ 测试 +「⋯」菜单。
   function buildProviderKeyRow(pId, p, k, idx, isVaultProv) {
     const row = ce('div');
-    row.className = 'krow';
+    // Hub 端不做任何 Key 探测：很多供应商从边缘网络连不过去，探活/测试结论没有
+    // 参考价值，反而制造「需要处理」。所以 Key 行只留「启用 / 标签 / 动作」。
+    const probeFree = isHubMode();
+    row.className = probeFree ? 'krow krow--plain' : 'krow';
     const keyLabel = k.label || k.id || `key-${idx}`;
     const cdInfo = findKeyCooldown(pId, k, idx);
     // 归属只看 Key 自身的 origin（缺失时回落到供应商 origin）：中枢托管供应商
@@ -474,9 +479,9 @@
           <span>· ${refs.length ? `用于 ${refs.length} 个模型` : '未被引用'}</span>
         </div>
       </div>
-      <div class="krow-st k-status-cell">${keyStatusCellHtml(k, cdInfo.sec, cdInfo.target)}</div>
+      ${probeFree ? '' : `<div class="krow-st k-status-cell">${keyStatusCellHtml(k, cdInfo.sec, cdInfo.target)}</div>`}
       <div class="krow-a">
-        <button class="btn btn--sm btn--ghost btn_test_k" type="button" title="用这把 Key 真发一句「你好」">测试</button>
+        ${probeFree ? '' : '<button class="btn btn--sm btn--ghost btn_test_k" type="button" title="用这把 Key 真发一句「你好」">测试</button>'}
         <span class="key-menu-slot"></span>
       </div>
     `;
@@ -515,47 +520,50 @@
     clk(row.querySelector('.btn_test_k'), (e) => testOneKey(pId, k, keyLabel, e.currentTarget));
 
     // 「⋯」菜单：校验 / 解除冷却 / 删除此 Key。测试留在行内（常用）。
+    // Hub 端不做探测，所以只剩「删除」——校验和冷却都是探测的产物。
     const menuSlot = row.querySelector('.key-menu-slot');
     if (menuSlot) {
-      menuSlot.appendChild(buildMenu([
-        {
+      const menuItems = [];
+      if (!probeFree) {
+        menuItems.push({
           label: '校验（探活）',
           cls: 'btn_verify_k',
           title: '只探活，不消耗推理额度',
           onClick: () => verifyOneKey(pId, p, k, keyLabel),
-        },
-        {
+        });
+        menuItems.push({
           label: '解除冷却',
           cls: 'btn_clear_k_cd',
           title: '立即解除此 Key 的冷却',
           danger: true,
           onClick: () => clearSingleCooldown(cdInfo.target),
+        });
+      }
+      menuItems.push({
+        label: '删除此 Key',
+        cls: 'btn_del_k',
+        danger: true,
+        onClick: async () => {
+          const refsNow = routesUsingKey(pId, keyLabel);
+          if (refsNow.length > 0) {
+            const ok = await confirmDialog({
+              title: '删除正在被引用的 Key',
+              message: `Key [${keyLabel}] 正被以下路由引用：\n${refsNow.join('\n')}\n\n删除后这些路由将没有可用 Key，请求可能返回 503。仍要删除？`,
+              confirmText: '仍要删除',
+            });
+            if (!ok) return;
+          }
+          p.api_keys.splice(idx, 1);
+          if (isVaultProv || (!isHubMode() && k.origin === 'vault')) {
+            // Vault 供应商没有「保存」：删除必须立即落盘。中枢副本不受影响。
+            const saved = await persistConfig(`本地已删除 Key [${keyLabel}]（中枢不受影响，可经「从中枢添加」或「重新拉取」恢复）`);
+            if (saved) storeProviderDialogSnap();
+          } else {
+            renderProvidersList();
+          }
         },
-        {
-          label: '删除此 Key',
-          cls: 'btn_del_k',
-          danger: true,
-          onClick: async () => {
-            const refsNow = routesUsingKey(pId, keyLabel);
-            if (refsNow.length > 0) {
-              const ok = await confirmDialog({
-                title: '删除正在被引用的 Key',
-                message: `Key [${keyLabel}] 正被以下路由引用：\n${refsNow.join('\n')}\n\n删除后这些路由将没有可用 Key，请求可能返回 503。仍要删除？`,
-                confirmText: '仍要删除',
-              });
-              if (!ok) return;
-            }
-            p.api_keys.splice(idx, 1);
-            if (isVaultProv || (!isHubMode() && k.origin === 'vault')) {
-              // Vault 供应商没有「保存」：删除必须立即落盘。中枢副本不受影响。
-              const saved = await persistConfig(`本地已删除 Key [${keyLabel}]（中枢不受影响，可经「从中枢添加」或「重新拉取」恢复）`);
-              if (saved) storeProviderDialogSnap();
-            } else {
-              renderProvidersList();
-            }
-          },
-        },
-      ], { label: `Key ${keyLabel} 的更多操作` }));
+      });
+      menuSlot.appendChild(buildMenu(menuItems, { label: `Key ${keyLabel} 的更多操作` }));
     }
     return row;
   }
@@ -1388,37 +1396,6 @@
     }
   }
 
-  // Hub 端「一键探活全部 Key」：逐把跑探活（不消耗推理额度）。
-  async function verifyAllHubKeys() {
-    if (state.batchVerifying) return;
-    const providers = state.config?.providers || {};
-    const pIds = Object.keys(providers).sort();
-    if (pIds.length === 0) return toast('暂无供应商可探活', 'warn');
-    const btn = $('btnHubBatchVerifyAll');
-    state.batchVerifying = true;
-    if (btn) btn.disabled = true;
-    let total = 0;
-    let ok = 0;
-    try {
-      toast(`开始批量探活 ${pIds.length} 个供应商密钥池...`, 'info');
-      for (const pId of pIds) {
-        const p = providers[pId];
-        const keys = (p?.api_keys || []).filter((k) => k.enabled !== false);
-        for (let i = 0; i < keys.length; i++) {
-          const k = keys[i];
-          total++;
-          await verifyOneKey(pId, p, k, k.label || k.id || `key-${i}`, true);
-          if (k.last_ok) ok++;
-        }
-      }
-      toast(`全部密钥探活完成: ${ok}/${total} 正常`, ok === total ? 'ok' : 'warn');
-    } finally {
-      state.batchVerifying = false;
-      if (btn) btn.disabled = false;
-      renderProvidersList();
-    }
-  }
-
   // One snapshot feeds both overview cards (recent requests + error analysis), so
   // the aggregate can never describe a different window than the table above it.
   function applyRecentRequests(res) {
@@ -1540,6 +1517,9 @@
   function providerStatusWord(p, keyCount, okCount, failCount, coolingCount, busyCount, waitCount) {
     if (p.enabled === false) return { word: '已停用', dot: 'off' };
     if (!keyCount) return { word: '无 Key', dot: 'err' };
+    // Hub 端不做探测：它没有数据面，Key 能不能用只有节点知道。这里只报
+    // 「有没有 Key / 有没有被停用」这种配置事实，不猜健康状况。
+    if (isHubMode()) return { word: '正常', dot: 'ok' };
     if (failCount > 0 && okCount === 0) return { word: '异常', dot: 'err' };
     if (busyCount > 0) return { word: `运行中 ${busyCount}${waitCount ? ` (排队 ${waitCount})` : ''}`, dot: (failCount > 0 || coolingCount > 0) ? 'warn' : 'ok' };
     if (failCount > 0 || coolingCount > 0) return { word: '部分异常', dot: 'warn' };
@@ -1618,7 +1598,9 @@
     const status = providerStatusWord(p, keys.length, okCount, failCount, coolingCount, busyCount, waitCount);
     let group = 'normal';
     if (p.enabled === false) group = 'disabled';
-    else if (!keys.length || failCount > 0 || coolingCount > 0) group = 'attention';
+    // Hub 没有数据面，「需要处理」无从判断（探测结论对边缘网络没意义），
+    // 所以 Hub 端只用「正常 / 已停用」两组。
+    else if (!isHubMode() && (!keys.length || failCount > 0 || coolingCount > 0)) group = 'attention';
     const usedBy = countModelsUsingProvider(pId);
     let sub = '';
     let subError = false;
@@ -1632,16 +1614,22 @@
   }
 
   // 筛选分段（全部 / 需要处理 / 已停用，带数量，01-providers.png）。
-  const PROVIDER_FILTER_DEFS = [['all', '全部'], ['attention', '需要处理'], ['disabled', '已停用']];
+  // Hub 端没有「需要处理」：那一组由探测结论驱动，中枢不做探测。
+  function providerFilterDefs() {
+    return isHubMode()
+      ? [['all', '全部'], ['disabled', '已停用']]
+      : [['all', '全部'], ['attention', '需要处理'], ['disabled', '已停用']];
+  }
 
   function mountProviderFilterChips(counts) {
     const box = $('providerFilterChips');
     if (!box) return;
-    if (!['all', 'attention', 'disabled'].includes(state.providerFilter)) state.providerFilter = 'all';
-    const sig = `${counts.all}|${counts.attention}|${counts.disabled}`;
+    const PROVIDER_FILTER_DEFS = providerFilterDefs();
+    if (!PROVIDER_FILTER_DEFS.some(([k]) => k === state.providerFilter)) state.providerFilter = 'all';
+    const sig = PROVIDER_FILTER_DEFS.map(([k]) => counts[k]).join('|') + '|' + PROVIDER_FILTER_DEFS.length;
     if (box.dataset.sig === sig && box.firstElementChild) {
       box.querySelectorAll('.segp-btn').forEach((btn, i) => {
-        btn.classList.toggle('on', state.providerFilter === PROVIDER_FILTER_DEFS[i][0]);
+        btn.classList.toggle('on', state.providerFilter === (PROVIDER_FILTER_DEFS[i] || [])[0]);
       });
       return;
     }
@@ -1671,9 +1659,12 @@
       : ''}`;
     const isOff = v.group === 'disabled';
     // 健康条 + N/M 可用（停用 / 无 Key 显示「N 把」）。
-    const extra = isOff || !v.keys.length
-      ? `${keyHealthDotsHtml(v.pId, v.keys, !isOff)}<span class="tabular">${v.keys.length} 把</span>`
-      : `${keyHealthDotsHtml(v.pId, v.keys, true)}<span class="tabular">${v.okCount}/${v.keys.length} 可用</span>`;
+    // Hub 端不画健康条：那需要探测，而中枢连不到很多供应商。
+    const extra = isHubMode()
+      ? `<span class="tabular">${v.keys.length} 把</span>`
+      : (isOff || !v.keys.length
+        ? `${keyHealthDotsHtml(v.pId, v.keys, !isOff)}<span class="tabular">${v.keys.length} 把</span>`
+        : `${keyHealthDotsHtml(v.pId, v.keys, true)}<span class="tabular">${v.okCount}/${v.keys.length} 可用</span>`);
     return listRow({
       logo: { name: v.p.name || v.pId, off: isOff },
       off: isOff,
@@ -1703,7 +1694,9 @@
     const providers = (state.config && state.config.providers) || {};
     const q = state.providerQuery || '';
     const f = state.providerFilter || 'all';
-    if (!['all', 'attention', 'disabled'].includes(f)) state.providerFilter = 'all';
+    if (!['all', 'attention', 'disabled'].includes(f) || (isHubMode() && f === 'attention')) {
+      state.providerFilter = 'all';
+    }
 
     // 全量视图（计数、健康条都以全量为准）+ 全局统计。
     const allViews = [];
@@ -1723,8 +1716,11 @@
     mountProviderFilterChips({ all: allViews.length, attention: gAttention, disabled: gDisabled });
     const countEl = $('providersCount');
     if (countEl) {
+      // Hub 端不报「N 把可用」：可用性是节点侧的事实，中枢猜不出来。
       countEl.textContent = allViews.length
-        ? `${allViews.length} 个 · ${gKeys} 把 Key · ${gOk} 把可用`
+        ? (isHubMode()
+          ? `${allViews.length} 个 · ${gKeys} 把 Key`
+          : `${allViews.length} 个 · ${gKeys} 把 Key · ${gOk} 把可用`)
         : '';
     }
 
@@ -1767,7 +1763,10 @@
     }
 
     // 分组卡片（01-providers.png）：组标题在卡片外（.glabel），行在卡片内（.gcard）。
-    const GROUP_DEFS = [['attention', '需要处理'], ['normal', '正常'], ['disabled', '已停用']];
+    // Hub 端只有「正常 / 已停用」：没有探测就没有「需要处理」。
+    const GROUP_DEFS = isHubMode()
+      ? [['normal', '正常'], ['disabled', '已停用']]
+      : [['attention', '需要处理'], ['normal', '正常'], ['disabled', '已停用']];
     for (const [gkey, glabel] of GROUP_DEFS) {
       const items = views.filter((v) => v.group === gkey);
       if (!items.length) continue;
