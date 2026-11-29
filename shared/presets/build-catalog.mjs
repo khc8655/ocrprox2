@@ -180,10 +180,15 @@ for (const p of presets) {
     presetMap[p.id] = {
       base_url: p.base_url || '',
       ...(p.anthropic_base_url ? { anthropic_base_url: p.anthropic_base_url } : {}),
-      // One id per preset is enough: the probe takes the first non-empty entry
-      // (edgeone-hub/api/admin/test-key.js resolveModel). Extra names would buy
-      // nothing and the edge bundle has a hard byte ceiling.
-      ...(probeModels.length > 0 ? { models: probeModels.slice(0, 1) } : {}),
+      // The preset's own version, so the Hub can tell a node which rules it is
+      // running (vault manifest preset_version → Full's "可更新" comparison).
+      // This field was dropped during the edge-size panic; 一代 ships 648 KB of
+      // edge JS on the same platform, so a few hundred bytes here are free.
+      ...(p.version ? { version: p.version } : {}),
+      // All recommended upstream ids, not just the first: the console's model
+      // picker and the per-key probe both read this list. It was truncated to one
+      // entry to save bytes during the same panic.
+      ...(probeModels.length > 0 ? { models: probeModels } : {}),
       adapter_rules: normalizeAdapterRules(p.adapter_rules),
     };
   }

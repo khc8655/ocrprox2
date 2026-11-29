@@ -1,8 +1,8 @@
-import { onRequest as h } from '../../_hub/api/node/heartbeat.js';
-export async function onRequest(c){return h(c)}
-export async function onRequestGet(c){return h(c)}
-export async function onRequestPost(c){return h(c)}
-export async function onRequestPut(c){return h(c)}
-export async function onRequestPatch(c){return h(c)}
-export async function onRequestDelete(c){return h(c)}
-export async function onRequestOptions(){return new Response(null,{status:204})}
+import { onRequest as handle } from '../../_hub/api/node/heartbeat.js';
+export async function onRequest(context) { return handle(context); }
+export async function onRequestGet(context) { return handle(context); }
+export async function onRequestPost(context) { return handle(context); }
+export async function onRequestPut(context) { return handle(context); }
+export async function onRequestPatch(context) { return handle(context); }
+export async function onRequestDelete(context) { return handle(context); }
+export async function onRequestOptions() { return new Response(null, { status: 204 }); }

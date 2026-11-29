@@ -488,24 +488,30 @@ if (missingEntries.length > 0) {
 }
 console.log(`   ✓ all ${registeredSources.size} handler modules have a route entry`);
 
-// Route entry points: one file per route, and each one is registered by the
-// platform as its own edge function — their bytes count against the deployment
-// budget (Gate 5). The platform statically scans for `export async function
-// onRequest*`, so all seven method exports must stay and must keep that exact
-// form (`export const onRequestGet = h` would not be scanned); the bytes are won
-// back by shortening the identifiers only. hub.test.mjs asserts this shape.
+// Route entry points: one file per route. Each is registered by the platform as
+// its own edge function.
+//
+// The platform statically scans for `export async function onRequest*`, so all
+// seven method exports must stay in exactly that form — `export const
+// onRequestGet = h` is NOT scanned and the route silently stops working.
+// hub.test.mjs asserts this shape.
+//
+// These used to be written with one-letter identifiers (`h`, `c`) purely to save
+// bytes against the old Gate 5 budget. That budget was later shown not to be the
+// real platform limit (一代 ships 648 KB of edge JS on the same platform), so the
+// names are readable again — the bytes were never worth the obfuscation.
 const writtenStubs = new Set();
 for (const { file, target } of apiRoutes) {
   const filePath = join(edgeFuncDir, file);
   mkdirSync(dirname(filePath), { recursive: true });
-  const content = `import { onRequest as h } from '${target}';
-export async function onRequest(c){return h(c)}
-export async function onRequestGet(c){return h(c)}
-export async function onRequestPost(c){return h(c)}
-export async function onRequestPut(c){return h(c)}
-export async function onRequestPatch(c){return h(c)}
-export async function onRequestDelete(c){return h(c)}
-export async function onRequestOptions(){return new Response(null,{status:204})}
+  const content = `import { onRequest as handle } from '${target}';
+export async function onRequest(context) { return handle(context); }
+export async function onRequestGet(context) { return handle(context); }
+export async function onRequestPost(context) { return handle(context); }
+export async function onRequestPut(context) { return handle(context); }
+export async function onRequestPatch(context) { return handle(context); }
+export async function onRequestDelete(context) { return handle(context); }
+export async function onRequestOptions() { return new Response(null, { status: 204 }); }
 `;
   writeFileSync(filePath, content, 'utf8');
   writtenStubs.add(resolve(filePath));
@@ -543,11 +549,21 @@ console.log(`   ✓ ${apiRoutes.length} edge-functions/api/ route entry points g
 //   2.15.0                         131,897 bytes        -> whole site 545
 //   2.15.0 slimmed                 131,808 bytes        -> whole site 545
 //
-// So 125,811 is the largest size known to work, and the ceiling lies somewhere
-// between it and 131,808 (gzip is not the metric: all three are 26-28 KB gz).
-// The budget is that known-good size: any hub change must be paid for by
-// deleting something else, or split so it does not touch the edge at all
-// (which is why preset auto-binding now lives in the console, not the Hub).
+// So 125,811 is the largest size this repository has ever served successfully,
+// and the two failures sit just above it. That correlation is why this number is
+// kept as a CONSERVATIVE ALARM — it is NOT a proven platform ceiling.
+//
+// Proof it is not a ceiling: 一代 `ocrprox` ships 648,051 bytes of edge JS on the
+// same platform (one 364 KB file) and also proxies /v1, without ever hitting
+// `file too big`. Volume alone therefore cannot be the criterion. Two candidate
+// explanations remain, neither confirmed: the limit applies to the single bundled
+// output script (v2's shared lib imported by many route stubs merges differently
+// from v1's self-contained per-route copies), or the platform changed the limit
+// between the two deploy dates. See docs/EDGEONE_MAKERS_PLATFORM_GUIDE.md §1.2.
+//
+// Practical rule that holds under both explanations: don't add to the edge —
+// put logic in the console or the node, and delete endpoints nobody calls. That
+// is a design habit now, not a byte-counting exercise.
 const EDGE_TOTAL_JS_BUDGET = 125811;
 function totalJsBytes(dir) {
   let total = 0;

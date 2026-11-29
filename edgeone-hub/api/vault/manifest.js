@@ -59,9 +59,17 @@ export async function handleVaultManifestRequest(request, env, kv) {
       rules = presetsMap[pData.preset_id].adapter_rules;
     }
 
+    // The preset version this provider's rules come from. Full nodes compare it
+    // against their own library to decide whether the 「可更新」 badge is honest;
+    // without it the node can only guess (it used to report "no update" whenever
+    // the version was unknown, which hid real updates).
+    const presetVersion = pData.preset_version
+      || (pData.preset_id && presetsMap[pData.preset_id]?.version) || '';
+
     manifest[pId] = {
       name: pData.name || pId,
       preset_id: pData.preset_id || '',
+      ...(presetVersion ? { preset_version: presetVersion } : {}),
       base_url: pData.base_url || '',
       anthropic_base_url: pData.anthropic_base_url || '',
       keys: exportableKeys,

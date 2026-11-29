@@ -489,6 +489,13 @@ describe('EdgeOne Makers Lightweight Hub Test Suite', () => {
       assert.deepEqual(mfData.providers.openrouter.keys, ['pool-open']);
       assert.equal(mfData.providers.openrouter.rpm_per_key, 60,
         'manifest publishes the provider-wide RPM ceiling so the console can show it before a fetch');
+      // preset_version rides the manifest so a Full node can compare its own rules
+      // against the hub's library. It was dropped during the edge-size panic; a
+      // node without it can only report "no update" and hides real updates.
+      assert.ok(mfData.providers.openrouter.preset_version,
+        'manifest carries preset_version (from the preset library) so Full can detect updates');
+      assert.match(mfData.providers.openrouter.preset_version, /^\d+\.\d+\.\d+$/,
+        'preset_version looks like a semantic version');
       assert.equal(mfData.providers.private_prov, undefined, 'Local provider omitted from manifest');
 
       // 2. Fetch shared key

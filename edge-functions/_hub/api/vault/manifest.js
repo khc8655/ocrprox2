@@ -47,9 +47,12 @@ let rules = pData.adapter_rules;
 if (!rules && pData.preset_id && presetsMap[pData.preset_id]?.adapter_rules) {
 rules = presetsMap[pData.preset_id].adapter_rules;
 }
+const presetVersion = pData.preset_version
+|| (pData.preset_id && presetsMap[pData.preset_id]?.version) || '';
 manifest[pId] = {
 name: pData.name || pId,
 preset_id: pData.preset_id || '',
+...(presetVersion ? { preset_version: presetVersion } : {}),
 base_url: pData.base_url || '',
 anthropic_base_url: pData.anthropic_base_url || '',
 keys: exportableKeys,
