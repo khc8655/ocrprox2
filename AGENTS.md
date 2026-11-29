@@ -18,11 +18,11 @@
 | | 快速迭代（默认） | 发版 |
 |---|---|---|
 | 什么时候 | 日常改动、修 bug、调界面 | 用户说「发版」 |
-| 检查 | `npm run check`（约 10 秒） | `npm run verify:release`（G1–G6，约 30 秒） |
+| 检查 | 按第 3 节选择与改动相关的检查 | `npm run verify:release`（G1–G6，约 30 秒） |
 | 提交 | 改完即可提交到 `main`，不升版本号 | 升版本号 → 门禁 → 提交 → tag → 推送 |
 | 推送 | 推 `main` 会触发中枢部署和 CI，可以推 | 推 `main` + tag，tag 触发二进制与镜像发布 |
 
-**快速迭代**：改代码 → `npm run check` → 提交。只改前端，构建通过就行；改了 Go 或中枢，`check` 会跑对应测试。
+**快速迭代**：改代码 → 验证受影响的部分 → 提交。
 不需要每次改动都写 CHANGELOG，改动先记在 CHANGELOG 顶部的 `## [Unreleased]`，发版时整理。
 
 **发版**（一次发一批，别一个小修一次版）：
@@ -49,8 +49,8 @@
 
 `npm run check` = 构建 + T1 + 中枢单测 + `go vet` + `go test`（只测 `cmd/` 与 `internal/`，不碰 `scratch/`）。全量 race 和 T3 黑盒只在发版门禁里跑一次，不要重复跑。
 
-界面改动要在浏览器里真点一遍（本机环境见 `docs/TESTING_SPEC.md` §本机环境）。
-**先确认服务的是新构建**：Full 节点内嵌页面，改完前端要重新编译二进制，否则看到的是旧界面。
+界面改动按 [UI 规范第 4 节](docs/UI_DESIGN_SPEC.md#4-落地与验收) 决定是否需要浏览器点验或截图。
+需要启动服务时，见[本机测试环境](docs/TESTING_SPEC.md#本机环境界面与端到端手测)。
 
 ## 4. 多 agent 协作
 
@@ -80,7 +80,7 @@
 | `CHANGELOG.md` | 每版改了什么，面向使用者 | 每次提交加到 `[Unreleased]` |
 | `docs/ADMIN_UI_BACKEND_CONTRACT.md` + `shared/contracts/admin-ui-backend.json` | 控制台 ↔ 后端的接口 | 改接口前先改 |
 | `docs/MULTI_AGENT_BLUEPRINT.md` + `internal/types/types.go` | Go 核心数据结构、包边界 | 改结构前先改 |
-| `docs/UI_DESIGN_SPEC.md` + `docs/ui-v2/mockups/` | 界面规范（含验收清单）与效果图，效果图是外观标准 | 改界面模式时改 |
+| `docs/UI_DESIGN_SPEC.md` + `docs/ui-v2/mockups/` | 界面规范、验收范围与效果图，效果图是外观标准 | 改界面模式或验收方式时改 |
 | `docs/SYSTEM_DESIGN_SPEC.md` | 三端架构、数据流 | 架构变了改 |
 | `docs/SECURITY_SPEC.md` | 鉴权、凭据、红线 | 安全相关变了改 |
 | `docs/TESTING_SPEC.md` | 测试分层、本机测试环境 | 测试方式变了改 |

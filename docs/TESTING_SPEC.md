@@ -15,7 +15,7 @@
 | Full 节点 + 模拟上游 | `node scripts/e2e/local-harness.mjs up` / `down` | `http://127.0.0.1:19292/admin`，`E2Epass!2026`，预置 5 个模拟供应商、4 条路由 |
 | 中枢（真实处理器 + 内存 KV） | `node scripts/e2e/hub-local.mjs` | `http://127.0.0.1:19091/admin`，`hub-admin-secret` |
 
-- **改了前端必须重新编译 Full**：Full 内嵌页面，旧二进制服务的是旧界面。先 `npm run build:admin`，再删掉 `scripts/e2e/llmproxy` 后 `up`；用 `curl -s http://127.0.0.1:19292/admin | wc -c` 对比 `shared/admin/dist/index.html` 字节数 + 45 确认。
+- **在 Full 浏览器点验时**，服务应使用本次前端构建。Full 内嵌页面，本机环境会复用已有二进制。前端构建完成后，如服务已启动先执行 `down`，再从仓库根目录运行 `go build -o scripts/e2e/llmproxy ./cmd/llmproxy` 并执行 `up`。同一次构建可连续验证多个页面。
 - `up` 报「already running」时先 `down`，再删 `scripts/e2e/state/pids.json`。
 - 浏览器用 ego-browser。登录与否看 `#loginPassword` 是否可见；`#loginScreen`、`.dialog` 是全屏元素，`offsetParent` 恒为 null，判断显隐要用 `getComputedStyle(el).display`。
 - 测试数据用 `zz_` 前缀，截图放 `scratch/`。
