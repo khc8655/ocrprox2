@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>设置</title><link rel="stylesheet" href="v2.css"></head><body>
+<header class="top"><div class="top-in"><div class="brand"><i></i>LLMProxy2<small>Full · v20261129-02</small></div>
+<nav class="tabs"><a class="">概览</a><a class="">供应商</a><a class="">模型</a><a class="">接入信息</a><a class="on">设置</a></nav>
+<div class="top-r"><span class="ib"><svg viewBox="0 0 16 16" class=""><path d="M1.5 8s2.5-5 6.5-5 6.5 5 6.5 5-2.5 5-6.5 5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg></span><span class="ib"><svg viewBox="0 0 16 16" class=""><rect x="2" y="3" width="12" height="8" rx="1.2"/><path d="M6 14h4M8 11v3"/></svg></span><span class="ib"><svg viewBox="0 0 16 16" class=""><path d="M6 2.5H3.5v11H6M10 5l3 3-3 3M13 8H6"/></svg></span></div></div></header>
+<main class="wrap"><div class="ph"><h1>设置</h1></div><div class="setw narrow">
+<div class="sec"><div class="sech"><h2>本机</h2></div><div class="secd">只影响这台节点。</div>
+<div class="glabel">接入</div><div class="gcard">
+<div class="srow2"><div class="t">网关地址<span class="qi">?</span></div><div class="c"><input class="in" style="width:300px" value="https://hk.16666.cyou:8443/v1"></div></div>
+<div class="srow2"><div class="t">客户端密钥<span class="qi">?</span></div><div class="c"><input class="in" style="width:300px" value="sk-ocrproxy-••••••••JlpCml"><span class="btn">生成</span></div></div>
+</div>
+<div class="glabel">路由与超时</div><div class="gcard">
+<div class="srow2"><div class="t">默认分流策略<span class="qi">?</span></div><div class="c"><span class="pillsel">会话粘性优先</span></div></div>
+<div class="srow2"><div class="t">首字超时<span class="qi">?</span></div><div class="c"><div class="segp"><span class="">60 秒</span><span class="on">120 秒</span><span class="">300 秒</span><span class="cus">自定义…</span></div></div></div>
+</div>
+<div class="glabel">冷却</div><div class="gcard">
+<div class="srow2"><div class="t">429 限流<span class="qi">?</span></div><div class="c"><div class="segp"><span class="on">15 秒</span><span class="">30 秒</span><span class="">60 秒</span><span class="cus">自定义…</span></div></div></div>
+<div class="srow2"><div class="t">5xx 错误<span class="qi">?</span></div><div class="c"><div class="segp"><span class="">15 秒</span><span class="on">30 秒</span><span class="">60 秒</span><span class="cus">自定义…</span></div></div></div>
+<div class="srow2"><div class="t">网络超时<span class="qi">?</span></div><div class="c"><div class="segp"><span class="on">15 秒</span><span class="">30 秒</span><span class="">60 秒</span><span class="cus">自定义…</span></div></div></div>
+<div class="srow2"><div class="t">401 / 403<span class="qi">?</span></div><div class="c"><div class="segp"><span class="">不封禁</span><span class="">1 小时</span><span class="on">1 天</span><span class="cus">自定义…</span></div></div></div>
+<div class="srow2"><div class="t">正在冷却</div><div class="c"><span class="note">2 把 Key</span><span class="btn">全部解除</span></div></div>
+</div>
+<div class="glabel">并发</div><div class="gcard">
+<div class="srow2"><div class="t">OCR 预读并发<span class="qi">?</span></div><div class="c"><div class="segp"><span class="">2</span><span class="on">4</span><span class="">8</span><span class="cus">自定义…</span></div></div></div>
+<div class="srow2"><div class="t">固定通道并发<span class="qi">?</span></div><div class="c"><div class="segp"><span class="">8</span><span class="on">16</span><span class="">32</span><span class="cus">自定义…</span></div></div></div>
+</div></div>
+<div class="sec"><div class="sech"><h2>中枢连接</h2></div><div class="secd">从中枢拉取供应商预设与配置。</div>
+<div class="gcard">
+<div class="srow2"><div class="t">中枢地址<span class="qi">?</span></div><div class="c"><input class="in" style="width:300px" value="https://hub.example.com"></div></div>
+<div class="srow2"><div class="t">节点 Token<span class="qi">?</span></div><div class="c"><input class="in" style="width:300px" value="stk_node_••••••••3fa9"></div></div>
+<div class="srow2"><div class="t">预设同步<span class="qi">?</span></div><div class="c"><span class="note">v42 · 3 分钟前</span><span class="btn">立即同步</span></div></div>
+</div></div>
+<div class="sec"><div class="sech"><h2>系统</h2></div>
+<div class="gcard">
+<div class="srow2"><div class="t">版本</div><div class="c"><span class="note">v20261129-02 · 已是最新</span><span class="btn">检查更新</span></div></div>
+<div class="srow2"><div class="t">导出配置</div><div class="c"><span class="btn">导出 JSON</span></div></div>
+<div class="srow2"><div class="t">导入配置<span class="qi">?</span></div><div class="c"><span class="pillsel">增量合并</span><span class="btn">选择文件</span></div></div>
+</div></div></div></main></body></html>
