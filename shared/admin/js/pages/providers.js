@@ -96,7 +96,7 @@
     if (!p) return false;
     const oldKeys = providerDialogBackup?.data.api_keys || [];
     return Boolean($(`new_key_lbl_${pId}`)?.value.trim() || $(`new_key_val_${pId}`)?.value.trim()
-      || $(`edit_key_${pId}`)?.dataset.dirty)
+      || localKeyEditDirty($(`edit_key_${pId}`)))
       || providerDialogSnapJson(pId, p) !== providerDialogSnapVal
       || (p.api_keys || []).some((key, index) => key.key !== oldKeys[index]?.key);
   }
@@ -550,6 +550,17 @@
     return provider.origin === 'vault' ? '<span class="pill pill--accent">Hub 同步</span>' : '<span class="pill">本地添加</span>';
   }
 
+  function localKeyEditDirty(form) {
+    return Boolean(form?.dataset.dirty && !form.hidden && form.dataset.keyRef);
+  }
+
+  function focusPendingLocalKeyEdit(form) {
+    if (!localKeyEditDirty(form)) return false;
+    form.elements.key_name.focus();
+    toast('请在 Key 编辑框中确定或取消修改', 'warn');
+    return true;
+  }
+
   function closeLocalKeyEdit(form) {
     form.reset();
     delete form.dataset.keyRef;
@@ -559,7 +570,7 @@
 
   function openLocalKeyEdit(pId, key) {
     const form = $(`edit_key_${pId}`);
-    if (form.dataset.dirty) return toast('请先确定或取消正在编辑的 Key', 'warn');
+    if (focusPendingLocalKeyEdit(form)) return;
     form.reset();
     form.dataset.keyRef = key.id || key.label;
     delete form.dataset.dirty;
@@ -605,10 +616,13 @@
       if (!button.disabled) closeLocalKeyEdit(form);
     });
     rejectMultilineKeyPaste(form.elements.secret);
-    form.addEventListener('input', () => { form.dataset.dirty = '1'; });
+    form.addEventListener('input', () => {
+      // 浏览器或扩展可能给仍处于隐藏状态的密码框派发 input。
+      if (!form.hidden && form.dataset.keyRef) form.dataset.dirty = '1';
+    });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (button.disabled) return;
+      if (button.disabled || form.hidden || !form.dataset.keyRef) return;
       const current = state.config;
       const provider = current?.providers?.[pId];
       const keys = provider?.api_keys || [];
@@ -1001,9 +1015,9 @@
     const saveBtn = $(`btn_save_prov_${pId}`);
     if (saveBtn) {
       clk(saveBtn, async () => {
+        if (focusPendingLocalKeyEdit($(`edit_key_${pId}`))) return;
         const current = state.config;
         const cur = structuredClone(current.providers[pId]);
-        if ($(`edit_key_${pId}`)?.dataset.dirty) return toast('请先确定或取消正在编辑的 Key', 'warn');
         cur.name = q(`#ed_p_name_${pId}`).value.trim();
         if (!cur.name) return toast('请输入供应商名称', 'warn');
         if (!readProviderEndpoints(`ed_p_${pId}`, cur, ctx.generic)) return;
