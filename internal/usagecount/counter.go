@@ -5,8 +5,11 @@
 package usagecount
 
 import (
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/khc8655/llmproxy2/internal/types"
 )
@@ -31,6 +34,11 @@ type Digest struct {
 	Failed     int64                `json:"failed"`
 	InTokens   int64                `json:"in_tokens"`
 	OutTokens  int64                `json:"out_tokens"`
+	// UsageDate 是下面 Providers 统计归属的本地日期（YYYY-MM-DD）。Hub 用它
+	// 记「供应商 → 最近使用日期」，所以两个字段必须一起出现。
+	UsageDate string `json:"usage_date,omitempty"`
+	// Providers 是当天至少成功过一次的供应商 id（已排序，最多 32 个）。
+	Providers []string `json:"providers,omitempty"`
 }
 
 const (
@@ -49,11 +57,28 @@ type Counter struct {
 	inTokens  int64
 	outTokens int64
 	dropped   int64
+
+	// 当天用过哪些供应商（只有成功请求才算）。跨日自动清零：Hub 只需要
+	// 「最近一次是哪天用的」，历史由 Hub 侧保存。
+	providers     map[string]struct{}
+	providersDate string
+
+	// now 可注入，便于测试跨日行为。
+	now func() time.Time
 }
+
+// maxTrackedProviders bounds the daily provider set; a node serving more than
+// this many vendors in one day is not something the supplier page can usefully
+// show anyway.
+const maxTrackedProviders = 32
 
 // New creates an empty counter.
 func New() *Counter {
-	return &Counter{models: make(map[string]ModelStat, 8)}
+	return &Counter{
+		models:    make(map[string]ModelStat, 8),
+		providers: make(map[string]struct{}, 8),
+		now:       time.Now,
+	}
 }
 
 // RecordUsage accumulates one finished request into node-level and per-model counters.
@@ -93,7 +118,27 @@ func (c *Counter) RecordRequest(trace types.RequestTrace) {
 			atomic.AddInt64(&c.dropped, 1)
 		}
 	}
+	// 当天用过哪些供应商（只算成功请求）。Hub 用这张小表在供应商页显示
+	// 「今天 / 昨天 / N 天前用过」；跨日清零，所以只需记当天。
+	if isSuccess {
+		if prov := strings.TrimSpace(trace.WinnerProvider); prov != "" {
+			c.noteProviderLocked(prov)
+		}
+	}
 	c.mu.Unlock()
+}
+
+// noteProviderLocked 把供应商记进当天集合，跨日自动重置。调用方必须持锁。
+func (c *Counter) noteProviderLocked(provider string) {
+	today := c.now().Format("2006-01-02")
+	if c.providersDate != today {
+		c.providersDate = today
+		c.providers = make(map[string]struct{}, 8)
+	}
+	if len(c.providers) >= maxTrackedProviders {
+		return
+	}
+	c.providers[provider] = struct{}{}
 }
 
 // RecentTraces is intentionally empty on Lite (no trace buffer by design).
@@ -117,6 +162,18 @@ func (c *Counter) Digest() Digest {
 		models[k] = st.Calls
 		modelStats[k] = st
 	}
+	// 只有「今天的」供应商集合才带出去：跨日之后 providersDate 还是昨天，
+	// 这时报出去会让 Hub 把昨天的使用记到今天。
+	usageDate := ""
+	var providers []string
+	if c.providersDate != "" && c.providersDate == c.now().Format("2006-01-02") && len(c.providers) > 0 {
+		usageDate = c.providersDate
+		providers = make([]string, 0, len(c.providers))
+		for p := range c.providers {
+			providers = append(providers, p)
+		}
+		sort.Strings(providers)
+	}
 	return Digest{
 		Models:     models,
 		ModelStats: modelStats,
@@ -125,6 +182,8 @@ func (c *Counter) Digest() Digest {
 		Failed:     c.failed,
 		InTokens:   c.inTokens,
 		OutTokens:  c.outTokens,
+		UsageDate:  usageDate,
+		Providers:  providers,
 	}
 }
 

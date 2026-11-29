@@ -1551,11 +1551,59 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
           model_stats: {
             'gpt-4o': { calls: 12, successes: 11, failed: 1, in_tokens: 1200, out_tokens: 340 },
           },
+          // v3.14：节点日报里带「当天用过哪些供应商」，Hub 记成
+          // 「供应商 → 最近使用日期」，供供应商页显示「今天 / 昨天 / N 天前用过」。
+          usage_date: '2026-11-29',
+          providers: ['sensenova', 'amd'],
         }),
       },
     });
     const pull2 = await handleNodeConfigRequest(req304WithUsage, TEST_ENV, kv);
     assert.equal(pull2.status, 304);
+
+    // 2b. provider_use 落到节点记录上，且「只前进不后退」：补报一个更早的日期
+    //     不能把它改小（节点乱序上报 / 重放都不能倒推最近使用）。
+    {
+      const nodesAfterUsage = await (await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes'), TEST_ENV, kv)).json();
+      const rec = nodesAfterUsage.nodes.find((n) => n.id === liteNode.node.id);
+      assert.deepEqual(rec.provider_use, { sensenova: '2026-11-29', amd: '2026-11-29' });
+
+      const olderReq = new Request('https://hub.example.com/api/node/config', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${liteNode.node_token}`,
+          'x-node-usage': JSON.stringify({
+            usage_date: '2026-11-20',
+            providers: ['sensenova', 'nvidia'],
+            models: { 'gpt-4o': 12 },
+            model_stats: { 'gpt-4o': { calls: 12, successes: 11, failed: 1, in_tokens: 1200, out_tokens: 340 } },
+          }),
+        },
+      });
+      await handleNodeConfigRequest(olderReq, TEST_ENV, kv);
+      const after = await (await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes'), TEST_ENV, kv)).json();
+      const rec2 = after.nodes.find((n) => n.id === liteNode.node.id);
+      assert.equal(rec2.provider_use.sensenova, '2026-11-29', 'older date must not overwrite a newer one');
+      assert.equal(rec2.provider_use.nvidia, '2026-11-20', 'a provider seen only in the older report is still recorded');
+
+      // 非法日期整段忽略（不能污染「最近使用」）。
+      const badReq = new Request('https://hub.example.com/api/node/config', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${liteNode.node_token}`,
+          'x-node-usage': JSON.stringify({
+            usage_date: '2026-02-31',
+            providers: ['zzbad'],
+            models: { 'gpt-4o': 12 },
+            model_stats: { 'gpt-4o': { calls: 12, successes: 11, failed: 1, in_tokens: 1200, out_tokens: 340 } },
+          }),
+        },
+      });
+      await handleNodeConfigRequest(badReq, TEST_ENV, kv);
+      const after2 = await (await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes'), TEST_ENV, kv)).json();
+      const rec3 = after2.nodes.find((n) => n.id === liteNode.node.id);
+      assert.equal(rec3.provider_use.zzbad, undefined, 'impossible dates must be dropped');
+    }
 
     // 3. Revoking node preserves last_seen & last_config_version
     const patched = await (

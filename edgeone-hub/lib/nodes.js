@@ -345,6 +345,19 @@ function cleanBinaryVersion(val) {
 /**
  * Update node last_seen and sync telemetry (throttled only on idle 304s without usage or version change).
  */
+/**
+ * 校验节点上报的统计日期：必须是 YYYY-MM-DD 且是真实日期。任何异常值返回 ""
+ * （调用方据此跳过整段 provider 记录），避免脏数据污染「最近使用」。
+ */
+function normalizeUsageDate(raw) {
+  const v = String(raw || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return '';
+  const t = new Date(v + 'T00:00:00Z');
+  if (Number.isNaN(t.getTime())) return '';
+  // 防止 2026-02-31 这类被 Date 悄悄顺延的日期。
+  return t.toISOString().slice(0, 10) === v ? v : '';
+}
+
 export async function touchNodeLastSeen(nodeId, kv, configVerOrMeta = 0, maybeMeta = {}) {
   const configVer = typeof configVerOrMeta === 'number' ? configVerOrMeta : 0;
   const meta = configVerOrMeta && typeof configVerOrMeta === 'object' ? configVerOrMeta : (maybeMeta || {});
@@ -420,6 +433,26 @@ export async function touchNodeLastSeen(nodeId, kv, configVerOrMeta = 0, maybeMe
       out_tokens: Number(meta.usage.out_tokens) || 0,
       updated_at: new Date(now).toISOString(),
     };
+
+    // 当天用过哪些供应商（v3.14）：节点只报「日期 + 当天成功过的供应商 id」，
+    // Hub 记成「供应商 → 最近使用日期」。这是供应商页「今天 / 昨天 / N 天前
+    // 用过」的唯一数据源，也是 Hub 侧唯一需要持久化的部分——只存日期，
+    // 不存次数，边缘 KV 才扛得住。
+    const usageDate = normalizeUsageDate(meta.usage.usage_date);
+    const rawProvs = Array.isArray(meta.usage.providers) ? meta.usage.providers : [];
+    if (usageDate && rawProvs.length > 0) {
+      node.provider_use = node.provider_use && typeof node.provider_use === 'object' ? node.provider_use : {};
+      let pGuard = 0;
+      for (const raw of rawProvs) {
+        if (pGuard >= 32) break;
+        const cleanProv = String(raw || '').replace(/[<>"'&\x00-\x1f\x7f]/g, '').trim().slice(0, 64);
+        if (!cleanProv) continue;
+        // 只前进不后退：节点重复上报同一天是幂等的，乱序上报也不会把日期改小。
+        const prev = node.provider_use[cleanProv];
+        if (!prev || usageDate > prev) node.provider_use[cleanProv] = usageDate;
+        pGuard += 1;
+      }
+    }
   }
   const nowIso = new Date(now).toISOString();
 

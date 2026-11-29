@@ -528,9 +528,11 @@
         </div>
       </div>
 
-      <div class="set2">
-        <nav class="set2-nav" id="settingsAnchorSeg" aria-label="设置分组锚点"></nav>
-        <div>
+      <div>
+          <div class="sect-head" id="settingsSectHubLite" hidden>
+            <h2>Lite 节点</h2>
+            <p>保存后随配置下发给所有 Lite 节点，节点下次同步时生效。</p>
+          </div>
           <div id="settingsGrpAccess">
             <div class="glabel"><span>接入</span></div>
             <div class="gcard" id="gatewayAccessRows"></div>
@@ -553,6 +555,10 @@
             <div class="gcard" id="concurrencyGuardRows"></div>
           </div>
 
+          <div class="sect-head" id="settingsSectHubSelf" hidden>
+            <h2>中枢</h2>
+            <p>只影响中枢本身，不下发给任何节点。</p>
+          </div>
           <div id="settingsGrpCatalog">
             <div class="glabel">
               <span id="grpCatalogTitle">模型目录</span>

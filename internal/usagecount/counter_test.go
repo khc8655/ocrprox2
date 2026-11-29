@@ -3,8 +3,10 @@ package usagecount
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/khc8655/llmproxy2/internal/types"
 )
@@ -135,5 +137,51 @@ func TestCounter_PerModelSuccessFailAndTokens(t *testing.T) {
 	msMap, ok := decoded["model_stats"].(map[string]any)
 	if !ok || msMap["broken-model"] == nil {
 		t.Fatalf("expected model_stats.broken-model in JSON output, got %s", string(raw))
+	}
+}
+
+// Providers 只记「当天成功过的供应商」，跨日清零。
+// Hub 用这张表在供应商页显示「今天 / 昨天 / N 天前用过」，所以「昨天用过、
+// 今天没用」必须报成空（否则 Hub 会把昨天的使用算到今天）。
+func TestCounter_ProvidersAreDailyAndSuccessOnly(t *testing.T) {
+	day1 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.Local)
+	cur := day1
+	c := New()
+	c.now = func() time.Time { return cur }
+
+	ok := func(provider, model string) types.RequestTrace {
+		return types.RequestTrace{ReqModel: model, ServedModel: model, Status: 200, WinnerProvider: provider}
+	}
+
+	c.RecordRequest(ok("sensenova", "m1"))
+	c.RecordRequest(ok("amd", "m2"))
+	// 失败请求不算「用过」：它没有真的产出结果。
+	c.RecordRequest(types.RequestTrace{ReqModel: "m3", ServedModel: "m3", Status: 502, WinnerProvider: "nvidia"})
+	// 没有供应商的拒绝（本地 503）也不该出现在表里。
+	c.RecordRequest(types.RequestTrace{ReqModel: "m4", Status: 503})
+
+	d := c.Digest()
+	if d.UsageDate != "2026-11-29" {
+		t.Fatalf("usage_date = %q, want 2026-11-29", d.UsageDate)
+	}
+	if got, want := strings.Join(d.Providers, ","), "amd,sensenova"; got != want {
+		t.Fatalf("providers = %q, want %q (sorted, success only)", got, want)
+	}
+
+	// 跨日：昨天的使用不再上报，但模型计数（进程级累计）保留。
+	cur = day1.AddDate(0, 0, 1)
+	d2 := c.Digest()
+	if d2.UsageDate != "" || len(d2.Providers) != 0 {
+		t.Fatalf("after the day rolled over providers must be empty, got date=%q providers=%v", d2.UsageDate, d2.Providers)
+	}
+	if d2.Models["m1"] != 1 {
+		t.Fatalf("model counters are process-lifetime and must survive midnight, got %v", d2.Models)
+	}
+
+	// 新的一天重新开始记。
+	c.RecordRequest(ok("minimax", "m1"))
+	d3 := c.Digest()
+	if d3.UsageDate != "2026-11-30" || strings.Join(d3.Providers, ",") != "minimax" {
+		t.Fatalf("new day should only carry today's providers, got date=%q providers=%v", d3.UsageDate, d3.Providers)
 	}
 }

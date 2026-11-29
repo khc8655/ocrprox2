@@ -2522,6 +2522,70 @@ button.row {
   padding: 16px 20px;
 }
 
+.pgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+  gap: var(--gap-3);
+}
+
+.pcard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-3);
+  min-height: 132px;
+  padding: var(--gap-4);
+  text-align: left;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-box);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.pcard:hover { border-color: var(--faint); }
+.pcard--off { opacity: 0.55; }
+
+.pcard-top {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
+  min-width: 0;
+}
+
+.pcard-name { flex: 1; min-width: 0; }
+
+.pcard-name b {
+  display: block;
+  font-size: var(--fs-ctl);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pcard-host {
+  display: block;
+  font-size: var(--fs-note);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pcard-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-2);
+  margin-top: auto;
+  font-size: var(--fs-note);
+  color: var(--muted);
+}
+
+.pcard-use { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.pcard-use .dot { flex: none; }
+
 /* Key 健康条（14x6 圆角横条，颜色同状态色） */
 .kdots {
   display: inline-flex;
@@ -2810,46 +2874,27 @@ button.row {
 }
 
 /* 设置页两栏 + 左侧粘性导航 + .srow2（11-settings.png） */
-.set2 {
-  display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
-  gap: 32px;
-  align-items: start;
+/* 设置分节标题（UI v2.2 §3.5）：一页从上往下排，按「这项设置作用在哪里」分节。
+   节标题只在 Hub 上出现（「Lite 节点」= 下发，「中枢」= 只影响中枢）。 */
+.sect-head {
+  margin: var(--gap-6) 4px var(--gap-3);
 }
 
-.set2-nav {
-  position: sticky;
-  top: 76px;
-  align-self: start;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.sect-head:first-child {
+  margin-top: var(--gap-4);
 }
 
-.set2-link {
-  appearance: none;
-  border: none;
-  background: transparent;
-  display: block;
-  width: 100%;
-  text-align: left;
-  font-family: inherit;
-  font-size: var(--fs-ctl);
-  color: var(--fg-2);
-  padding: 6px 10px;
-  border-radius: var(--r-ctl);
-  cursor: pointer;
-}
-
-.set2-link:hover {
-  color: var(--fg);
-  background-color: var(--hover);
-}
-
-.set2-link.on {
-  background-color: var(--accent-soft);
-  color: var(--accent);
+.sect-head h2 {
+  margin: 0;
+  font-size: var(--fs-body);
   font-weight: 500;
+  color: var(--fg);
+}
+
+.sect-head p {
+  margin: 2px 0 0;
+  font-size: var(--fs-note);
+  color: var(--muted);
 }
 
 .srow2 {
@@ -3122,20 +3167,6 @@ button.row {
 }
 
 @media (max-width: 768px) {
-  .set2 {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-  }
-  .set2-nav {
-    position: static;
-    flex-direction: row;
-    overflow-x: auto;
-    gap: 4px;
-  }
-  .set2-link {
-    width: auto;
-    white-space: nowrap;
-  }
   .srow2 {
     flex-wrap: wrap;
     padding: 12px 14px;

@@ -135,6 +135,25 @@
 - **服务端去抖**：用节点既有 `last_seen` 自身做依据（不新增 KV 字段）；距上次心跳 **< 60 秒** 直接返回 204 且**不写 KV**（不读整个节点数组、不 `saveNodes`）——KV 写入是免费额度里更贵的一项。只有去抖窗口外才更新 `last_seen` / `last_ip` / `last_binary_version`。touch 失败静默吞掉，绝不影响调用方。
 - **客户端间隔**：`LLMPROXY_HEARTBEAT_INTERVAL` 环境变量 / `--heartbeat-interval` CLI 标志（秒）：**默认 600 秒**（每节点每天 144 次），**最小 60 秒**（小于 60 按 60 处理），`0` / `off` 关闭。**full 角色默认启用**，**lite 角色默认关闭**（保持零轮询）；lite 显式配置非 off 值时按该间隔发送（lite 节点令牌同样有效）。启动后延迟 5 秒发首次心跳、不阻塞启动——升级重启即自动上报新二进制版本，无需用户操作；失败只记 debug 日志，绝不重试风暴、绝不阻塞数据面、绝不影响启动。
 
+### 三.1 节点使用数据上报（`X-Node-Usage` 请求头）
+
+`POST /api/node/config` 与 `/api/vault/manifest` 可以携带一个 JSON 请求头 `X-Node-Usage`，**不新增请求、不新增端点**：节点本来就要来拉配置，顺手把计数带上。超过 8 KB 的头会被 Hub 忽略。
+
+```jsonc
+{
+  "usage_date": "2026-11-29",        // 统计日期（节点本地时区，YYYY-MM-DD）
+  "providers": ["sensenova", "amd"], // 当天有成功请求的供应商 id，最多 32 个
+  "models":  { "glm-5.3-flash": 12 },
+  "model_stats": { "glm-5.3-flash": { "calls": 12, "successes": 12, "failed": 0, "in_tokens": 0, "out_tokens": 0 } },
+  "requests": 20, "successes": 18, "failed": 2, "in_tokens": 0, "out_tokens": 0
+}
+```
+
+- **`providers` 的语义**：`usage_date` 当天**至少有一条请求成功**的供应商 id。Hub 只把它记成「供应商 → 最近使用日期」这一张小表，供供应商页显示「今天 / 昨天 / N 天前用过」。多来源模型计入它实际用到的那个供应商。
+- **为什么一天一次就够**：`providers` 由节点按本地日期累计、跨日清零；每次拉配置重发当天截至当时的列表，Hub 取并集按 `usage_date` 记录，**重复上报幂等**。
+- **只有 Lite 上报**：Full 的计数本来就在本地（控制台直接读自己的 usage 与统计页），不需要也不应该推到中枢。
+- **兼容**：没有 `usage_date` / `providers` 的头按旧行为处理（只记 `models`）；Hub 收到未知字段直接忽略。
+
 ---
 
 ## 四、 数据面与健康检查契约（Go Lite & Full 节点）
@@ -748,7 +767,7 @@ HTTP `400`。校验在写盘前、Kernel Guard 之前完成，配置不被改动
 ## 八、 前端单文件构建预算与门禁规范
 
 - 前端控制台源码统一位于 `shared/admin/`，通过 `node shared/admin/build.mjs` 构建为内嵌单一单页 HTML（输出至 `shared/admin/dist/index.html` 与 `internal/admin/assets/index.html`）。
-- 打包体积硬门禁：**`≤ 384 KiB`（`393,216 bytes`）**（执行 G4 门禁校验与 T1 合同测试；2026-11-26 由 320 KiB 重标——预设与中枢同步入口（`getPresetStatus`/`syncProviders`）、本地 Key 与中枢 Key 共存编辑器等本轮 UI 的真实字节成本；2026-11-22 曾由 240 KB 重标为 320 KiB，见 v20261122-06 CHANGELOG）。
+- 打包体积硬门禁：**`≤ 400 KiB`（`409,600 bytes`）**（执行 G4 门禁校验与 T1 合同测试）。2026-11-29 把注释剥离从「全局正则」改成「按行判定」：原实现会把字符串里的 `/*`（如 `js/pages/*`、`/v1/*`）当成块注释起点，两处出现在不同文件时会把中间整段代码删掉（`init`、`registerDialog` 曾因此在产物里消失）。修复后体积不变（约 393 KB）。（沿革：2026-11-22 由 240 KB 重标 320 KiB；2026-11-26 重标 384 KiB；2026-11-29 重标 400 KiB——供应商卡片网格 + 使用数据 + 设置分节，实测 394,238。）
 - 零内联样式（严禁 `style="` 与 `.style.xxx`）、零 Drawer 抽屉（全部行内展开 `.editor`）、零彩色左边框条、原生 `[hidden]` 显隐控制。
 - **流程纪律**：任何对 `shared/admin/` 源码（`admin.html` / `js/*` / `css/*`）的改动，必须当场跑 `npm run test:admin`（含全部体积/样式门禁并再生成 dist、`internal/admin/assets`、`admin/index.html` 与 `edge-functions/_hub` 同步产物）；只跑 `verify:release` 之类的下游产物校验不算数——下游校验看到的是上一次构建的陈旧产物，门禁失败会被静默漏掉。
 

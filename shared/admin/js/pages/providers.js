@@ -1610,14 +1610,59 @@
     } else {
       sub = providerPresetUrlText(p, pId);
     }
-    return { pId, p, keys, okCount, failCount, cooling, coolingCount, busyCount, waitCount, status, group, usedBy, sub, subError };
+    // Hub 的供应商页改用「最近使用」分组（UI v2.2 §3.1）：数据来自 Lite 节点
+    // 的日报（provider_use），没有数据时退回「启用 / 已停用」。
+    const lastUsed = isHubMode() ? lastUsedDateForProvider(pId) : '';
+    if (isHubMode() && group !== 'disabled') {
+      group = usedWithinDays(lastUsed, 7) ? 'recent' : 'idle';
+    }
+    return { pId, p, keys, okCount, failCount, cooling, coolingCount, busyCount, waitCount, status, group, usedBy, sub, subError, lastUsed };
+  }
+
+  // 使用数据：Hub 存的是 provider_use（供应商 → 最近使用日期），取各节点最大值。
+  function lastUsedDateForProvider(pId) {
+    let best = '';
+    for (const node of state.nodes || []) {
+      const use = node && node.provider_use;
+      if (!use || typeof use !== 'object') continue;
+      const d = String(use[pId] || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d > best) best = d;
+    }
+    return best;
+  }
+
+  function todayStr() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  function daysSince(dateStr) {
+    if (!dateStr) return Infinity;
+    const then = Date.parse(dateStr + 'T00:00:00Z');
+    const now = Date.parse(todayStr() + 'T00:00:00Z');
+    if (Number.isNaN(then) || Number.isNaN(now)) return Infinity;
+    return Math.round((now - then) / 86400000);
+  }
+
+  function usedWithinDays(dateStr, days) {
+    const d = daysSince(dateStr);
+    return d >= 0 && d < days;
+  }
+
+  function lastUsedWord(dateStr) {
+    const d = daysSince(dateStr);
+    if (!Number.isFinite(d) || d < 0) return '';
+    if (d === 0) return '今天用过';
+    if (d === 1) return '昨天用过';
+    return `${d} 天前用过`;
   }
 
   // 筛选分段（全部 / 需要处理 / 已停用，带数量，01-providers.png）。
   // Hub 端没有「需要处理」：那一组由探测结论驱动，中枢不做探测。
   function providerFilterDefs() {
     return isHubMode()
-      ? [['all', '全部'], ['disabled', '已停用']]
+      ? [['all', '全部'], ['recent', '近 7 天用过'], ['idle', '未用'], ['disabled', '已停用']]
       : [['all', '全部'], ['attention', '需要处理'], ['disabled', '已停用']];
   }
 
@@ -1650,6 +1695,44 @@
       seg.appendChild(b);
     }
     box.appendChild(seg);
+  }
+
+  // 供应商卡片（UI v2.2 §3.1）：只有 Hub 用，整卡可点开详情弹框。
+  function buildProviderCard(v) {
+    const p = v.p;
+    const name = p.name || v.pId;
+    const isOff = v.group === 'disabled';
+    const el = ce('button');
+    el.type = 'button';
+    el.className = `pcard${isOff ? ' pcard--off' : ''}`;
+
+    const avatar = window.renderBrandIcon
+      ? window.renderBrandIcon(name, { off: isOff })
+      : '';
+    const used = lastUsedWord(v.lastUsed);
+    const useHtml = used
+      ? `<span class="pcard-use"><span class="dot dot--ok"></span>${eh(used)} · ${v.usedBy} 个模型</span>`
+      : `<span class="pcard-use"><span class="dot"></span>${v.usedBy} 个模型</span>`;
+
+    el.innerHTML = `
+      <div class="pcard-top">
+        ${avatar}
+        <div class="pcard-name">
+          <b>${eh(name)}</b>
+          <span class="pcard-host">${eh(hostOfBaseUrl(p.base_url || p.anthropic_base_url || '') || '未配置接口地址')}</span>
+        </div>
+      </div>
+      <div class="pcard-foot">
+        ${useHtml}
+        <span class="tabular">${v.keys.length} 把 Key</span>
+      </div>
+    `;
+    clk(el, () => {
+      state.activeEditorKey = `p_${v.pId}`;
+      state.creatingProvider = false;
+      renderProvidersList();
+    });
+    return el;
   }
 
   function buildProviderListRow(v) {
@@ -1694,9 +1777,8 @@
     const providers = (state.config && state.config.providers) || {};
     const q = state.providerQuery || '';
     const f = state.providerFilter || 'all';
-    if (!['all', 'attention', 'disabled'].includes(f) || (isHubMode() && f === 'attention')) {
-      state.providerFilter = 'all';
-    }
+    const allowed = providerFilterDefs().map(([k]) => k);
+    if (!allowed.includes(f)) state.providerFilter = 'all';
 
     // 全量视图（计数、健康条都以全量为准）+ 全局统计。
     const allViews = [];
@@ -1704,6 +1786,8 @@
     let gOk = 0;
     let gAttention = 0;
     let gDisabled = 0;
+    let gRecent = 0;
+    let gIdle = 0;
     for (const pId of Object.keys(providers).sort()) {
       const v = providerView(pId, providers[pId] || {});
       allViews.push(v);
@@ -1711,9 +1795,13 @@
       gOk += v.okCount;
       if (v.group === 'attention') gAttention++;
       if (v.group === 'disabled') gDisabled++;
+      if (v.group === 'recent') gRecent++;
+      if (v.group === 'idle') gIdle++;
     }
 
-    mountProviderFilterChips({ all: allViews.length, attention: gAttention, disabled: gDisabled });
+    mountProviderFilterChips({
+      all: allViews.length, attention: gAttention, disabled: gDisabled, recent: gRecent, idle: gIdle,
+    });
     const countEl = $('providersCount');
     if (countEl) {
       // Hub 端不报「N 把可用」：可用性是节点侧的事实，中枢猜不出来。
@@ -1727,6 +1815,8 @@
     const views = allViews.filter((v) => {
       if (f === 'attention' && v.group !== 'attention') return false;
       if (f === 'disabled' && v.group !== 'disabled') return false;
+      if (f === 'recent' && v.group !== 'recent') return false;
+      if (f === 'idle' && v.group !== 'idle') return false;
       if (q) {
         const keyLabels = v.keys.map((k) => k.label || k.id || '').join(' ');
         const hay = `${v.pId} ${v.p.name || ''} ${v.p.base_url || ''} ${v.p.preset_id || ''} ${keyLabels}`.toLowerCase();
@@ -1762,11 +1852,32 @@
       return;
     }
 
+    // Hub：卡片网格，按「近 7 天用过 / 7 天以上未用 / 已停用」分组，
+    // 组内按最近使用排序（UI v2.2 §3.1）。Full：仍是 listRow 行 + 问题优先分组。
+    if (isHubMode()) {
+      const HUB_GROUPS = [['recent', '近 7 天用过'], ['idle', '7 天以上未用'], ['disabled', '已停用']];
+      for (const [gkey, glabel] of HUB_GROUPS) {
+        const items = views.filter((v) => v.group === gkey);
+        if (!items.length) continue;
+        // 组内按最近使用倒序；没有记录的排在后面（同组内只有 idle 会没有）。
+        items.sort((a, b) => String(b.lastUsed || '').localeCompare(String(a.lastUsed || '')));
+        if (f === 'all') {
+          const gl = ce('div');
+          gl.className = 'glabel';
+          gl.textContent = `${glabel} · ${items.length}`;
+          container.appendChild(gl);
+        }
+        const grid = ce('div');
+        grid.className = 'pgrid';
+        for (const v of items) grid.appendChild(buildProviderCard(v));
+        container.appendChild(grid);
+      }
+      syncProviderDialogs();
+      return;
+    }
+
     // 分组卡片（01-providers.png）：组标题在卡片外（.glabel），行在卡片内（.gcard）。
-    // Hub 端只有「正常 / 已停用」：没有探测就没有「需要处理」。
-    const GROUP_DEFS = isHubMode()
-      ? [['normal', '正常'], ['disabled', '已停用']]
-      : [['attention', '需要处理'], ['normal', '正常'], ['disabled', '已停用']];
+    const GROUP_DEFS = [['attention', '需要处理'], ['normal', '正常'], ['disabled', '已停用']];
     for (const [gkey, glabel] of GROUP_DEFS) {
       const items = views.filter((v) => v.group === gkey);
       if (!items.length) continue;

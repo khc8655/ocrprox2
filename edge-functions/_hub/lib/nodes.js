@@ -245,6 +245,13 @@ function cleanBinaryVersion(val) {
 if (!val) return '';
 return String(val).replace(/[<>"'&\x00-\x1f\x7f]/g, '').trim().slice(0, 32);
 }
+function normalizeUsageDate(raw) {
+const v = String(raw || '').trim();
+if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return '';
+const t = new Date(v + 'T00:00:00Z');
+if (Number.isNaN(t.getTime())) return '';
+return t.toISOString().slice(0, 10) === v ? v : '';
+}
 export async function touchNodeLastSeen(nodeId, kv, configVerOrMeta = 0, maybeMeta = {}) {
 const configVer = typeof configVerOrMeta === 'number' ? configVerOrMeta : 0;
 const meta = configVerOrMeta && typeof configVerOrMeta === 'object' ? configVerOrMeta : (maybeMeta || {});
@@ -314,6 +321,20 @@ in_tokens: Number(meta.usage.in_tokens) || 0,
 out_tokens: Number(meta.usage.out_tokens) || 0,
 updated_at: new Date(now).toISOString(),
 };
+const usageDate = normalizeUsageDate(meta.usage.usage_date);
+const rawProvs = Array.isArray(meta.usage.providers) ? meta.usage.providers : [];
+if (usageDate && rawProvs.length > 0) {
+node.provider_use = node.provider_use && typeof node.provider_use === 'object' ? node.provider_use : {};
+let pGuard = 0;
+for (const raw of rawProvs) {
+if (pGuard >= 32) break;
+const cleanProv = String(raw || '').replace(/[<>"'&\x00-\x1f\x7f]/g, '').trim().slice(0, 64);
+if (!cleanProv) continue;
+const prev = node.provider_use[cleanProv];
+if (!prev || usageDate > prev) node.provider_use[cleanProv] = usageDate;
+pGuard += 1;
+}
+}
 }
 const nowIso = new Date(now).toISOString();
 if (lastTime > 0 && meta?.is304 && !hasUsage && !hasBinVerChange && now - lastTime < 60_000) return;

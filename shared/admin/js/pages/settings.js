@@ -16,6 +16,84 @@
     slot.appendChild(ctrl.el);
     return ctrl;
   }
+  // 脏检查：可编辑字段集合是固定的（与 renderSettingsView 按 id 填值的清单一致）；
+  // 基线在每次回填后重取。Vault 两行只存在于 Full，缺失的元素不计入。
+  const SETTINGS_DIRTY_IDS = [
+    'cfgRoutingStrategy', 'cfgFirstByteTimeout', 'cfgCooldown429', 'cfgCooldown5xx',
+    'cfgCooldownNet', 'cfgCooldownAuth', 'cfgOcrInflight', 'cfgKbConcurrency',
+    'gwClientKey', 'cfgVaultUrl', 'cfgVaultToken',
+  ];
+  const settingsBaseline = {};
+  let settingsSaveBar = null;
+
+  function settingsSnapshot() {
+    const snap = {};
+    for (const id of SETTINGS_DIRTY_IDS) {
+      const el = $(id);
+      if (el) snap[id] = String(el.value ?? '');
+    }
+    return snap;
+  }
+
+  function markSettingsBaseline() {
+    for (const k of Object.keys(settingsBaseline)) delete settingsBaseline[k];
+    Object.assign(settingsBaseline, settingsSnapshot());
+  }
+
+  function settingsDirtyCount() {
+    const cur = settingsSnapshot();
+    return SETTINGS_DIRTY_IDS.reduce((n, id) => (id in cur && cur[id] !== settingsBaseline[id] ? n + 1 : n), 0);
+  }
+
+  function settingsSaveBarUpdate() {
+    if (settingsSaveBar) settingsSaveBar.update(settingsDirtyCount());
+  }
+
+  // 放弃：二次确认后把所有可编辑字段回填成当前已保存的值。
+  async function discardSettingsEdits() {
+    const n = settingsDirtyCount();
+    if (!n) return;
+    const ok = await confirmDialog({
+      title: '放弃未保存的修改',
+      message: `确定放弃这 ${n} 项未保存的修改吗？输入框会恢复为当前已保存的值。`,
+      confirmText: '放弃',
+    });
+    if (!ok) return;
+    fillSettingsValues();
+    markSettingsBaseline();
+    settingsSaveBarUpdate();
+    toast('已放弃未保存的修改', 'info');
+  }
+
+  function setupSettingsChrome() {
+    const section = $('viewSettings');
+    if (!section) return;
+    if (!settingsSaveBar) {
+      settingsSaveBar = createSaveBar({ onDiscard: discardSettingsEdits, onSave: saveSettingsFromBar });
+      section.appendChild(settingsSaveBar.el);
+    }
+    // 脏检查挂在 section 上：输入框敲字（input）与下拉切换（change）都算改动；
+    // 程序赋值（如「随机生成」）不触发事件，由触发方手动 settingsSaveBarUpdate()。
+    section.addEventListener('input', settingsSaveBarUpdate);
+    section.addEventListener('change', settingsSaveBarUpdate);
+    // UI v2.2 §3.5：不再有左侧锚点导航，一页从上往下排；分节标题按角色显示。
+    applySettingsSections();
+  }
+
+  // 按角色显示分节标题，并隐藏 Hub 上用不到的「并发护栏」。
+  // Hub：「Lite 节点」（下发给节点）与「中枢」（只影响中枢本身）两节。
+  // Full：节标题不显示，保持原有的「本机 / 中枢连接 / 系统」分组顺序。
+  function applySettingsSections() {
+    const hub = isHubMode();
+    const liteHead = $('settingsSectHubLite');
+    if (liteHead) liteHead.hidden = !hub;
+    const selfHead = $('settingsSectHubSelf');
+    if (selfHead) selfHead.hidden = !hub;
+    // 并发护栏：Lite 节点忽略它，Full 节点用本地设置，Hub 上没有任何作用。
+    const guards = $('settingsGrpGuards');
+    if (guards) guards.hidden = hub;
+  }
+
 
   // Mounts the routing-policy and concurrency-guard rows once at init; the inputs
   // keep the same ids, so renderSettingsView keeps filling values by id afterwards.
@@ -142,147 +220,6 @@
       syncRows.innerHTML = settingRow('预设与中枢同步',
         '检查各供应商的预设适配规则是否有新版本；一键更新会重新拉取中枢托管供应商，并把未手动改过规则的本地供应商换到最新预设规则。',
         `<span class="text-xs text-muted tabular" id="presetSyncMeta">检查中…</span><button class="btn" id="btnSyncProviders" type="button">一键更新</button>`);
-    }
-  }
-
-  // --- 设置页骨架：分组锚点 + 保存浮条（效果图 11-settings） ------------------
-  // 锚点：分组按端能力动态增减（Hub 5 组、Full 6 组），分段控件点击滚动到分组，
-  // 窗口滚动时同步选中态。保存：底部浮条（core.js createSaveBar），有改动才浮出，
-  // 「保存」走与旧页头「保存全部设置」完全相同的校验与 persistConfig 路径。
-
-  // 锚点清单。分组 id 与 admin.html page:settings 里的 .block 一一对应：
-  // Hub = 接入 / 路由与冷却 / 并发护栏 / 模型目录 / 备份与迁移（效果图顺序）；
-  // Full 没有 models.dev 目录，第 4 组换成「预设与中枢同步」，末尾多一组
-  // 「中枢连接与升级」（Vault 连接 + 版本与升级）。
-  function settingsAnchorTargets() {
-    const caps = window.HOST.capabilities || {};
-    const isFull = Boolean(caps.kbModels) && !isHubMode();
-    const items = [
-      { id: 'settingsGrpAccess', label: '接入' },
-      { id: 'settingsGrpRouting', label: '路由与冷却' },
-      { id: 'settingsGrpGuards', label: '并发护栏' },
-      { id: 'settingsGrpCatalog', label: isFull ? '预设与中枢同步' : '模型目录' },
-      { id: 'settingsGrpBackup', label: '备份与迁移' },
-    ];
-    if (isFull) items.push({ id: 'settingsGrpHub', label: '中枢连接与升级' });
-    return items;
-  }
-
-  function renderSettingsAnchorNav() {
-    const seg = $('settingsAnchorSeg');
-    if (!seg) return;
-    seg.innerHTML = '';
-    for (const it of settingsAnchorTargets()) {
-      const b = ce('button');
-      b.type = 'button';
-      b.className = 'set2-link';
-      b.textContent = it.label;
-      b.setAttribute('data-grp', it.id);
-      seg.appendChild(b);
-    }
-    syncSettingsAnchor();
-  }
-
-  // 滚动同步：取「视口顶部以上最近的可见分组」为当前锚点；一个都没过线时回退
-  // 第一个可见分组。页签没显示时读不到有效位置（rect 全是 0），先点亮第一个
-  // 分组，进入页签后由滚动事件校正。
-  function syncSettingsAnchor() {
-    const seg = $('settingsAnchorSeg');
-    const section = $('viewSettings');
-    if (!seg || !section) return;
-    if (section.hidden) {
-      const first = settingsAnchorTargets().find((it) => $(it.id) && !$(it.id).hidden);
-      seg.querySelectorAll('.set2-link').forEach((b) => b.classList.toggle('on', Boolean(first) && b.getAttribute('data-grp') === first.id));
-      return;
-    }
-    let cur = '';
-    for (const it of settingsAnchorTargets()) {
-      const el = $(it.id);
-      if (el && !el.hidden && el.getBoundingClientRect().top <= 140) cur = it.id;
-    }
-    if (!cur) {
-      const first = settingsAnchorTargets().find((it) => $(it.id) && !$(it.id).hidden);
-      cur = first ? first.id : '';
-    }
-    seg.querySelectorAll('.set2-link').forEach((b) => b.classList.toggle('on', b.getAttribute('data-grp') === cur));
-  }
-
-  // 脏检查：可编辑字段集合是固定的（与 renderSettingsView 按 id 填值的清单一致）；
-  // 基线在每次回填后重取。Vault 两行只存在于 Full，缺失的元素不计入。
-  const SETTINGS_DIRTY_IDS = [
-    'cfgRoutingStrategy', 'cfgFirstByteTimeout', 'cfgCooldown429', 'cfgCooldown5xx',
-    'cfgCooldownNet', 'cfgCooldownAuth', 'cfgOcrInflight', 'cfgKbConcurrency',
-    'gwClientKey', 'cfgVaultUrl', 'cfgVaultToken',
-  ];
-  const settingsBaseline = {};
-  let settingsSaveBar = null;
-
-  function settingsSnapshot() {
-    const snap = {};
-    for (const id of SETTINGS_DIRTY_IDS) {
-      const el = $(id);
-      if (el) snap[id] = String(el.value ?? '');
-    }
-    return snap;
-  }
-
-  function markSettingsBaseline() {
-    for (const k of Object.keys(settingsBaseline)) delete settingsBaseline[k];
-    Object.assign(settingsBaseline, settingsSnapshot());
-  }
-
-  function settingsDirtyCount() {
-    const cur = settingsSnapshot();
-    return SETTINGS_DIRTY_IDS.reduce((n, id) => (id in cur && cur[id] !== settingsBaseline[id] ? n + 1 : n), 0);
-  }
-
-  function settingsSaveBarUpdate() {
-    if (settingsSaveBar) settingsSaveBar.update(settingsDirtyCount());
-  }
-
-  // 放弃：二次确认后把所有可编辑字段回填成当前已保存的值。
-  async function discardSettingsEdits() {
-    const n = settingsDirtyCount();
-    if (!n) return;
-    const ok = await confirmDialog({
-      title: '放弃未保存的修改',
-      message: `确定放弃这 ${n} 项未保存的修改吗？输入框会恢复为当前已保存的值。`,
-      confirmText: '放弃',
-    });
-    if (!ok) return;
-    fillSettingsValues();
-    markSettingsBaseline();
-    settingsSaveBarUpdate();
-    toast('已放弃未保存的修改', 'info');
-  }
-
-  function setupSettingsChrome() {
-    const section = $('viewSettings');
-    if (!section) return;
-    if (!settingsSaveBar) {
-      settingsSaveBar = createSaveBar({ onDiscard: discardSettingsEdits, onSave: saveSettingsFromBar });
-      section.appendChild(settingsSaveBar.el);
-    }
-    // 脏检查挂在 section 上：输入框敲字（input）与下拉切换（change）都算改动；
-    // 程序赋值（如「随机生成」）不触发事件，由触发方手动 settingsSaveBarUpdate()。
-    section.addEventListener('input', settingsSaveBarUpdate);
-    section.addEventListener('change', settingsSaveBarUpdate);
-    renderSettingsAnchorNav();
-    const seg = $('settingsAnchorSeg');
-    if (seg && !seg.dataset.bound) {
-      seg.dataset.bound = '1';
-      seg.addEventListener('click', (ev) => {
-        const btn = ev.target instanceof Element ? ev.target.closest('[data-grp]') : null;
-        if (!btn) return;
-        const grp = $(btn.getAttribute('data-grp') || '');
-        if (!grp || grp.hidden) return;
-        seg.querySelectorAll('.set2-link').forEach((b) => b.classList.toggle('on', b === btn));
-        grp.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
-    if (!setupSettingsChrome.scrollBound) {
-      setupSettingsChrome.scrollBound = true;
-      window.addEventListener('scroll', syncSettingsAnchor, { passive: true });
     }
   }
 
@@ -583,7 +520,7 @@
     // 回填完成 → 重取基线并刷新浮条（配置被外部改动/保存成功时浮条自动收起）。
     markSettingsBaseline();
     settingsSaveBarUpdate();
-    syncSettingsAnchor();
+    applySettingsSections();
   }
 
   // 保存浮条上的「保存」：与旧页头「保存全部设置」按钮完全相同的校验与落盘路径
