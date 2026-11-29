@@ -749,6 +749,19 @@
     return el;
   }
 
+  function mountFormSwitch(id, checked, label, disabled = false, onChange = null) {
+    const input = $(id);
+    const control = makeSwitch({
+      on: checked, label, disabled,
+      onChange: (next) => {
+        input.value = next ? '1' : '';
+        onChange?.(next);
+      },
+    });
+    input.value = checked ? '1' : '';
+    input.after(control);
+  }
+
   // --- 芯片（v2 §4.3）：多选或筛选；选中态 = --accent-soft 底 + --accent 字。
   // 点击后组件自己翻转选中态，onClick 收到翻转后的布尔值，页面据此改数据并
   // 重渲染（筛选类芯片重渲染即可，无需手动同步类名）。
@@ -993,6 +1006,7 @@
       sm = false,
       disabled = false,
       ariaLabel = '',
+      searchable = false,
       onChange = null,
     } = opts;
 
@@ -1022,6 +1036,14 @@
     pop.className = 'pillsel-pop hidden';
     pop.setAttribute('role', 'listbox');
     pop.hidden = true;
+    const query = searchable ? ce('input') : null;
+    if (query) {
+      query.className = 'input pillsel-search';
+      query.type = 'search';
+      query.placeholder = '搜索预设';
+      query.setAttribute('aria-label', query.placeholder);
+      query.addEventListener('input', buildMenuItems);
+    }
 
     wrap.appendChild(btn);
     wrap.appendChild(pop);
@@ -1067,8 +1089,14 @@
     }
 
     function buildMenuItems() {
-      pop.innerHTML = '';
+      // Keep the live search field mounted while typing so focus stays in it.
+      if (query && query.parentNode !== pop) pop.appendChild(query);
+      pop.querySelectorAll('.pillsel-opt, .pillsel-empty').forEach((item) => item.remove());
+      const term = query?.value.trim().toLowerCase() || '';
+      let matches = 0;
       for (const opt of list) {
+        if (term && !`${opt.value} ${opt.label} ${opt.meta || ''}`.toLowerCase().includes(term)) continue;
+        matches++;
         const item = ce('button');
         item.type = 'button';
         item.className = `pillsel-opt${String(opt.value) === curVal ? ' on' : ''}`;
@@ -1082,6 +1110,12 @@
           setValue(String(opt.value), true);
         });
         pop.appendChild(item);
+      }
+      if (!matches && term) {
+        const empty = ce('div');
+        empty.className = 'pillsel-empty text-xs text-muted';
+        empty.textContent = '没有匹配的预设';
+        pop.appendChild(empty);
       }
       paintValue();
     }
@@ -1121,6 +1155,11 @@
       if (wasOpen) return;
       pop.hidden = false;
       pop.classList.remove('hidden');
+      if (query) {
+        query.value = '';
+        buildMenuItems();
+        query.focus();
+      }
       if (!openPillSelects.includes(pop)) openPillSelects.push(pop);
     });
 

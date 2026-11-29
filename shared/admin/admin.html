@@ -197,8 +197,8 @@
           <div class="dialog-head">
             <div class="dialog-head-inline">
               <h2 class="dialog-title">添加供应商</h2>
-              <span class="text-xs text-muted">选一个预设，地址和适配规则会自动填好</span>
             </div>
+            <div class="dialog-head-actions" id="addProviderModes"></div>
             <button class="dialog-close" id="btnCloseAddProvider" type="button" aria-label="关闭">✕</button>
           </div>
           <div class="dialog-scroll" id="addProviderDialogBody"></div>
@@ -242,7 +242,7 @@
             <button class="dialog-close" id="btnCloseAddModel" type="button" aria-label="关闭">✕</button>
           </div>
           <div class="dialog-scroll">
-            <div class="form-2col" id="am_form"></div>
+            <div class="form-2col dialog-fields" id="am_form"></div>
             <div class="m-test-out" id="am_test_out" hidden></div>
           </div>
           <div class="dialog-foot">
@@ -264,12 +264,13 @@
           <div class="dialog-head">
             <div class="dialog-head-inline">
               <h2 class="dialog-title" id="me_title">模型</h2>
+              <span class="text-xs text-muted" id="me_route_meta"></span>
               <span class="row-status" id="me_status" hidden></span>
             </div>
             <button class="dialog-close" id="btnCloseEditModel" type="button" aria-label="关闭">✕</button>
           </div>
           <div class="dialog-scroll">
-            <div class="form-2col" id="me_form"></div>
+            <div class="form-2col dialog-fields" id="me_form"></div>
             <div class="m-test-out" id="me_test_out" hidden></div>
           </div>
           <div class="dialog-foot">

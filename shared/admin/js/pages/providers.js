@@ -62,17 +62,11 @@
   // last_test 等测试结论不算改动（测试不是编辑）；Key 增删 / 开关 / 权重算。
   function providerDialogSnapJson(pId, p) {
     const g = (id) => { const el = $(id); return el ? String(el.value ?? '') : ''; };
-    const c = (id) => { const el = $(id); return el ? String(!!el.checked) : ''; };
     return JSON.stringify([
       g(`ed_p_name_${pId}`),
       g(`ed_p_base_${pId}`),
       g(`ed_p_preset_${pId}`),
-      c(`ed_p_ant_on_${pId}`),
-      g(`ed_p_ant_${pId}`),
-      g(`ed_p_rpm_${pId}`),
-      g(`ed_p_reset_${pId}`),
-      c(`ed_p_hide_ua_${pId}`),
-      g(`ed_p_rules_${pId}`),
+      ...providerAdvancedValues(`ed_p_${pId}`),
       String(p.enabled !== false),
       (p.api_keys || []).map((k) => [k.label || '', k.enabled !== false, k.weight || 1].join('~')).join('|'),
     ]);
@@ -217,8 +211,8 @@
     const dlg = $('addProviderDialog');
     if (!dlg || dlg.hidden) return false;
     const g = (id) => ($(id)?.value || '').trim();
-    // cURL 粘贴框是临时材料（解析成功的值已进字段），不算未保存的改动。
-    return Boolean(g('newProvName') || g('newProvBaseUrl') || g('newProvApiKey'));
+    return Boolean(g('newProvName') || g('newProvBaseUrl') || g('newProvApiKey') ||
+      g('curlPasteInput') || providerAdvancedValues('add_p').some((value) => value && value !== '0'));
   }
 
   function requestCloseAddProviderDialog() {
@@ -283,10 +277,7 @@
     const hubPresetEditable = isHubMode() && !isVaultProv;
     const baseDefault = meta?.base_url || '';
     const antDefault = meta?.anthropic_base_url || '';
-    const antEnabled = Boolean(p.anthropic_base_url) || normalizeApiType(p.api_type) === 'anthropic-messages';
-    const adapterText = p.adapter_rules && Object.keys(p.adapter_rules).length > 0
-      ? JSON.stringify(p.adapter_rules, null, 2)
-      : '';
+    const allowAuth = !p.preset_id || Boolean(p.adapter_rules);
     // 中枢清单里的规则指纹与本地不一致 → 提示重新拉取。
     const manifestProv = isVaultProv ? vaultManifestProviders()[pId] || null : null;
     const ruleHashDrift = Boolean(
@@ -298,9 +289,10 @@
 
     body.innerHTML = `
       ${isVaultProv ? `<div class="notice-strip mb-2"><span>中枢托管供应商：名称、接口地址与适配规则由中枢统一管理（只读）。如需修改请在中枢操作后点「重新拉取」。</span></div>${ruleHashDrift ? '<div class="notice-strip notice-strip--warn mb-2"><span>中枢规则已更新：本地与中枢清单不一致，请点「重新拉取」同步。</span></div>' : ''}` : ''}
-      <div class="form-2col">
+      <div class="form-2col dialog-fields">
         <label>启用</label><div id="ed_p_enable_slot"></div>
-        <label>预设</label><div id="ed_p_preset_slot_${pId}"></div>
+        <label>预设</label><div class="fields"><div id="ed_p_preset_slot_${pId}"></div><span class="text-xs text-muted">${eh(protoLabel(p.api_type || meta?.api_type))}</span></div>
+        <label for="ed_p_name_${pId}">名称</label><div><input class="input" id="ed_p_name_${pId}" value="${eh(p.name || pId)}"${lockAttr}></div>
         <label>接口地址</label><div class="input-row"><input class="input input--code" id="ed_p_base_${pId}" value="${eh(p.base_url || '')}" placeholder="${eh(baseDefault || 'https://api.example.com/v1')}"${lockAttr}><button class="btn btn--sm" id="btn_base_default_${pId}" type="button" title="重置为预设默认"${baseDefault ? '' : ' disabled'}${lockAttr}>默认</button></div>
         <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
         <div class="col-full">
@@ -308,7 +300,7 @@
             <div id="p_keys_tbody_${pId}"></div>
             <div class="kadd">
               <input class="input kadd-lbl" id="new_key_lbl_${pId}" placeholder="标签（可选）">
-              <input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" placeholder="粘贴一把或多把 Key，换行分隔">
+              <textarea class="textarea kadd-val input--code privacy-mask" id="new_key_val_${pId}" rows="1" aria-label="API Key" placeholder="一行一把"></textarea>
               <button class="btn" id="btn_add_key_${pId}" type="button">添加</button>
             </div>
           </div>
@@ -323,19 +315,7 @@
           <div class="snippet-header"><span class="form-label">MiniMax OAuth 设备授权码:</span><span class="pill pill--amber" id="oauth_status_${pId}">等待扫码...</span></div>
           <div class="text-sm mt-1">请点击访问：<a id="oauth_link_${pId}" target="_blank" rel="noopener noreferrer" class="tabular"></a> 并在页面中输入验证码：<strong class="tabular" id="oauth_code_${pId}"></strong></div>
         </div>
-        <div class="dlg-secline">限流与适配</div>
-        <label>RPM 上限</label><div id="ed_p_rpm_slot_${pId}"></div>
-        <label>每日重置</label><div><input class="input input--short" id="ed_p_reset_${pId}" value="${eh(p.quota_reset_at || '')}" placeholder="00:00"${lockAttr}></div>
-        <label>客户端标识</label><div><label class="form-label form-label--check"><input type="checkbox" id="ed_p_hide_ua_${pId}" ${p.hide_client_name ? 'checked' : ''}${lockAttr}><span>不向上游透传客户端 UA</span></label></div>
-        <label>供应商 ID</label><div class="fields"><span class="tabular text-sm">${eh(pId)}</span><span class="text-xs text-muted">· 保存后不可修改</span></div>
-        <details class="adv-details">
-          <summary>高级设置</summary>
-          <div class="adv-body"><div class="form-2col">
-            <label>名称</label><div><input class="input" id="ed_p_name_${pId}" value="${eh(p.name || pId)}"${lockAttr}></div>
-            <label>Anthropic 端点</label><div><label class="form-label form-label--check"><input type="checkbox" id="ed_p_ant_on_${pId}" ${antEnabled ? 'checked' : ''}${lockAttr}><span>同时启用 /v1/messages 入口</span></label><div class="input-row mt-1"><input class="input input--code" id="ed_p_ant_${pId}" value="${eh(p.anthropic_base_url || antDefault)}" placeholder="${eh(antDefault || 'https://api.example.com/anthropic')}"${antEnabled ? '' : ' disabled'}${lockAttr}><button class="btn btn--sm" id="btn_ant_default_${pId}" type="button" title="重置为预设默认"${antDefault ? '' : ' disabled'}${lockAttr}>默认</button></div></div>
-            <label>适配规则 JSON</label><div><textarea class="textarea textarea--json" id="ed_p_rules_${pId}" placeholder='{"stream_only":false}'${lockAttr}>${eh(adapterText)}</textarea></div>
-          </div></div>
-        </details>
+        ${providerAdvanced(`ed_p_${pId}`, p, { disabled: isVaultProv, allowAuth, id: pId, antDefault })}
       </div>`;
 
     const presetSlot = $(`ed_p_preset_slot_${pId}`);
@@ -364,23 +344,7 @@
       presetSlot.appendChild(ps.el);
     }
 
-    const rpmSlot = $(`ed_p_rpm_slot_${pId}`);
-    if (rpmSlot) {
-      const rpmSeg = makeSegPicker({
-        id: `ed_p_rpm_${pId}`,
-        presets: [
-          { value: '', label: '不限' },
-          { value: '60', label: '60' },
-          { value: '300', label: '300' },
-          { value: '1000', label: '1000' },
-        ],
-        value: p.rpm_per_key ? String(p.rpm_per_key) : '',
-        allowEmpty: true,
-        min: 1,
-        disabled: isVaultProv,
-      });
-      rpmSlot.appendChild(rpmSeg.el);
-    }
+    mountProviderAdvanced(`ed_p_${pId}`, p, isVaultProv);
 
     const footLeft = $('providerDialogFootLeft');
     if (footLeft) {
@@ -410,7 +374,7 @@
     // hidden 为假），关着的时候调用会被守卫直接跳过。
     openDialog(dlg, { focus: 'btnCloseProviderDialog' });
     buildProviderKeyTable(pId, p);
-    wireProviderDialog(pId, p, { isVaultProv, baseDefault, antDefault, showOAuth });
+    wireProviderDialog(pId, p, { isVaultProv, baseDefault, showOAuth, allowAuth });
     storeProviderDialogSnap();
   }
 
@@ -625,24 +589,6 @@
         const base = q(`#ed_p_base_${pId}`).value.trim();
         if (base) t.base_url = base;
         else delete t.base_url;
-      }
-      const anthOn = q(`#ed_p_ant_on_${pId}`)?.checked === true;
-      if (anthOn && q(`#ed_p_ant_${pId}`)) t.anthropic_base_url = q(`#ed_p_ant_${pId}`).value.trim();
-      else if (!anthOn) delete t.anthropic_base_url;
-      if (q(`#ed_p_hide_ua_${pId}`)) {
-        if (q(`#ed_p_hide_ua_${pId}`).checked) t.hide_client_name = true;
-        else delete t.hide_client_name;
-      }
-      // 空值必须真的写回「没有」：留着旧值会让一次误填的重置时刻永远生效。
-      if (q(`#ed_p_reset_${pId}`)) {
-        const resetAt = q(`#ed_p_reset_${pId}`).value.trim();
-        if (resetAt) t.quota_reset_at = resetAt;
-        else delete t.quota_reset_at;
-      }
-      if (q(`#ed_p_rpm_${pId}`)) {
-        const rpm = Number(q(`#ed_p_rpm_${pId}`).value);
-        if (rpm > 0) t.rpm_per_key = rpm;
-        else delete t.rpm_per_key;
       }
     };
 
@@ -915,46 +861,19 @@
       });
     }
 
-    // Toggle an endpoint: enabling the Anthropic endpoint seeds the input with the
-    // preset's default URL if it was empty; disabling clears it on save.
-    clk(q(`#ed_p_ant_on_${pId}`), () => {
-      const on = q(`#ed_p_ant_on_${pId}`).checked;
-      const inp = q(`#ed_p_ant_${pId}`);
-      if (inp) {
-        inp.disabled = !on || isVaultProv;
-        if (on && !inp.value.trim() && ctx.antDefault) inp.value = ctx.antDefault;
-      }
-    });
     clk(q(`#btn_base_default_${pId}`), () => {
       const inp = q(`#ed_p_base_${pId}`);
       if (inp && ctx.baseDefault) inp.value = ctx.baseDefault;
     });
-    clk(q(`#btn_ant_default_${pId}`), () => {
-      const inp = q(`#ed_p_ant_${pId}`);
-      if (inp && ctx.antDefault) inp.value = ctx.antDefault;
-    });
-
     // 底部按钮在弹框的 foot 区，不在 body 里：用全局 $() 找（弹框同级只有一个）。
     const saveBtn = $(`btn_save_prov_${pId}`);
     if (saveBtn) {
       clk(saveBtn, async () => {
-        // 弹框开着期间 state.config 可能被整体替换过：把编辑过的对象并回当前配置。
-        const cur = state.config?.providers?.[pId] || p;
-        if (cur !== p) Object.assign(cur, p);
+        const cur = structuredClone(p);
         syncDraftFields(cur);
+        if (!readProviderAdvanced(`ed_p_${pId}`, cur, ctx.allowAuth)) return;
         delete cur.refresh_every;
         delete cur.auto_include;
-
-        const rawRules = (q(`#ed_p_rules_${pId}`)?.value || '').trim();
-        if (rawRules) {
-          try {
-            cur.adapter_rules = JSON.parse(rawRules);
-          } catch (err) {
-            return toast(`adapter_rules JSON 格式有误: ${err.message}`, 'err');
-          }
-        } else {
-          delete cur.adapter_rules;
-        }
 
         if (isHubMode()) {
           cur.origin = 'vault';
@@ -968,11 +887,15 @@
           }
         }
 
+        const previous = state.config.providers[pId];
+        state.config.providers[pId] = cur;
         const saved = await persistConfig('供应商保存成功', { scope: 'providers', key: pId, value: cur });
         if (saved) {
           state.activeEditorKey = null;
           dlgCloseProviderDialog();
           renderProvidersList();
+        } else if (state.config.providers[pId] === cur) {
+          state.config.providers[pId] = previous;
         }
       });
     }
@@ -1728,8 +1651,7 @@
   }
 
   // =====================================================================
-  // 添加供应商弹框：搜索 + 预设网格（末尾「自定义」）→ 名称 / 地址 / Key；
-  // 尾部左「粘贴 cURL」（Full 另有「改用中枢托管供应商」），右「取消 / 添加并校验」。
+  // 添加供应商弹框：预设、手动录入和 cURL 共用同一份表单草稿。
   // =====================================================================
 
   function protoLabel(apiType) {
@@ -1740,59 +1662,137 @@
     return 'OpenAI 兼容';
   }
 
-  function renderAddProvTiles() {
-    const box = $('addProvTiles');
-    if (!box) return;
-    const qStr = ($('addProvSearch')?.value || '').trim().toLowerCase();
-    box.innerHTML = '';
-    const entries = Object.values(PRESETS_META)
-      .filter((m) => !qStr || `${m.id} ${m.label}`.toLowerCase().includes(qStr));
-    for (const m of entries) {
-      const tile = ce('button');
-      tile.type = 'button';
-      tile.className = `tile${state.addProvPresetId === m.id ? ' on' : ''}`;
-      tile.title = m.base_url || '';
-      tile.innerHTML = `${window.renderBrandIcon ? window.renderBrandIcon(m.label, { sm: true }) : ''}`
-        + `<div class="tile-meta"><div class="tile-name">${eh(m.label)}</div><small class="tile-proto">${eh(protoLabel(m.api_type))}${m.version ? ` · v${eh(m.version)}` : ''}</small></div>`;
-      clk(tile, () => {
-        state.addProvPresetId = m.id;
-        fillAddProvFromPreset(m);
-        renderAddProvTiles();
-      });
-      box.appendChild(tile);
-    }
-    // 末尾「自定义」：任意兼容接口。不预设任何东西，保存时按名称 / 地址自动匹配。
-    const customTile = ce('button');
-    customTile.type = 'button';
-    customTile.className = `tile dash${state.addProvPresetId === 'custom' ? ' on' : ''}`;
-    customTile.innerHTML = '<span class="av av--sm av--dash" aria-hidden="true">+</span>'
-      + '<div class="tile-meta"><div class="tile-name">自定义</div><small class="tile-proto">任意兼容接口</small></div>';
-    clk(customTile, () => {
-      state.addProvPresetId = 'custom';
-      const titleEl = $('addProvSectionTitle');
-      if (titleEl) titleEl.textContent = '自定义供应商';
-      const hintEl = $('addProvPresetHint');
-      if (hintEl) hintEl.textContent = '';
-      renderAddProvTiles();
-    });
-    box.appendChild(customTile);
-    const emptyEl = $('addProvTilesEmpty');
-    if (emptyEl) {
-      emptyEl.hidden = entries.length > 0;
-      emptyEl.classList.toggle('hidden', entries.length > 0);
+  function refreshAddProviderFormat() {
+    const meta = PRESETS_META[state.addProvPresetId];
+    const slot = $('newProvFormatSlot');
+    const format = meta ? normalizeApiType(meta.api_type) : 'openai-completions';
+    slot.replaceChildren(makeSegPicker({
+      id: 'newProvFormat',
+      presets: [
+        { value: 'openai-completions', label: 'OpenAI 兼容' },
+        { value: 'anthropic-messages', label: 'Anthropic' },
+        { value: 'gemini', label: 'Gemini（兼容接口）' },
+        ...(format === 'ocr' ? [{ value: 'ocr', label: 'OCR' }] : []),
+      ],
+      value: format,
+      custom: false,
+      disabled: Boolean(meta),
+    }).el);
+    toggle('newProvFormatHint', Boolean(meta));
+    $('add_p_ant').value = meta?.anthropic_base_url || '';
+    for (const element of $('addProviderDialogBody').querySelectorAll('[data-provider-auth]')) {
+      toggle(element, !meta);
     }
   }
 
-  // 点预设块：名称与地址自动填好（地址来自预设库）。
-  function fillAddProvFromPreset(m) {
-    const titleEl = $('addProvSectionTitle');
-    if (titleEl) titleEl.textContent = m.label;
-    const hintEl = $('addProvPresetHint');
-    if (hintEl) hintEl.textContent = m.version ? `适配 v${m.version}${m.updated_at ? ` · ${m.updated_at}` : ''}` : '';
-    const nameEl = $('newProvName');
-    if (nameEl) nameEl.value = m.label;
-    const baseEl = $('newProvBaseUrl');
-    if (baseEl && m.base_url) baseEl.value = m.base_url;
+  function providerAdvancedValues(prefix) {
+    return ['ant', 'rpm', 'reset', 'ua', 'auth_header', 'auth_prefix', 'headers'].map((field) => $(`${prefix}_${field}`)?.value || '');
+  }
+
+  function providerAdvanced(prefix, provider, opts = {}) {
+    const { disabled = false, allowAuth = true, id = '', antDefault = '' } = opts;
+    const lock = disabled ? ' disabled' : '';
+    const rules = provider.adapter_rules || {};
+    const headers = Object.entries(rules.extra_headers || {}).map(([key, value]) => `${key}: ${value}`).join('\n');
+    const expanded = provider.rpm_per_key || provider.quota_reset_at || provider.hide_client_name ||
+      provider.anthropic_base_url || rules.auth_header || rules.auth_prefix || headers;
+    return `<details class="adv-details"${id && expanded ? ' open' : ''}>
+      <summary>高级</summary>
+      <div class="adv-body form-2col">
+        ${allowAuth ? `<label data-provider-auth>鉴权头</label><div class="fields" data-provider-auth>
+          <div id="${prefix}_auth_header_slot"></div><div id="${prefix}_auth_prefix_slot"></div>
+          </div>
+          <label for="${prefix}_headers" data-provider-auth>额外请求头</label><div data-provider-auth>
+          <textarea class="textarea input--code" id="${prefix}_headers" rows="2" placeholder="每行一个请求头，例如 X-Region: local"${lock}>${eh(headers)}</textarea>
+          </div>` : ''}
+        <label>供应商总 RPM</label><div id="${prefix}_rpm_slot"></div>
+        <label for="${prefix}_reset">每日配额重置</label><div><input class="input input--short" id="${prefix}_reset" value="${eh(provider.quota_reset_at || '')}" placeholder="00:00+08:00"${lock}></div>
+        <label>客户端 UA</label><div class="fields"><input type="hidden" id="${prefix}_ua"><span class="text-xs text-muted">隐藏客户端名称</span></div>
+        <label for="${prefix}_ant">Anthropic 地址</label><div><input class="input input--code" id="${prefix}_ant" value="${eh(provider.anthropic_base_url || '')}" placeholder="${eh(antDefault || '可选，供应商的独立 Anthropic 地址')}"${lock}></div>
+        ${id ? `<label>供应商 ID</label><div class="tabular text-sm">${eh(id)}</div>` : ''}
+      </div>
+    </details>`;
+  }
+
+  function mountProviderAdvanced(prefix, provider, disabled = false) {
+    $(`${prefix}_rpm_slot`).appendChild(makeSegPicker({
+      id: `${prefix}_rpm`,
+      presets: [0, 60, 300, 1000].map((n) => ({ value: String(n), label: n ? String(n) : '不限' })),
+      value: String(provider.rpm_per_key || 0),
+      min: 1,
+      disabled,
+    }).el);
+    mountFormSwitch(`${prefix}_ua`, provider.hide_client_name, '隐藏客户端名称', disabled);
+    const headerSlot = $(`${prefix}_auth_header_slot`);
+    if (!headerSlot) return;
+    const rules = provider.adapter_rules || {};
+    headerSlot.appendChild(makeSegPicker({
+      id: `${prefix}_auth_header`,
+      presets: [
+        { value: '', label: '默认' },
+        { value: 'Authorization', label: 'Authorization' },
+        { value: 'x-api-key', label: 'x-api-key' },
+      ],
+      value: rules.auth_header || '', customType: 'text', customPlaceholder: '请求头名称', disabled,
+    }).el);
+    $(`${prefix}_auth_prefix_slot`).appendChild(makeSegPicker({
+      id: `${prefix}_auth_prefix`,
+      presets: [
+        { value: '', label: '默认' },
+        { value: 'Bearer ', label: 'Bearer' },
+        { value: 'none', label: '无前缀' },
+        ...(rules.auth_prefix && !['Bearer ', 'none'].includes(rules.auth_prefix)
+          ? [{ value: rules.auth_prefix, label: rules.auth_prefix.trim() }] : []),
+      ],
+      value: rules.auth_prefix || '', custom: false, disabled,
+    }).el);
+  }
+
+  function readProviderAdvanced(prefix, provider, editAuth) {
+    const val = (suffix) => $(`${prefix}_${suffix}`)?.value || '';
+    const rpm = Number(val('rpm'));
+    if (!Number.isSafeInteger(rpm) || rpm < 0) {
+      toast('供应商总 RPM 必须是非负整数', 'warn');
+      return false;
+    }
+    if (editAuth) {
+      const rules = { ...provider.adapter_rules };
+      const header = val('auth_header');
+      const headers = {};
+      const validHeader = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+      if (header && !validHeader.test(header)) {
+        toast('鉴权头名称格式有误', 'warn');
+        return false;
+      }
+      for (const line of val('headers').split('\n')) {
+        if (!line.trim()) continue;
+        const colon = line.indexOf(':');
+        const key = line.slice(0, colon).trim();
+        if (colon < 1 || !validHeader.test(key)) {
+          toast('额外请求头请按「名称: 值」填写，每行一项', 'warn');
+          return false;
+        }
+        Object.defineProperty(headers, key, { value: line.slice(colon + 1).trim(), enumerable: true, configurable: true });
+      }
+      delete rules.auth_header;
+      delete rules.auth_prefix;
+      delete rules.extra_headers;
+      if (header) rules.auth_header = header;
+      if (val('auth_prefix')) rules.auth_prefix = val('auth_prefix');
+      if (Object.keys(headers).length) rules.extra_headers = headers;
+      if (Object.keys(rules).length) provider.adapter_rules = rules;
+      else delete provider.adapter_rules;
+    }
+    for (const [key, value] of [
+      ['rpm_per_key', rpm],
+      ['quota_reset_at', val('reset').trim()],
+      ['hide_client_name', Boolean(val('ua'))],
+      ['anthropic_base_url', val('ant').trim()],
+    ]) {
+      if (value) provider[key] = value;
+      else delete provider[key];
+    }
+    return true;
   }
 
   function buildAddProviderDialog() {
@@ -1800,80 +1800,88 @@
     const body = $('addProviderDialogBody');
     if (!dlg || !body) return;
     body.innerHTML = `
-      <div class="search-box">
-        <span class="search-ico">${window.uiIcon ? window.uiIcon('search') : ''}</span>
-        <input class="input search-input" id="addProvSearch" placeholder="搜索 ${Object.keys(PRESETS_META).length} 个预设" aria-label="搜索预设">
-      </div>
-      <div class="tiles mt-2" id="addProvTiles"></div>
-      <div class="text-xs text-muted mt-2" id="addProvTilesEmpty" hidden>没有匹配的预设</div>
-      <div class="mt-3" id="newProvVaultGroup" hidden>
-        <div class="section-bar"><span class="form-label">选择中枢托管供应商（仅列出本地缺失的）</span></div>
+      <div id="newProvVaultGroup" hidden>
+        <div class="section-bar"><span class="form-label">选择中枢托管供应商</span></div>
         <div class="probe-pills-wrap" id="newProvVaultPick"></div>
         <span class="text-xs text-muted" id="newProvVaultHint"></span>
       </div>
-      <div class="dlg-secline mt-3">
-        <span id="addProvSectionTitle">自定义供应商</span>
-        <span class="text-xs text-muted" id="addProvPresetHint"></span>
+      <div class="form-2col dialog-fields" id="newProvForm">
+        <label>预设</label><div id="newProvPresetSlot"></div>
+        <label for="newProvName">名称</label><div><input class="input" id="newProvName" placeholder="例如 火山方舟 · 工作"></div>
+        <label>接口格式</label><div><div id="newProvFormatSlot"></div><div class="text-xs text-muted mt-1" id="newProvFormatHint" hidden>由预设决定</div></div>
+        <label for="newProvBaseUrl">接口地址</label><div><input class="input input--code" id="newProvBaseUrl" placeholder="https://api.example.com/v1"><div class="text-xs text-muted mt-1">填写供应商的基础地址，例如 /v1 或 /v1beta/openai</div></div>
+        <label for="newProvApiKey">API Key</label><div><textarea class="textarea input--code privacy-mask" id="newProvApiKey" rows="3" placeholder="一行一把"></textarea></div>
+        ${isHubMode() ? '' : '<label>模型列表</label><div class="fields"><input type="hidden" id="addProvProbeModels"><span class="text-xs text-muted">添加后从上游拉取</span></div>'}
+        ${providerAdvanced('add_p', {})}
       </div>
-      <div class="form-grid mt-2">
-        ${fg('名称', `<input class="input" id="newProvName" placeholder="例如 DeepSeek 官方">`)}
-        ${fg('接口地址', `<input class="input input--code" id="newProvBaseUrl" placeholder="https://api.example.com/v1">`)}
-        ${fg('API Key', `<textarea class="textarea input--code privacy-mask" id="newProvApiKey" placeholder="粘贴一把或多把 Key，换行分隔"></textarea>`, 'newProvApiKeyGroup', 'form-group--full')}
-      </div>
-      <div class="form-group mt-2${isHubMode() ? ' hidden' : ''}" id="addProvProbeGroup"${isHubMode() ? ' hidden' : ''}>
-        <label class="form-label form-label--check"><input type="checkbox" id="addProvProbeModels" checked><span>添加后从上游拉取模型列表，方便在模型页挑选</span></label>
-      </div>
-      <div class="form-group mt-2 hidden" id="curlPasteWrap" hidden>
-        <textarea class="textarea input--code" id="curlPasteInput" placeholder="粘贴 curl 命令，自动解析出接口地址与密钥"></textarea>
+      <div class="form-group hidden" id="curlPasteWrap" hidden>
+        <label class="form-label" for="curlPasteInput">cURL 命令</label>
+        <textarea class="textarea input--code privacy-mask" id="curlPasteInput" placeholder="粘贴完整命令，自动识别接口地址和密钥"></textarea>
       </div>
       <input type="hidden" id="newProvSource" value="custom">
     `;
-    const footLeft = $('addProviderFootLeft');
-    if (footLeft) {
-      footLeft.innerHTML = `<span class="text-xs text-muted">也可以 <button type="button" class="text-link" id="btnToggleCurlPaste">粘贴 cURL</button> 自动识别</span>`
-        + `<button type="button" class="text-link ml-2" id="btnProvSourceToggle" hidden>改用中枢托管供应商</button>`;
-    }
+    const head = $('addProviderModes');
+    const modes = makeSegPicker({
+      presets: [{ value: 'form', label: '表单' }, { value: 'curl', label: 'cURL' }],
+      value: 'form',
+      custom: false,
+      onChange: (mode) => {
+        toggle('newProvForm', mode === 'form');
+        toggle('curlPasteWrap', mode === 'curl');
+        $('btnConfirmAddProvider').disabled = mode === 'curl';
+        if (mode === 'curl') $('curlPasteInput')?.focus();
+      },
+    });
+    head.replaceChildren(modes.el);
+    $('addProviderFootLeft').innerHTML = '<button type="button" class="btn btn--ghost" id="btnProvSourceToggle" hidden>从中枢拉取</button>';
     const footRight = $('addProviderFootRight');
     if (footRight) {
       footRight.innerHTML = `<button class="btn btn--ghost" id="btnCancelAddProvider" type="button">取消</button>`
         + `<button class="btn btn--primary" id="btnConfirmAddProvider" type="button">${isHubMode() ? '添加' : '添加并校验'}</button>`;
     }
     state.addProvPresetId = 'custom';
-    renderAddProvTiles();
-    wireAddProviderDialog();
-    // 按当前角色收敛（Hub 隐藏「中枢托管」，并把表单置到 custom 模式）。
+    const preset = makePillSelect({
+      options: Object.values(PRESETS_META).map((m) => ({
+        value: m.id, label: m.label, meta: `${m.id} · ${protoLabel(m.api_type)}`,
+      })).concat({ value: 'custom', label: '自定义' }),
+      value: 'custom', ariaLabel: '预设', searchable: true,
+      onChange: (id) => {
+        state.addProvPresetId = id;
+        const meta = PRESETS_META[id];
+        if (meta) {
+          $('newProvName').value = meta.label;
+          $('newProvBaseUrl').value = meta.base_url || '';
+        }
+        refreshAddProviderFormat();
+      },
+    });
+    $('newProvPresetSlot').appendChild(preset.el);
+    mountProviderAdvanced('add_p', {});
+    if (!isHubMode()) mountFormSwitch('addProvProbeModels', true, '添加后从上游拉取模型列表');
+    refreshAddProviderFormat();
+    wireAddProviderDialog(modes, preset);
     applyNewProvSourceMode();
-    openDialog(dlg, { focus: 'addProvSearch' });
+    openDialog(dlg, { focus: 'newProvName' });
   }
 
-  function wireAddProviderDialog() {
-    $('addProvSearch')?.addEventListener('input', () => renderAddProvTiles());
-
-    // 名称输入：自动匹配预设并填空着的地址（规则 A，overview.js）。
-    $('newProvName')?.addEventListener('input', () => {
-      applyPresetAutoMatch();
+  function wireAddProviderDialog(modes, preset) {
+    $('newProvName')?.addEventListener('input', () => applyPresetAutoMatch());
+    $('curlPasteInput')?.addEventListener('input', (event) => {
+      const parsed = parseCurl(event.target.value);
+      if (!parsed?.base || !parsed.key) return;
+      const protocol = normalizeApiType(parsed.protocol);
+      const meta = PRESETS_META[state.addProvPresetId];
+      if (meta && normalizeApiType(meta.api_type) !== protocol) preset.setValue('custom', true);
+      $('newProvBaseUrl').value = parsed.base;
+      $('newProvApiKey').value = parsed.key;
+      if (!$('newProvName').value.trim()) {
+        try { $('newProvName').value = new URL(parsed.base).hostname; } catch (_) {}
+      }
+      $('newProvFormat')._syncPicker(protocol);
+      event.target.value = '';
+      modes.setValue('form', true);
+      $('newProvName').focus();
     });
-
-    // cURL 粘贴：解析出 Base URL / 密钥 / 协议。
-    const btnToggleCurl = $('btnToggleCurlPaste');
-    const curlWrap = $('curlPasteWrap');
-    const curlInput = $('curlPasteInput');
-    if (btnToggleCurl && curlInput) {
-      clk(btnToggleCurl, () => {
-        const target = curlWrap || curlInput;
-        target.hidden = !target.hidden;
-        target.classList.toggle('hidden', target.hidden);
-        if (!target.hidden) curlInput.focus();
-      });
-      curlInput.addEventListener('input', () => {
-        const parsed = parseCurl(curlInput.value);
-        if (parsed) {
-          if (parsed.base) $('newProvBaseUrl').value = parsed.base;
-          if (parsed.key) $('newProvApiKey').value = parsed.key;
-          toast('已从 cURL 自动解析填充接口地址与密钥！', 'ok');
-        }
-      });
-    }
 
     // 供应商来源：自定义 ↔ 中枢托管（Hub 端没有中枢托管这一路）。
     const srcToggle = $('btnProvSourceToggle');
@@ -1882,8 +1890,8 @@
         const srcEl = $('newProvSource');
         if (!srcEl) return;
         srcEl.value = (srcEl.value || 'custom') === 'vault' ? 'custom' : 'vault';
+        modes.setValue('form', true);
         applyNewProvSourceMode();
-        if (srcEl.value === 'vault') renderVaultProviderPicks();
       });
     }
 
@@ -1932,25 +1940,20 @@
     if (!baseUrl) return toast('请输入接口地址', 'warn');
     if (!apiKey) return toast('请输入 API Key', 'warn');
 
-    // 预设块选中 → 直接用该预设；「自定义」→ 按名称 / 地址主机自动匹配（规则 A）。
+    // 明确选择预设时使用它的协议与适配规则。
     let resolvedPresetId = '';
     let matchedMeta = null;
     if (state.addProvPresetId && state.addProvPresetId !== 'custom' && PRESETS_META[state.addProvPresetId]) {
       resolvedPresetId = PRESETS_META[state.addProvPresetId].preset_id || state.addProvPresetId;
       matchedMeta = PRESETS_META[state.addProvPresetId];
-    } else {
-      matchedMeta = matchPresetMeta(name, baseUrl);
-      if (matchedMeta) resolvedPresetId = matchedMeta.preset_id || matchedMeta.id || '';
     }
 
     const id = resolvedPresetId || autoProviderId(name);
     const existing = (state.config && state.config.providers) || {};
     if (existing[id]) return toast(`供应商 ID「${id}」已存在，请换一个名称或预设`, 'warn');
 
-    const apiType = matchedMeta?.api_type
-      ? normalizeApiType(matchedMeta.api_type)
-      : (/(^|[./])anthropic([./:]|$)/i.test(baseUrl) || apiKey.startsWith('sk-ant-') ? 'anthropic-messages' : 'openai-completions');
-    const listModels = $('addProvProbeModels')?.checked && !isHubMode();
+    const apiType = $('newProvFormat').value;
+    const listModels = Boolean($('addProvProbeModels')?.value);
 
     state.config = state.config || { providers: {}, agent_models: {} };
     state.config.providers = state.config.providers || {};
@@ -1968,20 +1971,21 @@
       origin: defOrigin,
       api_keys: parsed.keys,
     };
-    if (matchedMeta?.anthropic_base_url) {
-      newProv.anthropic_base_url = matchedMeta.anthropic_base_url;
-    }
+    if (!readProviderAdvanced('add_p', newProv, !matchedMeta)) return;
     state.config.providers[id] = newProv;
 
     const saved = await persistConfig('供应商创建成功');
-    if (!saved) return; // 创建失败：弹框留在原地，已填内容不丢
+    if (!saved) {
+      if (state.config?.providers?.[id] === newProv) delete state.config.providers[id];
+      return;
+    }
     state.creatingProvider = false;
     // 先收添加弹框（绕过 sync 的脏检查确认），再打开新供应商的详情弹框。
     closeDialog($('addProviderDialog'));
     state.activeEditorKey = `p_${id}`;
     renderProvidersList();
 
-    await checkProviderKeys(id, null);
+    if (!isHubMode()) await checkProviderKeys(id, null);
 
     // 可选：从上游拉取模型列表，缓存给模型页挑选。
     if (listModels) {

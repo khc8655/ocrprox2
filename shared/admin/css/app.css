@@ -1185,6 +1185,118 @@ button.row {
   flex-wrap: wrap;
 }
 
+.dialog-head-actions {
+  margin-inline-start: auto;
+}
+
+.dialog-fields > label {
+  align-self: start;
+  padding-block-start: var(--gap-2);
+}
+
+.dialog-fields > div {
+  min-width: 0;
+}
+
+.pillsel-search {
+  position: sticky;
+  top: 0;
+  margin-bottom: var(--gap-1);
+}
+
+.pillsel-empty {
+  padding: var(--gap-2);
+}
+
+.route-strategies {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--gap-2);
+}
+
+.route-strategy {
+  appearance: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  color: var(--fg);
+  cursor: pointer;
+  display: grid;
+  align-content: start;
+  gap: var(--gap-1);
+  padding: var(--gap-2) var(--gap-3);
+  text-align: start;
+  font: inherit;
+}
+
+.route-strategy strong {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+}
+
+.route-strategy span {
+  color: var(--muted);
+  font-size: var(--fs-note);
+}
+
+.route-strategy:hover {
+  background: var(--hover);
+}
+
+.route-strategy[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.route-merge-note {
+  background: var(--accent-soft);
+  color: var(--fg);
+  border-radius: var(--r-ctl);
+  font-size: var(--fs-note);
+  margin-block-start: var(--gap-1);
+  padding: var(--gap-2) var(--gap-3);
+  overflow-wrap: anywhere;
+}
+
+.route-order {
+  cursor: grab;
+  white-space: nowrap;
+}
+
+.route-weight {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
+}
+
+.route-weight progress {
+  accent-color: var(--accent);
+  inline-size: 3.5em;
+  block-size: .55em;
+}
+
+@media (max-width: 640px) {
+  .dialog-fields,
+  .dialog-fields .adv-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dialog-fields > label,
+  .dialog-fields .adv-body > label {
+    justify-content: flex-start;
+    text-align: start;
+  }
+
+  .route-strategies {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dialog-fields .segp {
+    flex-wrap: wrap;
+  }
+}
+
 /* 体：唯一滚动区。体内默认两列表单（左标签右对齐），整行内容用 .col-full。 */
 .dialog-scroll {
   flex: 1 1 auto;

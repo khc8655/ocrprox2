@@ -447,6 +447,7 @@
       if (requestId !== cooldownRefreshID || !res?.ok) return;
       state.cooldownsAll = res.cooldowns || [];
       state.cooldowns = Object.fromEntries(state.cooldownsAll.map((entry) => [entry.target, entry.remaining_sec || 0]));
+      syncRouteShares();
       renderSettingsCooldown();
     } catch (_) {}
   }
@@ -876,7 +877,7 @@
     if (srcToggle) {
       // Hub hosts the vault itself: no「中枢托管」source on the hub console.
       srcToggle.hidden = isHubMode();
-      srcToggle.textContent = vaultMode ? '改用自定义供应商' : '改用中枢托管供应商';
+      srcToggle.textContent = vaultMode ? '返回录入表单' : '从中枢拉取';
     }
     const setDisabled = (id, dis) => {
       const el = $(id);
@@ -886,8 +887,10 @@
     setDisabled('newProvBaseUrl', vaultMode);
     setDisabled('newProvApiKey', vaultMode);
     toggle('newProvVaultGroup', vaultMode);
-    toggle('newProvApiKeyGroup', !vaultMode);
-    toggle('btnToggleCurlPaste', !vaultMode);
+    toggle('newProvForm', !vaultMode);
+    toggle('addProviderModes', !vaultMode);
+    const submit = $('btnConfirmAddProvider');
+    if (submit) submit.textContent = vaultMode ? '拉取' : isHubMode() ? '添加' : '添加并校验';
     if (vaultMode) {
       const curlWrap = $('curlPasteWrap');
       if (curlWrap && !curlWrap.hidden) toggle(curlWrap, false);
