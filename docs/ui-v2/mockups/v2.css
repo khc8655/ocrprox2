@@ -457,3 +457,9 @@ details.fold{margin-top:4px}
 .upd{font-size:12px;color:var(--warn);cursor:pointer}
 .adl{display:grid;grid-template-columns:5em minmax(0,1fr);gap:6px 12px;font-size:13px}
 .adl>div{display:contents}.adl dt{color:var(--muted);font-size:12px;line-height:20px}.adl dd{margin:0;line-height:20px}
+/* 路由两种用途（v2.7） */
+.stgrid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.rrow.st4{grid-template-columns:66px 34px 84px minmax(0,1fr) 96px 96px 28px}
+.rrow.st4:has(.ordc){grid-template-columns:66px 34px 84px minmax(0,1fr) 96px 96px 28px}
+.rrow.cc6{grid-template-columns:34px 88px minmax(0,1fr) 96px 72px 88px 28px}
+.stick{font-size:12px;color:var(--accent)}
