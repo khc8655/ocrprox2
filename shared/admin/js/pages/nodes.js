@@ -629,7 +629,7 @@
 
     const titleEl = $('nodeEditTitle');
     const statusEl = $('nodeEditStatus');
-    if (titleEl) titleEl.textContent = isCreate ? '添加节点' : (node.name || node.id);
+    if (titleEl) titleEl.title = titleEl.textContent = isCreate ? '添加节点' : (node.name || node.id);
     if (statusEl) {
       if (isCreate) {
         statusEl.hidden = true;
@@ -667,7 +667,7 @@
       body.innerHTML = rows.join('');
     } else {
       // 凭据行：掩码默认，显示 / 复制走只读凭据接口的内存缓存。
-      const secretRow = (key, label, emptyNote) => `<label>${label}</label><div class="fields"><span class="text-sm tabular" data-detail-secret="${key}" data-detail-empty="${eh(emptyNote)}">${CRED_PASS_MASK}</span><button class="btn btn--sm btn--ghost" type="button" data-detail-eye="${key}" aria-pressed="false">显示</button><button class="btn btn--sm btn--ghost" type="button" data-detail-copy="${key}">复制</button></div>`;
+      const secretRow = (key, label, emptyNote) => `<label>${label}</label><div class="fields secret-line"><span class="text-sm tabular clip-text" data-detail-secret="${key}" data-detail-empty="${eh(emptyNote)}">${CRED_PASS_MASK}</span><button class="btn btn--sm btn--ghost" type="button" data-detail-eye="${key}" aria-pressed="false">显示</button><button class="btn btn--sm btn--ghost" type="button" data-detail-copy="${key}">复制</button></div>`;
       const syncAgo = node.last_seen ? fmtTime(node.last_seen) : '';
       const syncWord = syncAgo ? `${syncAgo}同步` : '从未同步';
       const syncDetail = [
@@ -677,8 +677,8 @@
       ].filter(Boolean).join(' · ');
       rows.push(
         `<div class="dlg-secline"><span>运行状态</span><span class="text-xs text-muted">${eh(syncWord)}</span></div>`,
-        `<label>节点 ID</label><div class="text-sm tabular">${eh(node.id)}</div>`,
-        `<label>同步</label><div class="text-sm tabular">${eh(syncDetail)}</div>`,
+        `<label>节点 ID</label><div class="text-sm tabular">${lineText(node.id)}</div>`,
+        `<label>同步</label><div class="text-sm tabular">${lineText(syncDetail)}</div>`,
         secretRow('node_token', '节点 Token', '未保存明文（旧版本节点，轮换后可回看）'),
         secretRow('client_key', '客户端密钥', 'Hub 未配置主客户端密钥'),
       );
@@ -1094,7 +1094,7 @@
     rows.sort((a, b) => b.calls - a.calls);
     const top = rows.slice(0, 4).map((r) => `${eh(r.model)} ${r.calls} 次`).join(' · ');
     const fullTitle = rows.map((r) => `${r.model}: ${r.calls} 次${statsMap ? ` (成功 ${r.success} / 失败 ${r.failed})` : ''}`).join('\n');
-    container.innerHTML = `<span title="${eh(fullTitle)}">${top}${rows.length > 4 ? ` 等 ${rows.length} 个` : ''}</span>`;
+    container.innerHTML = `<span class="clip-text" title="${eh(fullTitle)}">${top}${rows.length > 4 ? ` 等 ${rows.length} 个` : ''}</span>`;
   }
 
   // --- 弹框接线（静态按钮一次接好；主体每次打开重建） ---

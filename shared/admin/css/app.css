@@ -64,6 +64,11 @@
   --overview-bar-h: 136px;
   --overview-metric-number: 26px;
   --overview-log-min: 640px;
+  --overview-traffic-min: 60rem;
+  --sources-table-min: 46rem;
+  --table-metric-w: 6rem;
+  --table-key-w: 8rem;
+  --table-action-w: 3.5rem;
 
   /* 尺寸：控件高 / 紧凑控件高 / 控件圆角 / 容器圆角 / 弹框圆角 */
   --ctl-h: 32px;
@@ -858,14 +863,23 @@ button.row {
 }
 
 .name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
   font-size: var(--fs-body);
   font-weight: 500;
   color: var(--fg);
 }
+
+.clip-text, .name, .dialog-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name .pill { margin-inline-start: var(--gap-1); vertical-align: middle; }
+.input-row > .clip-text { max-width: 50%; }
+.fields.secret-line { flex-wrap: nowrap; min-width: 0; }
+.secret-line .btn { flex-shrink: 0; }
 
 /* 一行次要信息（--fs-note --fg-2）：预设版本 · 地址 · ID 等长串，超长省略。
    出问题的行用 .sub--err 直接把原因写成 --err 色文字（v2 §4.1）。 */
@@ -968,6 +982,7 @@ button.row {
   border-bottom: 1px solid var(--line);
   color: var(--fg);
   vertical-align: middle;
+  white-space: nowrap;
 }
 
 .data-table th:first-child,
@@ -999,11 +1014,16 @@ button.row {
   background-color: var(--hover);
 }
 
-/* Full 概览 · 错误日志与逐次尝试 */
-.overview-traffic { min-width: var(--overview-log-min); }
-.overview-traffic td { overflow-wrap: anywhere; }
-.overview-traffic th,
-.overview-traffic td.tabular { white-space: nowrap; }
+.data-table--compact { min-width: var(--overview-log-min); table-layout: fixed; }
+.data-table--compact th:not(.cell-flex) { width: var(--table-metric-w); }
+.data-table--compact th.cell-action { width: var(--table-action-w); }
+.data-table--compact th.cell-key { width: var(--table-key-w); }
+.data-table--compact .row-status { min-width: 0; }
+.data-table .fields { flex-wrap: nowrap; }
+
+/* Full 概览 · 请求与逐次尝试 */
+.overview-traffic { min-width: var(--overview-traffic-min); }
+.sources-table { min-width: var(--sources-table-min); }
 .reqlog-row { cursor: pointer; }
 .overview-errors { min-width: var(--overview-log-min); table-layout: fixed; }
 .overview-errors th,
@@ -1013,7 +1033,6 @@ button.row {
 .overview-errors th:nth-child(3) { width: 24%; }
 .overview-errors th:nth-child(4) { width: 9%; }
 .overview-errors th:nth-child(6) { width: 10%; }
-.overview-errors td { overflow-wrap: anywhere; }
 .overview-error-button {
   appearance: none;
   border: 0;
@@ -1023,6 +1042,7 @@ button.row {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  max-width: 100%;
 }
 .overview-error-button:hover { text-decoration: underline; }
 .overview-attempts {
@@ -1186,7 +1206,7 @@ button.row {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .dialog-head-actions {
@@ -1891,6 +1911,8 @@ button.row {
 }
 
 .probe-pill {
+  display: inline-flex;
+  align-items: center;
   font-size: var(--fs-note);
   padding: 4px 8px;
   border-radius: var(--r-ctl);
@@ -1917,6 +1939,7 @@ button.row {
  * box that fills on selection makes the affordance readable, matching the
  * checkbox look used elsewhere. */
 .probe-pill::before {
+  flex-shrink: 0;
   content: "";
   display: inline-block;
   width: 11px;
@@ -1951,7 +1974,7 @@ button.row {
 }
 .access-copy-row + .access-copy-row { border-top: 1px solid var(--line-2); }
 .access-copy-row small { display: block; color: var(--muted); font-size: var(--fs-note); }
-.access-copy-value { color: var(--fg); overflow-wrap: anywhere; }
+.access-copy-value { color: var(--fg); }
 .access-model-entry {
   display: flex;
   align-items: center;
@@ -1960,8 +1983,7 @@ button.row {
   padding: var(--gap-2) var(--gap-4);
 }
 .access-model-entry + .access-model-entry { border-top: 1px solid var(--line-2); }
-.access-model-copy { display: inline-flex; align-items: center; gap: var(--gap-2); min-width: 0; text-align: start; }
-.access-model-copy span { overflow-wrap: anywhere; }
+.access-model-copy { display: inline-flex; align-items: center; gap: var(--gap-2); min-width: 0; max-width: 100%; text-align: start; }
 .access-model-copy svg { color: var(--muted); flex-shrink: 0; }
 .access-model-note { margin: var(--gap-2) var(--gap-1) 0; }
 #btnCopyAllModels svg { vertical-align: middle; margin-inline-end: var(--gap-1); }
@@ -2334,10 +2356,6 @@ button.row {
     grid-column: 2;
   }
 
-  .mlistbox-sc .row > .who > .name {
-    display: flex;
-    white-space: normal;
-  }
 
   .row > .row-status {
     grid-column: -2 / -1;
@@ -2663,6 +2681,8 @@ button.row {
   cursor: pointer;
   text-align: left;
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
   anchor-name: --pill-anchor;
   transition: background-color 0.12s ease, border-color 0.12s ease;
 }
@@ -2701,6 +2721,7 @@ button.row {
   font-size: var(--fs-note);
   color: var(--muted);
   margin-left: auto;
+  flex-shrink: 0;
 }
 
 .pillsel-caret {
@@ -2776,9 +2797,12 @@ button.row {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  anchor-scope: --hint-anchor;
 }
 
 .qi {
+  anchor-name: --hint-anchor;
   appearance: none;
   width: 15px;
   height: 15px;
@@ -2837,6 +2861,17 @@ button.row {
   display: block;
 }
 
+@supports (anchor-name: --hint-anchor) {
+  .tip {
+    position: fixed;
+    position-anchor: --hint-anchor;
+    inset: auto;
+    top: calc(anchor(bottom) + var(--gap-1));
+    left: anchor(left);
+    position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block;
+  }
+}
+
 /* 设置分节与控件行。 */
 .sect-head {
   margin: var(--gap-6) 4px var(--gap-3);
@@ -2889,8 +2924,13 @@ button.row {
   display: flex;
   gap: 8px;
   align-items: center;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
+
+.srow2 .c > .btn { flex-shrink: 0; white-space: nowrap; }
+.srow2 .c > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.input:not(:focus) { text-overflow: ellipsis; }
 
 .srow2 .c .input--wide {
   width: 300px;
@@ -2927,17 +2967,18 @@ button.row {
 }
 
 .krow-n {
+  min-width: 0;
   font-size: var(--fs-ctl);
   font-weight: 500;
   display: flex;
   align-items: center;
   gap: var(--gap-1);
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .krow-info { min-width: 0; }
-.krow-info .key-cell code { overflow-wrap: anywhere; }
+.krow-info .key-cell { min-width: 0; flex-wrap: nowrap; }
+.krow-info .key-cell .btn { flex-shrink: 0; }
 
 .krow-s {
   font-size: var(--fs-note);
@@ -2946,12 +2987,13 @@ button.row {
   display: flex;
   align-items: center;
   gap: var(--gap-1);
-  flex-wrap: wrap;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .krow-st {
   font-size: var(--fs-note);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 /* Hub 端不做 Key 探测，Key 行没有状态列和「测试」按钮，列数收成三列。 */
@@ -2963,7 +3005,7 @@ button.row {
   display: flex;
   align-items: center;
   gap: var(--gap-1) var(--gap-3);
-  flex-wrap: wrap;
+  white-space: nowrap;
 }
 
 .krow--plain .krow-s { margin-top: 0; }
@@ -3098,6 +3140,8 @@ button.row {
   white-space: nowrap;
 }
 
+.chip, .kchip, .probe-pill { max-width: 100%; }
+
 .kchip:hover {
   border-color: var(--faint);
 }
@@ -3161,7 +3205,6 @@ button.row {
   }
   .srow2 .c {
     width: 100%;
-    flex-wrap: wrap;
   }
   .srow2 .c .input--wide {
     width: 100%;
@@ -3207,7 +3250,6 @@ button.row {
     text-align: start;
   }
   .dialog-fields .segp { flex-wrap: wrap; }
-  #providerDialogHead .dialog-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .krow-st > .fields { justify-content: flex-start; margin-top: 0; }
   .overview-metric { padding: var(--gap-2); }
   .overview-metric strong { font-size: var(--fs-title); }

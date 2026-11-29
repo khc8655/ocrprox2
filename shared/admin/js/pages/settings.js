@@ -1,6 +1,6 @@
 // settings.js — 系统设置页：setting-row 挂载、模型目录、预设同步、设置视图，及 persistConfig/applyPendingEdit 等保存配套与启动注册行（按原文件行序落位）
   function settingRow(title, desc, controlHtml, id = '', hintTitle = '') {
-    return `<div class="srow2"${id ? ` id="${id}"` : ''}><div class="t"><span>${eh(title)}</span>${desc ? fieldHint(desc, hintTitle || title) : ''}</div><div class="c">${controlHtml}</div></div>`;
+    return `<div class="srow2"${id ? ` id="${id}"` : ''}><div class="t">${lineText(title)}${desc ? fieldHint(desc, hintTitle || title) : ''}</div><div class="c">${controlHtml}</div></div>`;
   }
 
   function mountSegControl(slot, opts) {
@@ -85,7 +85,7 @@
     if (!hint) return;
     const legacy = value && !isRoutePurpose(value);
     toggle(hint, Boolean(legacy));
-    hint.textContent = legacy ? `当前策略：${strategyLabel(value)}。选择上方用途可迁移。` : '';
+    hint.title = hint.textContent = legacy ? `当前策略：${strategyLabel(value)}。选择上方用途可迁移。` : '';
   }
 
   function applySettingsSections() {
@@ -188,7 +188,7 @@
       vaultRows.innerHTML = [
         settingRow('中枢地址',
           '中枢（Hub）的根地址；改地址必须重新输入 Token。',
-          `<input class="input input--code input--wide" id="cfgVaultUrl" placeholder="https://key.example.com">`),
+          `<input class="input input--code input--wide" id="cfgVaultUrl" data-address-text placeholder="https://key.example.com">`),
         settingRow('节点 Token',
           '该节点专属的 stk_node_* 令牌，仅用于向中枢拉取配置与供应商；丢失请在中枢轮换。',
           `<input class="input input--code input--wide privacy-mask" id="cfgVaultToken" type="password" autocomplete="off" placeholder="输入 NODE_TOKEN">`),
@@ -278,7 +278,7 @@
           model_count: Number(m.model_count) || 0,
         };
       }
-      if (metaEl) metaEl.textContent = modelCatalogMetaText(state.config?.model_catalog_meta);
+      if (metaEl) metaEl.title = metaEl.textContent = modelCatalogMetaText(state.config?.model_catalog_meta);
     };
     apply(state.config?.model_catalog_meta);
     // The config snapshot may predate a previous update (or a different tab's
@@ -336,7 +336,7 @@
     const status = res?.ok
       ? (res.update_count > 0 ? `${res.update_count} 个可更新` : '预设已是最新')
       : '预设状态未知';
-    meta.textContent = [versions.length === 1 ? versions[0] : '', status, lastSync ? `上次同步 ${lastSync}` : '尚无同步记录'].filter(Boolean).join(' · ');
+    meta.title = meta.textContent = [versions.length === 1 ? versions[0] : '', status, lastSync ? `上次同步 ${lastSync}` : '尚无同步记录'].filter(Boolean).join(' · ');
   }
 
   function renderPresetSyncRow() {
@@ -431,7 +431,7 @@
     const clientKey = s.client_key || s.proxy_api_key || '';
 
     const gwBaseUrl = $('gwBaseUrl');
-    if (gwBaseUrl) gwBaseUrl.value = localBase;
+    if (gwBaseUrl) gwBaseUrl.title = gwBaseUrl.value = localBase;
 
     const gwClientKey = $('gwClientKey');
     if (gwClientKey) gwClientKey.value = clientKey;
@@ -439,6 +439,8 @@
     if (window.HOST.capabilities.vaultClient) {
       const v = state.config?.vault || {};
       setVal('cfgVaultUrl', v.url || '');
+      const vaultAddress = $('cfgVaultUrl');
+      if (vaultAddress) vaultAddress.title = scrubUiText(v.url || '');
       setVal('cfgVaultToken', v.node_token || '');
     }
 

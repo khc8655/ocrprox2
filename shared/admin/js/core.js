@@ -2,10 +2,11 @@
   const $ = (id) => document.getElementById(id);
   const ce = (t) => document.createElement(t);
   const clk = (el, fn) => el && el.addEventListener('click', fn);
+  const lineText = (value) => `<span class="clip-text" title="${eh(value)}">${eh(value)}</span>`;
   // 字段说明不常驻（v2.1 §2）：标签旁「?」，悬停 / 聚焦显示白色浮层，离开消失；点击不跳转。
   const fieldHint = (text, title = '') => {
     if (!text) return '';
-    return `<span class="tipwrap"><button class="qi" type="button" aria-label="说明">?</button><span class="tip" role="tooltip">${title ? `<b>${escapeHtml(title)}</b>` : ''}${escapeHtml(text)}</span></span>`;
+    return `<span class="tipwrap"><button class="qi" type="button" aria-label="${escapeHtml(title ? `${title}：${text}` : text)}">?</button><span class="tip" role="tooltip">${title ? `<b>${escapeHtml(title)}</b>` : ''}${escapeHtml(text)}</span></span>`;
   };
 
   const fg = (lbl, ctrl, id = '', cls = '', hint = '') => `<div class="form-group${cls ? ' ' + cls : ''}"${id ? ` id="${id}"` : ''}><label class="form-label">${lbl}${fieldHint(hint)}</label>${ctrl}</div>`;
@@ -353,7 +354,7 @@
     const safeFull = eh(raw);
     const safeMask = eh(masked);
     return `<span class="key-cell">`
-      + `<code class="tabular" id="${cellId}" data-full="${safeFull}" data-mask="${safeMask}" data-masked="1">${safeMask}</code>`
+      + `<code class="tabular clip-text" id="${cellId}" data-full="${safeFull}" data-mask="${safeMask}" data-masked="1">${safeMask}</code>`
       + `<button class="btn btn--sm btn--ghost btn_reveal_key" type="button" data-target="${cellId}" aria-label="显示完整密钥" aria-pressed="false">显示</button>`
       + `</span>`;
   }
@@ -507,12 +508,14 @@
       const name = ce('div');
       name.className = 'name';
       name.innerHTML = title;
+      name.title = name.textContent;
       who.appendChild(name);
     }
     if (sub) {
       const subEl = ce('div');
       subEl.className = `sub${subError ? ' sub--err' : ''}`;
       subEl.innerHTML = sub;
+      subEl.title = subEl.textContent;
       who.appendChild(subEl);
     }
     if (note) {
@@ -795,8 +798,9 @@
     const el = ce('button');
     el.type = 'button';
     el.className = `chip${on ? ' chip--on' : ''}`;
-    el.textContent = String(label);
-    if (title) el.title = title;
+    el.innerHTML = lineText(label);
+    el.firstElementChild.title = title || String(label);
+    el.title = el.firstElementChild.title;
     if (disabled) el.disabled = true;
     clk(el, () => {
       const next = !el.classList.contains('chip--on');
@@ -1090,6 +1094,8 @@
       }
       const lbl = ce('span');
       lbl.textContent = String(opt.label ?? opt.value ?? '');
+      lbl.className = 'clip-text';
+      lbl.title = lbl.textContent;
       target.appendChild(lbl);
       if (opt.meta) {
         const m = ce('span');
@@ -1103,7 +1109,9 @@
       const opt = list.find((o) => String(o.value) === curVal) || null;
       if (opt) {
         renderOptionInner(valSpan, opt);
+        btn.title = String(opt.label ?? opt.value ?? '');
       } else {
+        btn.removeAttribute('title');
         valSpan.innerHTML = '';
         const ph = ce('span');
         ph.className = 'text-muted';

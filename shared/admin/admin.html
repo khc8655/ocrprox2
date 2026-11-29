@@ -110,14 +110,14 @@
               <h2 class="block-title">模型使用分布</h2>
             </div>
             <div class="table-wrap">
-              <table class="data-table">
+              <table class="data-table data-table--compact">
                 <thead>
                   <tr>
-                    <th>模型</th>
+                    <th class="cell-flex">模型</th>
                     <th class="r">节点</th>
                     <th class="r">调用</th>
                     <th class="r">成功率</th>
-                    <th class="r">输入 / 输出 Token</th>
+                    <th class="r cell-key" title="输入 / 输出 Token">输入 / 输出</th>
                     <th>占比</th>
                   </tr>
                 </thead>
@@ -131,13 +131,13 @@
               <h2 class="block-title">节点分布</h2>
             </div>
             <div class="table-wrap">
-              <table class="data-table">
+              <table class="data-table data-table--compact">
                 <thead>
                   <tr>
-                    <th>节点</th>
+                    <th class="cell-flex">节点</th>
                     <th>状态</th>
                     <th class="r">调用</th>
-                    <th>最常用模型</th>
+                    <th class="cell-flex">最常用模型</th>
                     <th class="r">最近同步</th>
                   </tr>
                 </thead>
@@ -362,15 +362,15 @@
       <div class="console-narrow">
         <div class="gcard" id="gwCopyChips">
           <div class="access-copy-row">
-            <div>OpenAI 兼容 <small id="accessOpenAIModels"></small></div><span class="access-copy-value tabular" id="accessOpenAI"></span>
+            <div>OpenAI 兼容 <small id="accessOpenAIModels"></small></div><span class="access-copy-value tabular clip-text" id="accessOpenAI"></span>
             <button class="btn btn--sm btn--ghost" type="button" data-copy="openai" aria-label="复制 OpenAI 地址">复制</button>
           </div>
           <div class="access-copy-row">
-            <div>Anthropic / Claude <small id="accessClaudeModels"></small></div><span class="access-copy-value tabular" id="accessClaude"></span>
+            <div>Anthropic / Claude <small id="accessClaudeModels"></small></div><span class="access-copy-value tabular clip-text" id="accessClaude"></span>
             <button class="btn btn--sm btn--ghost" type="button" data-copy="claude" aria-label="复制 Claude 地址">复制</button>
           </div>
           <div class="access-copy-row">
-            <span>API Key</span><span class="access-copy-value" id="accessKey"></span>
+            <span>API Key</span><span class="access-copy-value clip-text" id="accessKey"></span>
             <button class="btn btn--sm btn--ghost" type="button" data-copy="key" aria-label="复制 API Key">复制</button>
           </div>
         </div>

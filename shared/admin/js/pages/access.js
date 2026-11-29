@@ -46,7 +46,7 @@
       const btn = ce('button');
       btn.type = 'button';
       btn.className = 'text-link access-model-copy';
-      btn.innerHTML = `<span>${eh(name)}</span>${window.uiIcon('copy')}`;
+      btn.innerHTML = `${lineText(name)}${window.uiIcon('copy')}`;
       btn.title = `复制 ${name}`;
       clk(btn, () => copyToClipboard(name, `已复制 ${name}`));
       row.appendChild(btn);
@@ -60,8 +60,8 @@
 
   async function renderAccessView() {
     const values = accessCopyValues();
-    $('accessOpenAI').textContent = values.openai;
-    $('accessClaude').textContent = values.claude;
+    $('accessOpenAI').title = $('accessOpenAI').textContent = values.openai;
+    $('accessClaude').title = $('accessClaude').textContent = values.claude;
     const key = values.key;
     $('accessKey').textContent = key
       ? (key.length > 12 ? `${key.slice(0, 6)}••••••••${key.slice(-4)}` : '••••••••')

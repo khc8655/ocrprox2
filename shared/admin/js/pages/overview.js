@@ -646,6 +646,9 @@
   // 适配信息只出现在供应商编辑器的「高级」区（列表行不再堆标签）。
 
   function setupToolbars() {
+    document.addEventListener('input', ({ target }) => {
+      if (target.matches?.('[data-address-text]')) target.title = scrubUiText(target.value);
+    });
     const provSearch = $('providerSearchInput');
     if (provSearch) {
       provSearch.addEventListener('input', (e) => {
@@ -927,7 +930,7 @@
 
     const tableWrap = ce('div');
     tableWrap.className = 'table-wrap';
-    tableWrap.innerHTML = `<table class="data-table"><thead><tr><th>名称</th><th>预设 · 版本</th><th>Key 数</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>`;
+    tableWrap.innerHTML = `<table class="data-table data-table--compact"><thead><tr><th class="cell-flex">名称</th><th class="cell-flex">预设 · 版本</th><th>Key 数</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>`;
     const tbody = tableWrap.querySelector('tbody');
     for (const [pId, meta] of entries) {
       const keyCount = Array.isArray(meta.keys) ? meta.keys.length : 0;
@@ -939,8 +942,8 @@
         ? `${meta.preset_id}${pickMeta?.version ? ` v${pickMeta.version}` : ''}`
         : '自定义';
       tr.innerHTML = `
-        <td><div class="fields"><strong>${eh(meta.name || pId)}</strong><span class="text-xs text-muted">${eh(pId)}</span></div></td>
-        <td><span class="text-xs text-muted">${eh(presetText)}</span></td>
+        <td>${lineText(meta.name && meta.name !== pId ? `${meta.name} · ${pId}` : pId)}</td>
+        <td>${lineText(presetText)}</td>
         <td><span class="tabular text-xs text-muted">${keyCount}</span></td>
         <td><span class="pill pill--green">可添加</span></td>
         <td><button class="btn btn--sm btn--primary" type="button" data-vault-add="${eh(pId)}">添加</button></td>

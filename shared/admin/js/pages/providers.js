@@ -273,7 +273,7 @@
     const head = $('providerDialogHead');
     if (head) {
       head.innerHTML = `${window.renderBrandIcon ? window.renderBrandIcon(p.name || pId, { off: p.enabled === false }) : ''}`
-        + `<h2 class="dialog-title">${eh(p.name || pId)}</h2>${providerOriginPill(p)}`;
+        + `<h2 class="dialog-title" title="${eh(p.name || pId)}">${eh(p.name || pId)}</h2>${providerOriginPill(p)}`;
     }
     const body = $('providerDialogBody');
     if (!body) return;
@@ -446,7 +446,7 @@
       <span class="k-enable-cell"></span>
       <div class="krow-info">
         <div class="krow-n">
-          <span>${eh(keyLabel)}</span>
+          ${lineText(keyLabel)}
           ${k.auth_type === 'oauth_device' ? '<span class="pill pill--accent">OAuth</span>' : ''}
           ${!isHubMode() ? `<span class="pill${keyIsVault ? ' pill--accent' : ''}">${keyIsVault ? 'Hub 同步' : '本地添加'}</span>` : ''}
         </div>
@@ -934,7 +934,7 @@
           const pill = ce('button');
           pill.type = 'button';
           pill.className = 'probe-pill';
-          pill.textContent = lbl;
+          pill.innerHTML = lineText(lbl);
           clk(pill, () => {
             if (pickedLabels.has(lbl)) pickedLabels.delete(lbl);
             else pickedLabels.add(lbl);
@@ -1671,12 +1671,12 @@
     ].filter(([, value]) => value);
     if (!entries.length) return '';
     return `<details class="adv-details" id="providerAdaptationContent"><summary>适配内容</summary>
-      <dl class="provider-adaptation">${entries.map(([label, value]) => `<dt>${label}</dt><dd>${eh(value)}</dd>`).join('')}</dl></details>`;
+      <dl class="provider-adaptation">${entries.map(([label, value]) => `<dt>${label}</dt><dd>${lineText(value)}</dd>`).join('')}</dl></details>`;
   }
 
   function providerAddressField(id, label, value, placeholder, lock = '') {
     return `<label for="${id}">${eh(label)}</label><div><input class="input input--code" id="${id}"
-      value="${eh(value || '')}" placeholder="${eh(placeholder || '')}"${lock}></div>`;
+      data-address-text title="${eh(scrubUiText(value || ''))}" value="${eh(value || '')}" placeholder="${eh(placeholder || '')}"${lock}></div>`;
   }
 
   function providerEndpointValues(provider) {

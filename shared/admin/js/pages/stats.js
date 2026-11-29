@@ -154,10 +154,10 @@
       const status = Number(rec.status) || '—';
       const attempts = Number(rec.tries) || 0;
       row.innerHTML = `<td class="tabular text-muted" title="${eh(new Date(rec.t * 1000).toLocaleString())}">${eh(fmtTime(rec.t))}</td>
-        <td><button type="button" class="overview-error-button">${eh(model)}</button></td>
-        <td class="text-muted">${eh(errorTarget(final))}</td>
+        <td><button type="button" class="overview-error-button">${lineText(model)}</button></td>
+        <td class="text-muted">${lineText(errorTarget(final))}</td>
         <td><span class="overview-fail tabular">${status}</span></td>
-        <td>${eh(errorReason(final))}</td>
+        <td>${lineText(errorReason(final))}</td>
         <td class="tabular text-muted">${attempts} 次</td>`;
       const button = row.querySelector('button');
       button.setAttribute('aria-label', `查看 ${model} 的失败详情`);
@@ -190,8 +190,8 @@
     const wrap = ce('div');
     wrap.className = 'table-wrap';
     const table = ce('table');
-    table.className = 'data-table overview-traffic';
-    table.innerHTML = '<thead><tr><th>时间</th><th>请求模型</th><th>实际模型 / 供应商</th><th class="r">输入 Token</th><th class="r">输出 Token</th><th class="r">首字耗时</th><th class="r">总耗时</th><th class="r" title="仅显示有可靠输出计时的流式请求">速度</th><th>状态</th></tr></thead>';
+    table.className = 'data-table data-table--compact overview-traffic';
+    table.innerHTML = '<thead><tr><th>时间</th><th class="cell-flex">请求模型</th><th class="cell-flex">实际模型 / 供应商</th><th class="r">输入 Token</th><th class="r">输出 Token</th><th class="r">首字耗时</th><th class="r">总耗时</th><th class="r" title="仅显示有可靠输出计时的流式请求">速度</th><th>状态</th></tr></thead>';
     const body = table.createTBody();
     for (const rec of records.slice().reverse()) {
       const row = body.insertRow();
@@ -202,9 +202,9 @@
       const statusHtml = dotWord(failed ? 'err' : 'ok', statusWord);
       const withDetail = failed || Boolean(rec.try_failed?.length);
       const provider = rec.provider || rec.try_failed?.at(-1)?.provider;
-      row.innerHTML = `<td class="tabular text-muted" title="${eh(date.toLocaleString())}">${eh(date.toLocaleTimeString())}</td>
-        <td>${eh(rec.req || '—')}</td>
-        <td>${eh(rec.served || '—')}${provider ? `<div class="text-xs text-muted">${eh(providerNameOf(provider))}</div>` : ''}</td>
+      row.innerHTML = `<td class="tabular text-muted" title="${eh(date.toLocaleString())}">${eh(date.toLocaleTimeString([], { hour12: false }))}</td>
+        <td>${lineText(rec.req || '—')}</td>
+        <td>${lineText(provider ? `${rec.served || '—'} · ${providerNameOf(provider)}` : rec.served || '—')}</td>
         <td class="r tabular">${(Number(rec.in) || 0).toLocaleString()}</td>
         <td class="r tabular">${(Number(rec.out) || 0).toLocaleString()}</td>
         <td class="r tabular">${rec.stream && rec.ttft_ms > 0 ? requestDuration(rec.ttft_ms) : '—'}</td>
@@ -456,7 +456,7 @@
         const pct = agg.totalCalls > 0 ? (m.requests / agg.totalCalls) * 100 : 0;
         const rateTxt = m.exact && (m.success + m.failed) > 0 ? fmtPct((m.success / (m.success + m.failed)) * 100) : '—';
         const tokTxt = m.exact ? `${fmtCompactTokens(m.inTok)} / ${fmtCompactTokens(m.outTok)}` : '—';
-        return `<tr><td>${eh(model)}</td><td class="tabular r">${m.nodes.size}</td><td class="tabular r">${m.requests}</td><td class="tabular r">${rateTxt}</td><td class="tabular r">${tokTxt}</td><td>${statsShareBarHtml(pct)}</td></tr>`;
+        return `<tr><td>${lineText(model)}</td><td class="tabular r">${m.nodes.size}</td><td class="tabular r">${m.requests}</td><td class="tabular r">${rateTxt}</td><td class="tabular r">${tokTxt}</td><td>${statsShareBarHtml(pct)}</td></tr>`;
       }).join('');
     }
 
@@ -464,7 +464,7 @@
     if (agg.nodeRows.length === 0) {
       nodeBody.innerHTML = '<tr><td colspan="5" class="text-muted">暂无已同步的节点。节点完成安装并首次同步后出现在这里。</td></tr>';
     } else {
-      nodeBody.innerHTML = agg.nodeRows.map((r) => `<tr><td>${eh(r.node.name || r.node.id)}</td><td><span class="row-status"><span class="dot dot--${r.status.dot}" aria-hidden="true"></span><span>${eh(r.status.word)}</span></span></td><td class="tabular r">${r.calls > 0 ? r.calls : '—'}</td><td>${r.topModel ? `<span class="tabular">${eh(r.topModel)}</span>` : '<span class="text-muted">未上报</span>'}</td><td class="tabular r">${eh(fmtTime(r.node.last_seen))}</td></tr>`).join('');
+      nodeBody.innerHTML = agg.nodeRows.map((r) => `<tr><td>${lineText(r.node.name || r.node.id)}</td><td><span class="row-status"><span class="dot dot--${r.status.dot}" aria-hidden="true"></span><span>${eh(r.status.word)}</span></span></td><td class="tabular r">${r.calls > 0 ? r.calls : '—'}</td><td>${lineText(r.topModel || '未上报')}</td><td class="tabular r">${eh(fmtTime(r.node.last_seen))}</td></tr>`).join('');
     }
 
     // 页头注明更新时间（fmtTime 相对时间）。

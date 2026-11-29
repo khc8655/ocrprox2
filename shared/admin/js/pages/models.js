@@ -86,7 +86,7 @@
   }
 
   function modelSwitchRow(id, label, hint) {
-    return `<label>${label}</label><div class="fields"><input type="hidden" id="${id}"><span class="text-xs text-muted">${hint}</span></div>`;
+    return `<label>${eh(label)}${fieldHint(hint, label)}</label><div class="fields"><input type="hidden" id="${id}"></div>`;
   }
 
   function routeStrategy(route) {
@@ -425,6 +425,7 @@
         chip.appendChild(badge);
       }
       const txt = ce('span');
+      txt.className = 'clip-text';
       txt.textContent = label;
       chip.appendChild(txt);
       const dot = ce('span');
@@ -511,7 +512,7 @@
               <span class="search-ico">${window.uiIcon ? window.uiIcon('search') : ''}</span>
               <input class="input search-input" id="${prefix}_filter" placeholder="选择供应商后筛选上游模型" aria-label="筛选上游模型">
             </div>
-            <span class="text-xs text-muted" id="${prefix}_probe_note"></span>
+            <span class="text-xs text-muted clip-text" id="${prefix}_probe_note"></span>
             <button class="btn btn--sm btn--ghost" id="${prefix}_reprobe" type="button">重新拉取</button>
             <button class="btn btn--sm btn--ghost" id="${prefix}_manual" type="button">手动填写</button>
           </div>
@@ -623,6 +624,7 @@
             ? `${fmtTime(ts)}拉取 · ${models.length} 个上游模型`
             : models ? '暂无上游模型，可重新拉取或手动填写' : '';
         }
+        note.title = note.textContent;
       }
     }
   }
@@ -883,7 +885,7 @@
       const strategy = routeStrategy(route);
       const note = strategy === 'sticky_failover' ? `新来源排在现有 ${count} 个来源之后`
           : '新来源沿用现有分流策略';
-      hint.textContent = `并入「${name}」 · ${count} 个来源 · ${strategyLabel(strategy)}。${note}。`;
+      hint.title = hint.textContent = `并入「${name}」 · ${count} 个来源 · ${strategyLabel(strategy)}。${note}。`;
     });
     const button = $('btnSaveAddModel');
     if (button) button.textContent = names.length && names.every((name) => state.config?.agent_models?.[name])
@@ -902,7 +904,7 @@
     if (models.length === 1) {
       const m = models[0];
       box.innerHTML = `<input class="input input--code" id="am_name_one" aria-label="对外模型名" value="${eh(amState.names[m] || '')}" placeholder="默认与上游一致：${eh(m)}">`
-        + '<div class="route-merge-note" data-am-hint hidden></div>';
+        + '<div class="route-merge-note clip-text" data-am-hint hidden></div>';
       const inp = $('am_name_one');
       inp?.addEventListener('input', () => {
         amState.names[m] = inp.value;
@@ -911,7 +913,7 @@
       });
     } else {
       // 多个模型：每模型一行，默认与上游一致。
-      box.innerHTML = models.map((m) => `<div class="input-row mt-1"><span class="text-xs text-muted">${eh(m)}</span><input class="input input--code" data-amname="${eh(m)}" value="${eh(amState.names[m] || '')}" placeholder="默认与上游一致" aria-label="${eh(m)} 的对外模型名"></div><div class="route-merge-note" data-am-hint hidden></div>`).join('');
+      box.innerHTML = models.map((m) => `<div class="input-row mt-1">${lineText(m)}<input class="input input--code" data-amname="${eh(m)}" value="${eh(amState.names[m] || '')}" placeholder="默认与上游一致" aria-label="${eh(m)} 的对外模型名"></div><div class="route-merge-note clip-text" data-am-hint hidden></div>`).join('');
       box.querySelectorAll('input[data-amname]').forEach((inp) => {
         inp.addEventListener('input', () => {
           amState.names[inp.getAttribute('data-amname')] = inp.value;
@@ -1202,7 +1204,7 @@
 
   function drawEdHeader() {
     const t = $('me_title');
-    if (t) t.textContent = edDlg.orig;
+    if (t) t.title = t.textContent = edDlg.orig;
     const st = routeStatusOf(edDlg.draft);
     const stEl = $('me_status');
     if (stEl) {
@@ -1364,7 +1366,7 @@
     toggle('ed_m_noreas_label', !concurrent);
     toggle('ed_m_noreas_slot', !concurrent);
     const leading = ordered ? '<th>顺序</th>' : '';
-    $('me_cand_head').innerHTML = `<tr>${leading}<th>启用</th><th>供应商</th><th>上游模型</th><th>Key</th>${showConcurrency ? '<th>并发上限</th>' : ''}${full ? '<th>状态</th>' : ''}<th></th></tr>`;
+    $('me_cand_head').innerHTML = `<tr>${leading}<th class="cell-action">启用</th><th class="cell-flex">供应商</th><th class="cell-flex">上游模型</th><th class="cell-key">Key</th>${showConcurrency ? '<th>并发上限</th>' : ''}${full ? '<th>状态</th>' : ''}<th class="cell-action"></th></tr>`;
     syncRouteConcurrency();
     if (cands.length === 0) {
       body.innerHTML = `<tr><td colspan="${6 + (full ? 1 : 0)}" class="text-muted">还没有来源</td></tr>`;
@@ -1376,12 +1378,12 @@
       const key = provider?.api_keys?.find((entry) => entry?.label === candidate.key_label);
       const keyOrigin = full && provider && (key ? key.origin === 'vault' ? '中枢 Key' : '本地 Key'
         : provider.origin === 'vault' ? '中枢托管' : '本地供应商');
+      const source = [providerNameOf(candidate.provider), ...(full ? providerProtocols(provider).map((p) => PROTOCOL_LABELS[p]) : []), keyOrigin].filter(Boolean).join(' · ');
       return `<tr data-i="${i}"${ordered ? ' draggable="true"' : ''}>
         ${sortCell}
         <td id="me_cand_enabled_${i}"></td>
-        <td>${eh(providerNameOf(candidate.provider))}${full ? `<div class="fields protocol-pills">${protocolPills(providerProtocols(provider))}</div>` : ''}
-          ${keyOrigin ? `<div class="text-xs text-muted">${keyOrigin}</div>` : ''}</td>
-        <td><span class="input--code">${eh(edUpstreamOf(candidate))}</span></td>
+        <td>${lineText(source)}</td>
+        <td>${lineText(edUpstreamOf(candidate))}</td>
         <td id="me_cand_key_${i}"></td>
         ${showConcurrency ? `<td id="me_cand_conc_${i}"></td>` : ''}
         ${full ? `<td id="me_cand_st_${i}">${candStatusHtml(candidate)}</td>` : ''}
@@ -1576,7 +1578,7 @@
       <label id="ed_concurrent_label" hidden>关闭思考</label><div id="ed_concurrent_slot" hidden></div>
       <div class="dlg-secline"><span>来源</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button>'}</div>
       <div class="col-full">
-        <div class="table-wrap"><table class="data-table">
+        <div class="table-wrap"><table class="data-table data-table--compact sources-table">
           <thead id="me_cand_head"></thead>
           <tbody id="me_cand_body"></tbody>
         </table></div>
@@ -1590,9 +1592,9 @@
         <summary>高级</summary>
         <div class="form-2col adv-body">
           ${modelSwitchRow('ed_m_keyfb', 'Key 回退', '改用同供应商其他启用的 Key')}
-          <label id="ed_m_noreas_label">剥离思考</label>
+          <label id="ed_m_noreas_label">剥离思考${fieldHint('移除请求里的思考参数', '剥离思考')}</label>
           <div id="ed_m_noreas_slot">
-            <div class="fields" id="ed_m_noreas_control"><input type="hidden" id="ed_m_noreas"><span class="text-xs text-muted">移除请求里的思考参数</span></div>
+            <div class="fields" id="ed_m_noreas_control"><input type="hidden" id="ed_m_noreas"></div>
           </div>
           ${modelSwitchRow('ed_m_nonstream', '强制非流式', '以非流式模式请求上游')}
         </div>
