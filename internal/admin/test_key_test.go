@@ -71,6 +71,95 @@ func postTestKey(t *testing.T, mux *http.ServeMux, body string) (*httptest.Respo
 	return rec, parsed
 }
 
+func TestAdminServer_VerifyKeyAndModelTestAreIndependent(t *testing.T) {
+	const rejectedKey = "0123456789abcdef"
+	const unknownKey = "abcdef0123456789"
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			switch r.Header.Get("Authorization") {
+			case "Bearer " + testKeySecret:
+				_, _ = w.Write([]byte(`{"data":[{"id":"mock-model"}]}`))
+			case "Bearer " + rejectedKey:
+				http.Error(w, rejectedKey, http.StatusUnauthorized)
+			case "Bearer " + unknownKey:
+				w.WriteHeader(http.StatusNotFound)
+			default:
+				t.Errorf("unexpected authorization on models request")
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
+			var prompt struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&prompt); err != nil || prompt.Model != "missing-model" ||
+				len(prompt.Messages) != 1 || prompt.Messages[0].Content != "你好" {
+				t.Errorf("unexpected inference prompt: %+v, %v", prompt, err)
+			}
+			http.Error(w, "model not found", http.StatusNotFound)
+		default:
+			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer mock.Close()
+	srv, src, _, mux, _ := newTestKeyServer(t, mock.URL+"/v1")
+	srv.SetHTTPClient(mock.Client())
+	_, err := src.SaveConfig(&types.ProxyConfig{
+		Providers: map[string]*types.ProviderConfig{
+			"mock-prov": {
+				ID: "mock-prov", BaseURL: mock.URL + "/v1", Enabled: true,
+				APIKeys: []*types.KeyEntry{
+					{ID: "valid", Label: "valid", Key: testKeySecret, Enabled: true, LastTest: &types.KeyLastTest{Reason: "model_unspecified"}},
+					{ID: "rejected", Label: "rejected", Key: rejectedKey, Enabled: false},
+					{ID: "unknown", Label: "unknown", Key: unknownKey, Enabled: true},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		id, verdict, reason string
+	}{
+		{"valid", "valid", ""},
+		{"rejected", "invalid", "auth_invalid"},
+		{"unknown", "unknown", "models_unsupported"},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/admin/verify-key", strings.NewReader(
+				`{"provider":"mock-prov","key_id":"`+tt.id+`","base_url":"https://wrong.invalid","api_key":"ignored"}`))
+			req.Header.Set("Authorization", "Bearer admin-pass")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			var resp verifyKeyResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK ||
+				!resp.Persisted || resp.LastTest == nil || resp.LastTest.Verdict != tt.verdict || resp.Reason != tt.reason ||
+				resp.Valid != (tt.verdict == "valid") || strings.Contains(rec.Body.String(), rejectedKey) {
+				t.Fatalf("unexpected credential result: HTTP %d, %s", rec.Code, rec.Body)
+			}
+		})
+	}
+
+	before, _ := src.Current(context.Background(), false)
+	rec, resp := postTestKey(t, mux, `{"provider":"mock-prov","key_id":"valid","model":"missing-model"}`)
+	if rec.Code != http.StatusOK || resp.Valid || resp.Reason != scheduler.ReasonModelNotFound {
+		t.Fatalf("unexpected inference result: HTTP %d, %+v", rec.Code, resp)
+	}
+	after, _ := src.Current(context.Background(), true)
+	if after.Config.Version != before.Config.Version {
+		t.Fatalf("model test changed the config version: before %d, after %d", before.Config.Version, after.Config.Version)
+	}
+	keys := after.Config.Providers["mock-prov"].APIKeys
+	if keys[0].LastTest.Verdict != "valid" || keys[1].LastTest.Verdict != "invalid" || keys[2].LastTest.Verdict != "unknown" {
+		t.Fatalf("credential results not preserved: %+v, %+v, %+v", keys[0].LastTest, keys[1].LastTest, keys[2].LastTest)
+	}
+}
+
 func TestAdminServer_TestKey_Success(t *testing.T) {
 	var gotPath, gotAuth string
 	var gotBody map[string]any

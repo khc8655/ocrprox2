@@ -5,11 +5,13 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"regexp"
@@ -1644,7 +1646,7 @@ func resolveProbeTargetAndHeaders(reqBaseURL, reqAPIType, rawKey string, prov *t
 		}
 	}
 
-lowerURL := strings.ToLower(baseURL)
+	lowerURL := strings.ToLower(baseURL)
 	// Same-URL vendors must not be mistaken for Anthropic. AMD's preset sets
 	// base_url and anthropic_base_url to the identical string, so an equality
 	// test alone made every AMD key probe run the /messages path with x-api-key
@@ -1679,131 +1681,186 @@ lowerURL := strings.ToLower(baseURL)
 	return baseURL, headers, isAnthropic
 }
 
+type verifyKeyResponse struct {
+	OK          bool               `json:"ok"`
+	Valid       bool               `json:"valid"`
+	Status      int                `json:"status"`
+	LatencyMS   int64              `json:"latency_ms"`
+	ModelsCount *int               `json:"models_count,omitempty"`
+	Verdict     string             `json:"verdict"`
+	Reason      string             `json:"reason,omitempty"`
+	Error       string             `json:"error,omitempty"`
+	LastTest    *types.KeyLastTest `json:"last_test,omitempty"`
+	Persisted   bool               `json:"persisted,omitempty"`
+}
+
 func (s *Server) handleVerifyKey(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	result := verifyKeyResponse{Verdict: "unknown"}
+	writeResult := func(status int) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(result)
+	}
 
 	var req struct {
 		Provider string `json:"provider"`
 		BaseURL  string `json:"base_url"`
 		APIKey   string `json:"api_key"`
 		APIType  string `json:"api_type"`
+		KeyID    string `json:"key_id"`
+		KeyLabel string `json:"key_label"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid json"})
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		result.Error = "invalid json"
+		writeResult(http.StatusBadRequest)
 		return
 	}
 
+	req.Provider = strings.TrimSpace(req.Provider)
+	req.KeyID = strings.TrimSpace(req.KeyID)
+	req.KeyLabel = strings.TrimSpace(req.KeyLabel)
+	selected := req.KeyID != "" || req.KeyLabel != ""
+
 	var storedProv *types.ProviderConfig
-	snap, _ := s.localSrc.Current(r.Context(), false)
-	if snap != nil && snap.Config != nil {
-		if p, ok := snap.Config.Providers[req.Provider]; ok && p != nil {
-			storedProv = p
-			if req.APIKey == "" || config.IsMaskedSecret(req.APIKey) {
-				for _, k := range p.APIKeys {
-					if k != nil && k.Enabled && k.Key != "" && !config.IsMaskedSecret(k.Key) {
-						if k.Origin == "vault" && !matchesStoredProviderBaseURL(req.BaseURL, p) {
-							w.WriteHeader(http.StatusForbidden)
-							_ = json.NewEncoder(w).Encode(map[string]any{
-								"ok":     false,
-								"valid":  false,
-								"status": http.StatusForbidden,
-								"error":  "cannot override base_url when using a vault-managed key",
-							})
-							return
-						}
-						req.APIKey = k.Key
-						break
-					}
-				}
-			}
+	if s.localSrc != nil {
+		if snap, _ := s.localSrc.Current(r.Context(), false); snap != nil && snap.Config != nil {
+			storedProv = snap.Config.Providers[req.Provider]
 		}
 	}
 
+	var key *types.KeyEntry
+	var keyLabel string
+	if selected {
+		var keyErr string
+		key, keyLabel, keyErr = selectTestKey(storedProv, req.KeyID, req.KeyLabel)
+		if key == nil {
+			result.Status = http.StatusBadRequest
+			result.Error = keyErr
+			writeResult(http.StatusBadRequest)
+			return
+		}
+		// A saved key is tested against its saved provider and auth configuration.
+		req.APIKey = key.Key
+		req.BaseURL = ""
+		req.APIType = ""
+	} else if storedProv != nil && (req.APIKey == "" || config.IsMaskedSecret(req.APIKey)) {
+		if storedKey, _, _ := selectTestKey(storedProv, "", ""); storedKey != nil {
+			if storedKey.Origin == "vault" && !matchesStoredProviderBaseURL(req.BaseURL, storedProv) {
+				result.Status = http.StatusForbidden
+				result.Error = "cannot override base_url when using a vault-managed key"
+				writeResult(http.StatusForbidden)
+				return
+			}
+			req.APIKey = storedKey.Key
+		}
+	}
 	if req.APIKey == "" || config.IsMaskedSecret(req.APIKey) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":     true,
-			"valid":  false,
-			"status": http.StatusUnauthorized,
-			"error":  "api key is empty or unresolvable",
-		})
+		result.OK = true
+		result.Status = http.StatusUnauthorized
+		result.Error = "api key is empty or unresolvable"
+		writeResult(http.StatusOK)
 		return
 	}
 
-	resolvedBaseURL, probeHeaders, _ := resolveProbeTargetAndHeaders(req.BaseURL, req.APIType, req.APIKey, storedProv)
-	if resolvedBaseURL == "" {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":     true,
-			"valid":  false,
-			"status": http.StatusBadRequest,
-			"error":  "base_url is required",
-		})
+	baseURL, headers, _ := resolveProbeTargetAndHeaders(req.BaseURL, req.APIType, req.APIKey, storedProv)
+	if baseURL == "" {
+		result.OK = true
+		result.Status = http.StatusBadRequest
+		result.Error = "base_url is required"
+		writeResult(http.StatusOK)
 		return
 	}
 
-	targetURL := upstream.JoinUpstream(resolvedBaseURL, "models")
-	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
+	result = s.verifyCredential(r.Context(), upstream.JoinUpstream(baseURL, "models"), headers, req.APIKey)
+	if selected {
+		result.LastTest = &types.KeyLastTest{
+			OK:        result.Valid,
+			Verdict:   result.Verdict,
+			Status:    result.Status,
+			LatencyMS: result.LatencyMS,
+			Reason:    result.Reason,
+			Error:     result.Error,
+			At:        time.Now().UTC().Format(time.RFC3339Nano),
+		}
+		if err := s.localSrc.PersistKeyTestState(req.Provider, key.ID, keyLabel, req.APIKey, result.LastTest); err != nil {
+			log.Printf("verify-key: persist last_test for %s/%s failed: %v", req.Provider, keyLabel, err)
+		} else {
+			result.Persisted = true
+		}
+	}
+	writeResult(http.StatusOK)
+}
+
+func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers map[string]string, secret string) verifyKeyResponse {
+	result := verifyKeyResponse{OK: true, Verdict: "unknown"}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":     true,
-			"valid":  false,
-			"status": http.StatusInternalServerError,
-			"error":  err.Error(),
-		})
-		return
+		result.Status = http.StatusInternalServerError
+		result.Error = scrubTestKeyText(err.Error(), secret)
+		return result
 	}
-	for hk, hv := range probeHeaders {
-		upReq.Header.Set(hk, hv)
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
-
-	client := s.outboundClient(15 * time.Second)
-
 	start := time.Now()
-	resp, err := client.Do(upReq)
-	latency := time.Since(start).Milliseconds()
-
+	resp, err := s.outboundClient(15 * time.Second).Do(req)
+	result.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":         true,
-			"valid":      false,
-			"status":     http.StatusBadGateway,
-			"latency_ms": latency,
-			"error":      err.Error(),
-		})
-		return
+		result.Status = http.StatusBadGateway
+		result.Reason, _ = scheduler.ClassifyFailure(0, nil, probeFailureKind(err, ctx, nil))
+		result.Error = scrubTestKeyText(err.Error(), secret)
+		return result
 	}
 	defer resp.Body.Close()
 
+	result.Status = resp.StatusCode
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		var body struct {
-			Data   []any `json:"data"`
-			Models []any `json:"models"`
+		var list struct {
+			Data   []json.RawMessage `json:"data"`
+			Models []json.RawMessage `json:"models"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&body)
-		count := len(body.Data)
-		if count == 0 && len(body.Models) > 0 {
-			count = len(body.Models)
+		if readErr != nil || json.Unmarshal(body, &list) != nil || (list.Data == nil && list.Models == nil) {
+			result.Reason = scheduler.ReasonBadResponse
+			result.Error = "upstream did not return a model list"
+			return result
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":           true,
-			"valid":        true,
-			"status":       resp.StatusCode,
-			"latency_ms":   latency,
-			"models_count": count,
-		})
-		return
+		count := len(list.Data)
+		if count == 0 {
+			count = len(list.Models)
+		}
+		result.ModelsCount = &count
+		result.Valid = true
+		result.Verdict = "valid"
+		return result
 	}
 
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":         true,
-		"valid":      false,
-		"status":     resp.StatusCode,
-		"latency_ms": latency,
-		"error":      fmt.Sprintf("upstream returned %d", resp.StatusCode),
-	})
+	reason, code := scheduler.ClassifyFailure(resp.StatusCode, body, scheduler.FailureKindHTTP)
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		result.Verdict = "invalid"
+	case http.StatusForbidden:
+		switch code {
+		case "invalid_api_key", "invalid_token", "key_expired", "api_key_expired", "expired_token", "authentication_error":
+			result.Verdict = "invalid"
+		default:
+			reason = "models_forbidden"
+		}
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		reason = "models_unsupported"
+	}
+	result.Reason = reason
+	result.Error = scrubTestKeyText(string(body), secret)
+	if result.Error == "" {
+		result.Error = fmt.Sprintf("upstream returned %d", resp.StatusCode)
+	}
+	return result
 }
 
 func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {

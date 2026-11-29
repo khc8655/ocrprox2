@@ -485,29 +485,16 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 }
 ```
 - **`POST /api/admin/test-candidate`** —— 单候选探测，embedding/reranker/ocr 路由的「测试路由」走它（取第一条候选）：`type` 取 `chat|embedding|reranker|ocr`（缺省 `chat`，别名 `category`）。各类型载荷：embedding → `POST {base}/embeddings` `{model, input:"test"}`；reranker → `POST {base}/rerank` `{model, query:"test", documents:["a"]}`；ocr → `chat/completions` 携带 1×1 PNG + "Extract text"、`max_tokens:64`；chat → 与 test-agent-model 相同的最小推理。`model` 缺省时依序从 `kb_models[type]`（本供应商条目）→ 供应商模型别名 → 类型名解析；`key_label` 缺省时取第一把启用 Key。响应 `{ok, success, status, ms, latency_ms, model, text(答案片段：chat 取 message.content，形态不识别时取响应体前 100 字节), error?}`，探测成功同样清冷却。
-- 控制台路由行展示判定胶囊：成功显示「测试 `<latency>ms · <provider> · <key_label>`」（chat 路由取最快通过的候选），失败显示错误摘录。
-- **前端状态（v3.12 起）**：路由行的「测试路由」按钮与其 `_lastTest` 胶囊已移除，前端不再调用本组接口；两个端点保留（不删除，避免破坏契约测试与外部脚本），逐 Key 测试改用 `POST /api/admin/test-key`（见 6.9）。
+- 两个端点继续服务已有 API 调用方。控制台模型页使用 §6.9 的模型推理测试。
 
-### 6.9 Key 行「测试」：`POST /api/admin/test-key`（hub + full）
-逐 Key 的**真实推理**探针：用该 Key 的存储密钥向供应商真实端点发一条最小推理（`user: "你好"`、`max_tokens: 16`、`stream: false`），返回判定、失败原因与实际回复。它替代了「用 `GET /models` 证明 Key 可用」——套餐 Key 能列模型但没有推理额度是常见故障。
+### 6.9 供应商 Key 校验与模型推理测试（仅 Full）
 
-- **Request**：`{provider: string, key_id?: string, key_label?: string, model?: string}`。`key_id`/`key_label` 二选一定位已存 Key（显式指定的 Key 即使被禁用也允许测试，这正是「要不要重新启用」的判断依据）；都没给则取该供应商第一把启用 Key。
-- **model 解析链**（响应 `model_source`）：`request`（请求显式给出）→ `route`（该供应商作为候选出现的第一个 `agent_models` 路由的 `target_model`；路由名排序、候选按配置顺序、优先启用候选）→ `preset`（预设的第一推荐模型）→ `fallback`（`anthropic-messages` 用 `claude-3-haiku-20240307`，其余 `gpt-4o-mini`）。
-- **协议**：按供应商 `api_type`（缺省按 `protocols`/预设推断）。`openai-completions` → `POST {base_url}/chat/completions`（`Authorization: Bearer`）；`anthropic-messages` → `POST {anthropic_base_url|base_url}/messages`（`x-api-key` + `anthropic-version: 2023-06-01`）。超时 20s，不重试、不走调度器、不计入冷却。**中枢**沿用 verify-key 的 SSRF 规则（内网/本机地址 → `400 unsafe_upstream_url`）。
-- **Response**（恒为这些字段，密钥绝不出现在任何字段里）：
-```json
-{
-  "ok": true, "valid": true, "status": 200, "latency_ms": 812,
-  "provider": "minimax", "key_id": "k_live", "key_label": "hk-pool-01",
-  "model": "MiniMax-M3", "model_source": "route", "api_type": "openai-completions",
-  "reply_text": "你好！有什么可以帮你？", "reason": "", "err_type": "", "error": "", "rid": "req_abc123"
-}
-```
-  - `ok`：端点是否完成判定（上游 2xx/非 2xx 均为 `true`）；参数/供应商/Key 解析失败为 `false` 且 HTTP 4xx/503。
-  - `valid`：上游 2xx 即 `true`（`reply_text` 抽不到文本也给空串），非 2xx/传输失败为 `false`。
-  - 失败时 `reason`/`err_type` 与 Try 完全同源（见 §5.2 的 12 值封闭枚举；full 直接调 `scheduler.ClassifyFailure`，hub 用 `edgeone-hub/lib/failure_reason.js` 同规则实现）；`error` 为上游原话（压缩单行、≤280 字符、已脱敏），`rid` 为上游请求 ID。
-- **trace**：full 侧每次调用写一条 `RequestTrace`（`source:"probe"`、`endpoint:"/admin/test-key"`、`tries` 一条上游尝试），出现在「最近请求轨迹」并标「测试」；`obs.RecordRequest` 对 `source=="probe"` **跳过 usage.jsonl 账本**（测试不计请求量/Token）。hub 无 obs，不写 trace。
-- **`last_test`**：`POST /api/admin/test-key` 返回后由后端**立即落盘**（full 通过 `config.LocalSource.PersistKeyTestState`，只写该 Key 的 `last_test`，不碰密钥/启用状态，provider 级定位因此同名 Key 不会串），无需点「保存供应商」；刷新页面/重启后仍在。前端同时把同一判定写进内存，保证无刷新时胶囊立刻更新。对象内不含密钥。
+- **供应商页**的单把校验、全部校验和添加后校验使用 `POST /api/admin/verify-key`。传入 `provider` 与 `key_id` 或 `key_label`，后端从对应供应商读取指定 Key 和接口配置。显式指定的停用 Key 也能校验。兼容旧调用方的 `api_key`、`base_url`、`api_type` 入参。
+- **凭据校验**只发送鉴权的 `GET /models`，无需模型或路由。识别到模型列表时返回 `verdict: "valid"`，上游明确拒绝凭据时返回 `"invalid"`，列表接口缺失、无访问权限、限流、网络异常或响应无法识别时返回 `"unknown"`。校验结果包含 `valid`、`status`、`latency_ms`、`models_count` 及可选 `reason`、`error`。通过列表校验确认列表接口接受凭据，推理能力由模型测试验证。
+- **校验结果**针对显式指定的已存 Key 保存到 `api_keys[].last_test`，响应附带同一对象和 `persisted` 写入结果。历史记录缺少 `verdict` 时，控制台视该 Key 为未校验。直接提供明文的旧调用方式只返回结果。
+- **模型页**的测试使用 `POST /api/admin/test-key`，传入 `{provider, key_id?, key_label?, model}`，模型页始终传明确的上游模型。兼容省略模型的调用方依次查找已配置路由、供应商预设，找不到时返回 `model_unspecified`。省略 Key 时取第一把启用 Key。
+- **推理测试**发送一句「你好」（`max_tokens: 16`、`stream: false`）。OpenAI 兼容使用 `POST /chat/completions`，Anthropic 使用 `POST /messages`。超时 20 秒，无重试。响应包括 `ok`、`valid`、`status`、`latency_ms`、`provider`、`key_id`、`key_label`、`model`、`model_source`、`api_type`、`reply_text`、`reason`、`err_type`、`error`、`rid`，结果显示在测试的模型来源旁。
+- 推理测试写入请求轨迹（`source: "probe"`、`endpoint: "/admin/test-key"`），跳过用量账本。供应商 Key 校验状态和配置版本均独立于推理结果。
 
 ---
 

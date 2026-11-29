@@ -1,16 +1,8 @@
 package admin
 
-// POST /api/admin/test-key — the console's per-key "does this key actually
-// answer" check. It sends one minimal real inference ("你好", max_tokens 16,
-// stream false) through the stored key and the provider's real endpoint, then
-// reports the verdict plus the reply text. This replaces the model-row test
-// route (which only proved a candidate could answer, not which key was billed)
-// and supersedes using GET /v1/models for per-key health: a subscription key can
-// list models and still have no inference quota.
-//
-// Independent implementation; the magpie test probe shape
-// (internal/provider/test.go:381-385 in the upstream repo) informed the request
-// body only. No gateway/fallback/routing code is ported (CLAUDE.md red lines).
+// POST /api/admin/test-key sends one minimal inference to the selected model.
+// The outcome belongs to that model probe. Stored credential health is written
+// by /api/admin/verify-key.
 
 import (
 	"bytes"
@@ -19,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"sort"
@@ -153,7 +144,7 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.APIType = apiType
 
-	model, modelSource := resolveTestModel(snap.Config, providerName, prov, resp.Model, apiType)
+	model, modelSource := resolveTestModel(snap.Config, providerName, prov, resp.Model)
 	resp.Model = model
 	resp.ModelSource = modelSource
 	if model == "" {
@@ -222,9 +213,8 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 
 	if upResp.StatusCode >= 200 && upResp.StatusCode < 300 {
 		resp.Valid = true
-		resp.ReplyText = truncateRunes(extractReplyText(bodyBytes, isAnthropic), testKeyMaxReplyRunes)
+		resp.ReplyText = truncateRunes(obs.ScrubStringWithSecrets(extractReplyText(bodyBytes, isAnthropic), key.Key), testKeyMaxReplyRunes)
 		s.recordTestKeyTrace(resp, testKeyTry(resp, upResp.StatusCode, latency, "", "", "", resp.RequestID))
-		s.persistKeyTest(resp)
 		s.writeTestKeyResult(w, http.StatusOK, resp)
 		return
 	}
@@ -238,7 +228,6 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 	resp.ErrType = errType
 	resp.Error = errText
 	s.recordTestKeyTrace(resp, testKeyTry(resp, upResp.StatusCode, latency, reason, errType, errText, resp.RequestID))
-	s.persistKeyTest(resp)
 	s.writeTestKeyResult(w, http.StatusOK, resp)
 }
 
@@ -307,11 +296,11 @@ func selectTestKey(prov *types.ProviderConfig, keyID, keyLabel string) (*types.K
 //
 //	request (explicit body field) -> route (first agent_models route that names
 //	this provider, its target_model) -> preset (preset's first recommended
-//	model) -> fallback (a common model for the protocol).
+//	model).
 //
 // Route lookup is deterministic: route names sorted, candidates in their
 // configured order, enabled candidates preferred over disabled ones.
-func resolveTestModel(cfg *types.ProxyConfig, providerName string, prov *types.ProviderConfig, requested, apiType string) (string, string) {
+func resolveTestModel(cfg *types.ProxyConfig, providerName string, prov *types.ProviderConfig, requested string) (string, string) {
 	if requested != "" {
 		return requested, "request"
 	}
@@ -479,33 +468,6 @@ func testKeyTry(resp testKeyResponse, status int, latency int64, reason, errType
 		ErrType:    errType,
 		Error:      errText,
 		RequestID:  rid,
-	}
-}
-
-// persistKeyTest writes the fresh verdict into the on-disk config immediately, so
-// the key-row pill survives a page refresh or a restart without the operator
-// having to save the provider first. Only the last_test field is carried, so the
-// stored secret and every other attribute stay untouched; PersistKeyEntry saves
-// through the vault-bypass path (fromVaultSync) because this is console metadata,
-// not a credential change.
-func (s *Server) persistKeyTest(resp testKeyResponse) {
-	if s.localSrc == nil || (resp.KeyID == "" && resp.KeyLabel == "") {
-		return
-	}
-	lt := &types.KeyLastTest{
-		OK:        resp.Valid,
-		Status:    resp.Status,
-		LatencyMS: resp.LatencyMS,
-		Reason:    resp.Reason,
-		ErrType:   resp.ErrType,
-		Error:     resp.Error,
-		ReplyText: resp.ReplyText,
-		At:        time.Now().UTC().Format(time.RFC3339),
-	}
-	if err := s.localSrc.PersistKeyTestState(resp.Provider, resp.KeyID, resp.KeyLabel, lt); err != nil {
-		// A failed write must not fail the test itself: the probe answer is still
-		// the operator's answer, and the next provider save will carry the pill.
-		log.Printf("test-key: persist last_test for %s/%s failed: %v", resp.Provider, resp.KeyLabel, err)
 	}
 }
 

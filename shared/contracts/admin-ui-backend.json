@@ -304,7 +304,10 @@
       "request": {
         "provider": "string",
         "base_url": "string (optional)",
-        "api_key": "string"
+        "api_key": "string (optional legacy explicit credential)",
+        "api_type": "string (optional for legacy calls)",
+        "key_id": "string (optional stored key selector)",
+        "key_label": "string (optional stored key selector)"
       },
       "response": {
         "ok": true,
@@ -312,8 +315,13 @@
         "status": "integer",
         "latency_ms": "integer (optional)",
         "models_count": "integer (optional)",
-        "error": "string (optional)"
+        "error": "string (optional)",
+        "verdict": "valid | invalid | unknown",
+        "reason": "string (optional)",
+        "last_test": "object (optional, stored key verification result including verdict)",
+        "persisted": "boolean (optional, whether last_test was saved)"
       },
+      "semantics": "Validates credentials using authenticated GET /models without inference. A stored key selector uses the stored provider endpoint and persists the credential verdict for that key.",
       "$note": "中枢不做 Key 探测（2026-11-29）：hub 端实现已删除，仅 Full 节点保留。"
     },
     "test_key": {
@@ -327,7 +335,7 @@
         "provider": "string",
         "key_id": "string (optional: locates a stored key by id; takes precedence over key_label)",
         "key_label": "string (optional: locates a stored key by label; when neither id nor label is given the first enabled key is used)",
-        "model": "string (optional: explicit upstream model; overrides the route/preset/fallback chain)"
+        "model": "string (optional: explicit upstream model; overrides the route/preset lookup)"
       },
       "response": {
         "ok": "boolean (true when the probe ran and produced a verdict; false on preflight rejection)",
@@ -338,7 +346,7 @@
         "key_id": "string",
         "key_label": "string",
         "model": "string (model actually sent upstream)",
-        "model_source": "request | route | preset | fallback",
+        "model_source": "request | route | preset | missing",
         "api_type": "openai-completions | anthropic-messages",
         "reply_text": "string (extracted plain text, <=200 chars; empty when the 200 body has no recognizable text)",
         "reason": "string (normalized failure reason, closed 12-value enum; empty on success)",
@@ -347,11 +355,11 @@
         "rid": "string (upstream request id, [a-z0-9_], max 128)"
       },
       "errors": {
-        "400": "invalid json / missing_provider / provider not found / key_not_found / no_enabled_key / provider base_url is empty / (hub) unsafe_upstream_url",
+        "400": "invalid json / missing_provider / provider not found / key_not_found / no_enabled_key / provider base_url is empty",
         "401": "admin authentication required",
         "503": "config unavailable"
       },
-      "semantics": "Per-key real inference probe (one 你好, max_tokens 16, stream false, 20s, no retry, no scheduler, no cooldown). Full records a probe RequestTrace (source=probe, endpoint=/admin/test-key) and skips the usage ledger for it; the console stores the verdict on api_keys[].last_test and persists it with the provider save. Secrets are resolved server-side and never echoed.",
+      "semantics": "Model inference probe (one 你好, max_tokens 16, stream false, 20s, no retry, no scheduler, no cooldown). Full records a probe RequestTrace (source=probe, endpoint=/admin/test-key) and skips the usage ledger. It does not write Key verification state or configuration.",
       "$note": "中枢不做 Key 探测（2026-11-29）：hub 端实现已删除，仅 Full 节点保留。"
     },
     "vault_manifest": {

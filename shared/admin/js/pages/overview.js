@@ -1138,8 +1138,7 @@
   }
 
   // 预设匹配：按操作者在下拉里显式选的预设，或按输入的名称 / ID / Base URL 主机名
-  // 自动匹配（规则 A）。只填 Base URL（还空着时）、预设下拉与供应商 ID；协议选择器
-  // 不动 —— 「自动识别」是默认口径，保存时才定（见 detectProviderProtocol）。
+  // 自动匹配（规则 A）。地址未填时用预设地址回填。
   function applyPresetAutoMatch() {
     if (($('newProvSource')?.value || 'custom') !== 'custom') return;
     const meta = matchPresetMeta($('newProvName')?.value, $('newProvBaseUrl')?.value);

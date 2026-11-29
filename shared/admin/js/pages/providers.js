@@ -302,7 +302,7 @@
         <label>启用</label><div id="ed_p_enable_slot"></div>
         <label>预设</label><div id="ed_p_preset_slot_${pId}"></div>
         <label>接口地址</label><div class="input-row"><input class="input input--code" id="ed_p_base_${pId}" value="${eh(p.base_url || '')}" placeholder="${eh(baseDefault || 'https://api.example.com/v1')}"${lockAttr}><button class="btn btn--sm" id="btn_base_default_${pId}" type="button" title="重置为预设默认"${baseDefault ? '' : ' disabled'}${lockAttr}>默认</button></div>
-        <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="用每把 Key 真发一句「你好」">全部测试</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
+        <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
         <div class="col-full">
           <div class="klist">
             <div id="p_keys_tbody_${pId}"></div>
@@ -414,18 +414,18 @@
     storeProviderDialogSnap();
   }
 
-  // Key 池表格：行 + 节标题计数。只重建 tbody 与标题，表单字段与「全部测试」
-  // 按钮不动（批量测试的进度不被重绘冲掉）。
+  // Key 池表格：行 + 节标题计数。只重建 tbody 与标题，表单字段与「全部校验」
+  // 按钮不动（批量校验的进度不被重绘冲掉）。
   function buildProviderKeyTable(pId, p) {
     const dlg = $('providerDialog');
     if (!dlg || dlg.hidden || dlg.dataset.providerId !== pId) return;
     const keys = p.api_keys || [];
-    const okCount = keys.filter((k) => keyHealthFlag(k) === true).length;
+    const okCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === true).length;
     const headEl = $('pKeysSectionHead');
     if (headEl) {
       headEl.textContent = isHubMode()
         ? `Key 池 · ${keys.length} 把`
-        : `Key 池 · ${keys.length} 把${keys.length ? `，${okCount} 把可用` : ''}`;
+        : `Key 池 · ${keys.length} 把${keys.length ? `，${okCount} 把校验通过` : ''}`;
     }
     const tbody = $(`p_keys_tbody_${pId}`);
     if (!tbody) return;
@@ -481,7 +481,7 @@
       </div>
       ${probeFree ? '' : `<div class="krow-st k-status-cell">${keyStatusCellHtml(k, cdInfo.sec, cdInfo.target)}</div>`}
       <div class="krow-a">
-        ${probeFree ? '' : '<button class="btn btn--sm btn--ghost btn_test_k" type="button" title="用这把 Key 真发一句「你好」">测试</button>'}
+        ${probeFree ? '' : '<button class="btn btn--sm btn--ghost btn_test_k" type="button" title="校验这把上游凭据">校验</button>'}
         <span class="key-menu-slot"></span>
       </div>
     `;
@@ -517,20 +517,13 @@
     });
     row.querySelector('.k-enable-cell')?.appendChild(sw);
 
-    clk(row.querySelector('.btn_test_k'), (e) => testOneKey(pId, k, keyLabel, e.currentTarget));
+    clk(row.querySelector('.btn_test_k'), (e) => checkProviderKey(pId, k, keyLabel, e.currentTarget));
 
-    // 「⋯」菜单：校验 / 解除冷却 / 删除此 Key。测试留在行内（常用）。
-    // Hub 端不做探测，所以只剩「删除」——校验和冷却都是探测的产物。
+    // 「⋯」菜单：解除冷却 / 删除此 Key。
     const menuSlot = row.querySelector('.key-menu-slot');
     if (menuSlot) {
       const menuItems = [];
       if (!probeFree) {
-        menuItems.push({
-          label: '校验（探活）',
-          cls: 'btn_verify_k',
-          title: '只探活，不消耗推理额度',
-          onClick: () => verifyOneKey(pId, p, k, keyLabel),
-        });
         menuItems.push({
           label: '解除冷却',
           cls: 'btn_clear_k_cd',
@@ -575,31 +568,28 @@
     if (cooldownSec > 0) {
       html += `<div class="krow-s"><span>${eh(formatCooldown(cooldownSec))}后恢复 · </span><button class="text-link btn_clear_k_cd_inline" data-cd-target="${eh(cdTarget || '')}" type="button" title="到期前手动恢复调度">立即解除</button></div>`;
     } else {
-      const testedAt = k && k.last_test && k.last_test.at ? fmtTime(k.last_test.at) : '';
+      const testedAt = k?.last_test?.verdict && k.last_test.at ? fmtTime(k.last_test.at) : '';
       if (testedAt) {
-        html += `<div class="krow-s">${eh(testedAt)}测试</div>`;
+        html += `<div class="krow-s">${eh(testedAt)}校验</div>`;
       }
     }
     return html;
   }
 
-  // Key 状态：.dot + 一个词 + title 里的完整说明。
-  // 失败原因要说人话，并且分清「该改谁」（REASON_HUMAN）。
   const REASON_HUMAN = {
-    model_not_found: '模型不存在（换模型，不是 Key 的问题）',
-    model_unspecified: '未指定模型（先加一个路由或用模型页测试）',
     auth_invalid: 'Key 无效或已过期',
+    models_unsupported: '上游未提供模型列表接口',
+    models_forbidden: '上游拒绝访问模型列表',
     quota_exhausted: '余额或配额耗尽',
-    rate_limited: '被限流（稍后自动恢复）',
-    context_too_long: '输入超出上下文长度',
+    rate_limited: '上游暂时限流',
     network: '网络不通',
     timeout: '超时无响应',
     upstream_error: '上游报错',
-    bad_response: '上游返回异常格式',
-    client_disconnected: '客户端提前断开',
+    bad_response: '上游未返回模型列表',
   };
+
   function reasonWord(reason) {
-    return REASON_HUMAN[reason] || reason || '未知原因';
+    return REASON_HUMAN[reason] || '校验未完成';
   }
 
   function keyStatusView(k, cooldownSec) {
@@ -607,25 +597,17 @@
       return { dot: 'dot--warn', word: `冷却 ${formatCooldown(cooldownSec)}`, title: `冷却 ${formatCooldown(cooldownSec)}（到期后自动恢复）` };
     }
     const lt = k.last_test;
-    if (lt && typeof lt === 'object') {
-      if (lt.ok) {
-        return { dot: 'dot--ok', word: `可用 · ${Number(lt.latency_ms) || 0}ms`, title: `${String(lt.reply_text || '').trim() || '上游返回 200（未抽到文本）'}${lt.at ? ` · ${fmtTime(lt.at)}` : ''}` };
-      }
-      const status = Number(lt.status) || 0;
-      const reason = String(lt.reason || 'unknown');
-      const errType = String(lt.err_type || '');
-      // 限流和余额耗尽不是「Key 坏了」：用警告色而不是错误色，避免操作者
-      // 看到一片红点就去删 Key。
-      const soft = reason === 'rate_limited' || reason === 'quota_exhausted' || reason === 'timeout';
+    if (lt?.verdict === 'valid') {
+      return { dot: 'dot--ok', word: `校验通过 · ${lt.latency_ms}ms`, title: '上游模型列表接受此 Key' };
+    }
+    if (lt?.verdict === 'invalid' || lt?.verdict === 'unknown') {
       return {
-        dot: soft ? 'dot--warn' : 'dot--err',
-        word: `失败 · ${reasonWord(reason)}`,
-        title: `${lt.error || '上游无响应'}${errType ? ` · ${errType}` : ''}${status ? ` · HTTP ${status}` : ''}${lt.at ? ` · ${fmtTime(lt.at)}` : ''}`,
+        dot: lt.verdict === 'invalid' ? 'dot--err' : 'dot--warn',
+        word: lt.verdict === 'invalid' ? reasonWord(lt.reason) : `无法确认 · ${reasonWord(lt.reason)}`,
+        title: [lt.error || reasonWord(lt.reason), lt.status ? `HTTP ${lt.status}` : '', lt.at ? fmtTime(lt.at) : ''].filter(Boolean).join(' · '),
       };
     }
-    if (k.last_ok === true) return { dot: 'dot--ok', word: `正常 · ${k.last_latency_ms || 0}ms`, title: '正常' };
-    if (k.last_ok === false) return { dot: 'dot--err', word: `异常${k.last_status ? ` · ${k.last_status}` : ''}`, title: k.last_status ? `探活失败：${k.last_status}` : '探活失败' };
-    return { dot: 'dot--warn', word: '就绪', title: '未测试' };
+    return { dot: 'dot--warn', word: '未校验', title: '尚未校验凭据' };
   }
 
   // 详情弹框的事件接线（buildProviderDialog 只出结构）。
@@ -693,9 +675,9 @@
       });
     }
 
-    // 批量测试：进度写进按钮 + 每把结论落盘后重画状态列（详见 batchTestProviderKeys）。
+    // 批量校验：进度写进按钮 + 每把结论落盘后重画状态列（详见 checkProviderKeys）。
     clk(q(`#btn_batch_test_keys_${pId}`), (e) => {
-      batchTestProviderKeys(pId, e.currentTarget);
+      checkProviderKeys(pId, e.currentTarget);
     });
 
     // OAuth Device Flow (MiniMax only, non-vault provider)
@@ -1039,168 +1021,79 @@
     closeDialog(dlg);
   }
 
-  // 单把 Key 的真实推理测试：服务端按 key_id / key_label 解析已存的密钥，
-  // 浏览器不传密钥本体。结论落在 key 对象上（由「保存」持久化）。
-  //
-  // quiet=true 用于批量测：服务端每次都把结论落盘（配置版本 +1），批量里
-  // 逐把追平版本号就是 2N 次往返。批量改在全部结束后追一次。
-  async function testKeyOnce(pId, k, keyLabel, quiet) {
-    const payload = { provider: pId, key_id: k.id || '', key_label: keyLabel };
-    const routeModel = firstRouteTargetModel(pId);
-    if (routeModel) payload.model = routeModel;
+  async function verifyOneKey(pId, k, keyLabel) {
     try {
-      const res = await window.HOST.testKey(payload);
-      if (!quiet) await refreshConfigVersion();
-      return applyKeyLastTest(k, res);
+      const res = await window.HOST.verifyKey({ provider: pId, key_id: k.id || '', key_label: keyLabel });
+      if (res?.persisted && res.last_test) k.last_test = res.last_test;
+      return res || { verdict: 'unknown' };
     } catch (err) {
-      k.last_ok = false;
-      return { ok: false, error: scrubUiText(err.message) };
+      return { verdict: 'unknown', error: scrubUiText(err.message) };
     }
   }
 
-  async function testOneKey(pId, k, keyLabel, btn) {
+  async function checkProviderKey(pId, k, keyLabel, btn) {
     if (btn) {
       btn.disabled = true;
-      btn.textContent = '测试中…';
+      btn.textContent = '校验中…';
     }
-    toast(`正在测试 Key [${keyLabel}]（真实推理）...`, 'info');
-    const lt = await testKeyOnce(pId, k, keyLabel);
-    toast(
-      lt.ok
-        ? `Key [${keyLabel}] 可用 · ${lt.latency_ms}ms`
-        : `Key [${keyLabel}] 测试失败: ${lt.status || 0} ${lt.reason || 'unknown'}${lt.err_type ? ` · ${lt.err_type}` : ''}`,
-      lt.ok ? 'ok' : 'err'
-    );
+    const version = state.config?._version;
+    const res = await verifyOneKey(pId, k, keyLabel);
+    await syncVerificationVersion(version, Number(Boolean(res.persisted)));
+    const prefix = `Key [${keyLabel}]`;
+    if (res.verdict === 'valid') toast(`${prefix} 校验通过 · ${res.latency_ms}ms`, 'ok');
+    else if (res.verdict === 'invalid') toast(`${prefix} 无效或已过期`, 'err');
+    else toast(`${prefix} 无法确认 · ${res.reason ? reasonWord(res.reason) : (res.error || '校验未完成')}`, 'warn');
     renderProvidersList();
   }
 
-  // 单把 Key 的探活（校验）：不消耗推理额度，只确认凭据是否有效。
-  async function verifyOneKey(pId, p, k, keyLabel, quiet) {
-    if (!quiet) toast(`正在校验 Key [${keyLabel}]...`, 'info');
-    try {
-      const res = await window.HOST.verifyKey({
-        provider: pId,
-        api_key: k.key,
-        key: k.key,
-        key_label: keyLabel,
-        base_url: p.base_url || '',
-        api_type: normalizeApiType(p.api_type),
-      });
-      syncVersionFromRes(res);
-      const ok = res && (res.valid === true || (res.ok && res.valid !== false && res.latency_ms !== undefined));
-      const lat = res?.latency_ms ?? res?.ms ?? 0;
-      k.last_ok = Boolean(ok);
-      k.last_latency_ms = lat;
-      k.last_status = ok ? (res.status || 200) : (res?.status || 0);
-      if (!quiet) {
-        toast(ok ? `Key [${keyLabel}] 校验成功: 延迟 ${lat}ms` : `Key [${keyLabel}] 校验失败: ${res?.error || '无效凭据'}`, ok ? 'ok' : 'err');
-      }
-    } catch (e) {
-      k.last_ok = false;
-      if (!quiet) toast(`校验异常: ${e.message}`, 'err');
-    }
-    if (quiet) return;
-    renderProvidersList();
-  }
-
-  // 批量测一个供应商的全部 Key：3 路并发、逐把真实推理、结论即时重画到
-  // Key 表格；连续 3 把被限流 / 余额不足就提前停。弹框里的「全部测试」与
-  // 「添加并测试」共用这一条路径；btn 为空时进度只体现在 Key 表格上。
-  async function batchTestProviderKeys(pId, btn) {
+  // 每把 Key 独立校验。某把 Key 限流或无法确认时，继续校验其余 Key。
+  async function checkProviderKeys(pId, btn) {
+    if (isHubMode() || btn?.disabled) return;
     const keys = state.config?.providers?.[pId]?.api_keys || [];
     const total = keys.length;
     if (total === 0) {
       toast('这个供应商还没有 Key，先添加一把', 'warn');
       return;
     }
-    const label = btn ? btn.textContent : '';
+    const label = btn?.textContent;
     if (btn) {
-      if (btn.disabled) return;
       btn.disabled = true;
-      // 置灰的同时就把计数改掉：不然从一个没变化的按钮跳到「2/6」，
-      // 操作者会以为第一把被跳过了。
-      btn.textContent = `测试中 0/${total}…`;
+      btn.textContent = `校验中 0/${total}…`;
     }
-    let succ = 0;
+    const version = state.config?._version;
+    const counts = { valid: 0, invalid: 0, unknown: 0 };
+    let next = 0;
     let done = 0;
-    let aborted = '';
-    const redrawKeyRows = () => {
-      const tbody = $(`p_keys_tbody_${pId}`);
-      if (!tbody || !tbody.isConnected) return;
-      tbody.querySelectorAll('.krow').forEach((row) => {
-        const idx = Number(row.dataset.keyIdx);
-        const k = keys[idx];
-        const cell = row.querySelector('.k-status-cell');
-        if (!k || !cell) return;
-        const cd = findKeyCooldown(pId, k, idx);
-        cell.innerHTML = keyStatusCellHtml(k, cd.sec, cd.target);
-        row.dataset.cdSec = String(cd.sec);
-        row.dataset.cdTarget = cd.target || '';
-      });
-    };
-    // 串行测 6 把最坏 120 秒（每把 20 秒超时）。这里放到 3 路并发；
-    // 连续 3 把都是 429 / 余额耗尽时，后面的 Key 结论早已注定。
-    const CONCURRENCY = 3;
-    let streakLimited = 0;
-    const okCount = new Map();
-    const runOne = async (i) => {
-      if (aborted) return;
-      const k = keys[i];
-      const keyLabel = k.label || k.id || `key-${i}`;
-      const lt = await testKeyOnce(pId, k, keyLabel, true);
-      if (lt.ok) {
-        succ++;
-        streakLimited = 0;
-      } else {
-        const r = String(lt.reason || '');
-        streakLimited = r === 'rate_limited' || r === 'quota_exhausted' ? streakLimited + 1 : 0;
-      }
-      okCount.set(i, Boolean(lt.ok));
-      done++;
-      // 如实显示「已出结论的把数」。以前是 done+1 并夹到 total，于是提前中止时
-      // （测了 5 把就短路）按钮会显示到「测试中 6/6…」，把没测的那把算成测过了。
-      if (btn) {
-        // 中止后仍在飞的那几把会陆续带着结论回来，数字还会涨 —— 标成「收尾」，
-        // 否则「已停 3/6 → 已停 5/6」看起来像没停住。
-        btn.textContent = aborted
-          ? `已停·收尾 ${done}/${total}…`
-          : `测试中 ${done}/${total}…`;
-      }
-      redrawKeyRows();
-      if (streakLimited >= 3 && !aborted) {
-        aborted = '连续 3 把被限流或余额不足，已提前结束';
-        if (btn) btn.textContent = `已停·收尾 ${done}/${total}…`;
+    let writes = 0;
+    const worker = async () => {
+      while (next < total) {
+        const i = next++;
+        const k = keys[i];
+        const res = await verifyOneKey(pId, k, k.label || k.id || `key-${i}`);
+        if (res.verdict === 'valid') counts.valid++;
+        else if (res.verdict === 'invalid') counts.invalid++;
+        else counts.unknown++;
+        if (res.persisted) writes++;
+        done++;
+        if (btn) btn.textContent = `校验中 ${done}/${total}…`;
+        const cell = $(`p_keys_tbody_${pId}`)?.querySelector(`.krow[data-key-idx="${i}"] .k-status-cell`);
+        if (cell) {
+          const cd = findKeyCooldown(pId, k, i);
+          cell.innerHTML = keyStatusCellHtml(k, cd.sec, cd.target);
+        }
       }
     };
     try {
-      let next = 0;
-      const worker = async () => {
-        while (next < total && !aborted) {
-          const i = next++;
-          await runOne(i);
-        }
-      };
-      // 先让出一拍，让按钮的「测试中 0/N」先画出来再开始发请求。用 setTimeout
-      // 而不是 requestAnimationFrame：后台标签页的 rAF 永远不触发，整批会挂起。
-      await new Promise((r) => setTimeout(r, 30));
-      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, total) }, worker));
+      await Promise.all(Array.from({ length: Math.min(3, total) }, worker));
     } finally {
-      // 只追一次版本号：中间每把落盘都会让版本前进，但本页此刻不再提交。
-      await refreshConfigVersion();
+      await syncVerificationVersion(version, writes);
       if (btn) {
         btn.disabled = false;
         btn.textContent = label;
       }
       renderProvidersList();
     }
-    const tested = okCount.size;
-    if (tested === 0) {
-      toast('没有测到任何 Key', 'warn');
-    } else if (aborted) {
-      toast(`${aborted}（测了 ${tested}/${total} 把，${succ} 把可用）`, 'warn');
-    } else {
-      toast(`逐把测试完成: ${succ}/${tested} 把 Key 可用`, succ === tested ? 'ok' : 'warn');
-    }
+    toast(`Key 校验完成 · ${counts.valid} 把通过，${counts.invalid} 把无效，${counts.unknown} 把无法确认`, counts.valid === total ? 'ok' : 'warn');
   }
 
   // 某个页签的列表重绘：state 与 DOM 必须同步 —— state 标志清了但 DOM 没清
@@ -1478,7 +1371,7 @@
   // =====================================================================
   // 供应商列表（组件 3 · listRow）：分组「需要处理 / 正常 / 已停用」问题优先，
   // 行 = logo + 名称 | 次要信息（预设版本 · 地址；出问题改为原因，红字）|
-  // 状态 | Key 健康条 + N/M 可用 | 被 N 个模型使用。
+  // 状态 | Key 健康条 + N/M 校验通过 | 被 N 个模型使用。
   // =====================================================================
 
   // Full 端：问一次 preset-status，把 has_update 的供应商 id 记进 state（列表行
@@ -1524,17 +1417,15 @@
     if (busyCount > 0) return { word: `运行中 ${busyCount}${waitCount ? ` (排队 ${waitCount})` : ''}`, dot: (failCount > 0 || coolingCount > 0) ? 'warn' : 'ok' };
     if (failCount > 0 || coolingCount > 0) return { word: '部分异常', dot: 'warn' };
     if (okCount > 0) return { word: '正常', dot: 'ok' };
-    return { word: '未测', dot: 'warn' };
+    return { word: (p.api_keys || []).some((k) => k?.last_test?.verdict === 'unknown') ? '待确认' : '未校验', dot: 'warn' };
   }
 
   // 需要处理的行，次要信息直接写原因（说人话，红字由 subError 控制）。
   function providerProblemText(pId, p, keys, cooling) {
     if (!keys.length) return '还没有 Key，引用它的模型不会生效';
     for (const k of keys) {
-      if (keyHealthFlag(k) === false) {
-        const lt = k.last_test;
-        const reason = lt && lt.reason ? reasonWord(lt.reason) : (k.last_status ? `探活失败 ${k.last_status}` : '测试失败');
-        return `${k.label || k.id || 'Key'} · ${reason}`;
+      if (k?.enabled !== false && keyHealthFlag(k) === false) {
+        return `${k.label || k.id || 'Key'} · ${reasonWord(k.last_test.reason)}`;
       }
     }
     if (cooling) return `${cooling.label} 冷却中，${formatCooldown(cooling.sec)}后恢复`;
@@ -1574,8 +1465,8 @@
   // 一个供应商的列表视图数据（分组 / 状态 / 次要信息 / 健康计数）。
   function providerView(pId, p) {
     const keys = p.api_keys || [];
-    const okCount = keys.filter((k) => keyHealthFlag(k) === true).length;
-    const failCount = keys.filter((k) => keyHealthFlag(k) === false).length;
+    const okCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === true).length;
+    const failCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === false).length;
     let cooling = null;
     let coolingCount = 0;
     keys.forEach((k, i) => {
@@ -1741,13 +1632,13 @@
       ? ` <span class="pill pill--warn">可更新${typeof updateFlag === 'string' ? ` → v${eh(updateFlag)}` : ''}</span>`
       : ''}`;
     const isOff = v.group === 'disabled';
-    // 健康条 + N/M 可用（停用 / 无 Key 显示「N 把」）。
+    // 健康条 + N/M 校验通过（停用 / 无 Key 显示「N 把」）。
     // Hub 端不画健康条：那需要探测，而中枢连不到很多供应商。
     const extra = isHubMode()
       ? `<span class="tabular">${v.keys.length} 把</span>`
       : (isOff || !v.keys.length
         ? `${keyHealthDotsHtml(v.pId, v.keys, !isOff)}<span class="tabular">${v.keys.length} 把</span>`
-        : `${keyHealthDotsHtml(v.pId, v.keys, true)}<span class="tabular">${v.okCount}/${v.keys.length} 可用</span>`);
+        : `${keyHealthDotsHtml(v.pId, v.keys, true)}<span class="tabular">${v.okCount}/${v.keys.length} 校验通过</span>`);
     return listRow({
       logo: { name: v.p.name || v.pId, off: isOff },
       off: isOff,
@@ -1808,7 +1699,7 @@
       countEl.textContent = allViews.length
         ? (isHubMode()
           ? `${allViews.length} 个 · ${gKeys} 把 Key`
-          : `${allViews.length} 个 · ${gKeys} 把 Key · ${gOk} 把可用`)
+          : `${allViews.length} 个 · ${gKeys} 把 Key · ${gOk} 把校验通过`)
         : '';
     }
 
@@ -1919,25 +1810,9 @@
     return `p-${generateRandomAlphaNum(12).toLowerCase()}`;
   }
 
-  // 协议默认自动识别：探测上游支持的第一种协议；探测不通就回落到 OpenAI 兼容。
-  async function detectProviderProtocol(baseUrl, apiKey) {
-    try {
-      const res = isHubMode() ? null : await window.HOST.detectProvider({ base_url: baseUrl, api_key: apiKey });
-      if (res && res.ok) {
-        const protos = Array.isArray(res.protocols) ? res.protocols : (res.protocol ? [res.protocol] : []);
-        const first = protos[0] || '';
-        const mapped = first === 'openai' ? 'openai-completions'
-          : first === 'anthropic' ? 'anthropic-messages'
-            : first;
-        if (['openai-completions', 'anthropic-messages', 'gemini', 'ocr'].includes(mapped)) return mapped;
-      }
-    } catch (_) {}
-    return 'openai-completions';
-  }
-
   // =====================================================================
   // 添加供应商弹框：搜索 + 预设网格（末尾「自定义」）→ 名称 / 地址 / Key；
-  // 尾部左「粘贴 cURL」（Full 另有「改用中枢托管供应商」），右「取消 / 添加并测试」。
+  // 尾部左「粘贴 cURL」（Full 另有「改用中枢托管供应商」），右「取消 / 添加并校验」。
   // =====================================================================
 
   function protoLabel(apiType) {
@@ -2026,7 +1901,7 @@
       <div class="form-grid mt-2">
         ${fg('名称', `<input class="input" id="newProvName" placeholder="例如 DeepSeek 官方">`)}
         ${fg('接口地址', `<input class="input input--code" id="newProvBaseUrl" placeholder="https://api.example.com/v1">`)}
-        ${fg('API Key', `<textarea class="textarea input--code privacy-mask" id="newProvApiKey" placeholder="粘贴一把或多把 Key，换行分隔；添加后会逐把测试"></textarea>`, 'newProvApiKeyGroup', 'form-group--full')}
+        ${fg('API Key', `<textarea class="textarea input--code privacy-mask" id="newProvApiKey" placeholder="粘贴一把或多把 Key，换行分隔"></textarea>`, 'newProvApiKeyGroup', 'form-group--full')}
       </div>
       <div class="form-group mt-2${isHubMode() ? ' hidden' : ''}" id="addProvProbeGroup"${isHubMode() ? ' hidden' : ''}>
         <label class="form-label form-label--check"><input type="checkbox" id="addProvProbeModels" checked><span>添加后从上游拉取模型列表，方便在模型页挑选</span></label>
@@ -2044,7 +1919,7 @@
     const footRight = $('addProviderFootRight');
     if (footRight) {
       footRight.innerHTML = `<button class="btn btn--ghost" id="btnCancelAddProvider" type="button">取消</button>`
-        + `<button class="btn btn--primary" id="btnConfirmAddProvider" type="button">添加并测试</button>`;
+        + `<button class="btn btn--primary" id="btnConfirmAddProvider" type="button">${isHubMode() ? '添加' : '添加并校验'}</button>`;
     }
     state.addProvPresetId = 'custom';
     renderAddProvTiles();
@@ -2099,8 +1974,8 @@
     clk($('btnConfirmAddProvider'), () => { submitAddProvider(); });
   }
 
-  // 「添加并测试」：中枢托管走一次性拉取；自定义 / 预设走创建 → 落盘 →
-  // 打开详情弹框 → 逐把测试 →（可选）拉取上游模型列表。
+  // 「添加并校验」：中枢托管走一次性拉取；自定义 / 预设走创建 → 落盘 →
+  // 打开详情弹框 → 逐把校验 →（可选）拉取上游模型列表。
   async function submitAddProvider() {
     const sourceVal = $('newProvSource')?.value || 'custom';
 
@@ -2155,11 +2030,10 @@
     const existing = (state.config && state.config.providers) || {};
     if (existing[id]) return toast(`供应商 ID「${id}」已存在，请换一个名称或预设`, 'warn');
 
-    // 协议：预设块已选 → 用预设库里的协议（可信）；自定义 → 探测上游，失败回落
-    // OpenAI 兼容（与旧行为一致）。
-    const apiType = matchedMeta && matchedMeta.api_type
+    const apiType = matchedMeta?.api_type
       ? normalizeApiType(matchedMeta.api_type)
-      : await detectProviderProtocol(baseUrl, apiKey);
+      : (/(^|[./])anthropic([./:]|$)/i.test(baseUrl) || apiKey.startsWith('sk-ant-') ? 'anthropic-messages' : 'openai-completions');
+    const listModels = $('addProvProbeModels')?.checked && !isHubMode();
 
     state.config = state.config || { providers: {}, agent_models: {} };
     state.config.providers = state.config.providers || {};
@@ -2190,13 +2064,12 @@
     state.activeEditorKey = `p_${id}`;
     renderProvidersList();
 
-    // 逐把测试（真实推理），结论即时反映到详情弹框的 Key 表格。
-    await batchTestProviderKeys(id, null);
+    await checkProviderKeys(id, null);
 
-    // 可选：从上游拉取模型列表（Full 端才有探测能力），缓存给模型页挑选。
-    if ($('addProvProbeModels')?.checked && !isHubMode() && window.HOST.probeModels) {
+    // 可选：从上游拉取模型列表，缓存给模型页挑选。
+    if (listModels) {
       try {
-        const probe = await window.HOST.probeModels({ base_url: baseUrl, api_key: apiKey });
+        const probe = await window.HOST.probeModels({ provider: id });
         if (probe && (probe.ok || probe.count)) {
           state.probedModelsByProvider[id] = probe.models || [];
           toast(`已拉取 ${probe.count || probe.models?.length || 0} 个上游模型，可在模型页挑选`, 'ok');

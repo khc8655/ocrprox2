@@ -426,9 +426,7 @@
       }
     },
 
-    // Per-key real inference test (one "你好", max_tokens 16). Hub and Full both
-    // expose POST /api/admin/test-key; the server resolves the stored secret by
-    // key_id/key_label, so the browser never resends key material.
+    // Model inference test. Full resolves the saved key on the server.
     async testKey(data) {
       const res = await HOST.request('/api/admin/test-key', {
         method: 'POST',

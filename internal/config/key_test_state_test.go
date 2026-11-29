@@ -39,7 +39,7 @@ func newKeyTestStateSource(t *testing.T) *LocalSource {
 func TestPersistKeyTestState_KeepsSecretAndIsolatesProvider(t *testing.T) {
 	src := newKeyTestStateSource(t)
 
-	err := src.PersistKeyTestState("prov-a", "ka", "key-a", &types.KeyLastTest{
+	err := src.PersistKeyTestState("prov-a", "ka", "key-a", "sk-secret-a", &types.KeyLastTest{
 		OK: true, Status: 200, LatencyMS: 42, ReplyText: "你好", At: "2026-11-25T10:00:00Z",
 	})
 	if err != nil {
@@ -75,7 +75,7 @@ func TestPersistKeyTestState_KeepsSecretAndIsolatesProvider(t *testing.T) {
 
 func TestPersistKeyTestState_RejectsUnknownProvider(t *testing.T) {
 	src := newKeyTestStateSource(t)
-	err := src.PersistKeyTestState("nope", "ka", "key-a", &types.KeyLastTest{Status: 200})
+	err := src.PersistKeyTestState("nope", "ka", "key-a", "sk-secret-a", &types.KeyLastTest{Status: 200})
 	if err == nil {
 		t.Fatal("expected an error for an unknown provider")
 	}

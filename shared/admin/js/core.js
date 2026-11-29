@@ -103,25 +103,15 @@
     return null;
   }
 
-  // 刷新本页持有的配置版本号（不重绘任何视图）。
-  //
-  // 为什么需要它：Full 节点的「测试这个模型」/「测试 Key」会走
-  // POST /api/admin/test-key，服务端把这次结论落盘到配置里
-  // （PersistKeyTestState → saveConfigLocked），配置版本 +1。
-  // 但 test-key 的响应里没有 _version，前端的 state.config._version
-  // 就此落后一版 —— 紧接着的保存带着旧版本提交，被 CAS 判为冲突（409），
-  // 用户的改动被整条丢弃。这是本页自己的请求造成的，不是「别人改了」，
-  // 所以必须在测试后把版本号追平，否则「先测一下再保存」必丢。
-  //
-  // 只读版本号、不覆盖 state.config：整份配置由 GET /api/config 回读会
-  // 把用户正在编辑的字段冲掉（编辑器里未保存的草稿就没了）。
-  async function refreshConfigVersion() {
-    if (!state.config || typeof window.HOST.getConfig !== 'function') return null;
+  // 仅追平本页校验写入的版本。若有别处同时改动，保留旧版本让保存走冲突处理。
+  async function syncVerificationVersion(version, writes) {
+    if (!Number.isInteger(version) || !writes) return;
     try {
-      return syncVersionFromRes(await window.HOST.getConfig());
-    } catch (_) {
-      return null;
-    }
+      const fresh = await window.HOST.getConfig();
+      if (state.config?._version === version && fresh?._version === version + writes) {
+        syncVersionFromRes(fresh);
+      }
+    } catch (_) {}
   }
 
   function generateRandomAlphaNum(len = 20) {
@@ -388,58 +378,10 @@
     return refs;
   }
 
-  // Model hint for the per-key test: the first enabled candidate of the first
-  // agent_models route that names this provider. Passing it makes the probe use
-  // the same upstream model the gateway would send; when no route exists the
-  // field is omitted and the backend falls back (route -> preset -> common model).
-  function firstRouteTargetModel(providerId) {
-    const agentModels = (state.config && state.config.agent_models) || {};
-    const names = Object.keys(agentModels).sort();
-    const pick = (requireEnabled) => {
-      for (const name of names) {
-        const route = agentModels[name];
-        for (const c of (route && route.candidates) || []) {
-          if (!c || c.provider !== providerId) continue;
-          if (requireEnabled && c.enabled === false) continue;
-          const m = String(c.target_model || '').trim();
-          if (m) return m;
-        }
-      }
-      return '';
-    };
-    return pick(true) || pick(false);
-  }
-
-  // Turn a POST /api/admin/test-key response into the KeyEntry.last_test shape.
-  // Stored on the key object and persisted by「保存供应商」so the pill survives a
-  // page reload; it never carries the secret itself.
-  function applyKeyLastTest(k, res) {
-    const lt = {
-      ok: Boolean(res && res.valid === true),
-      status: Number(res?.status) || 0,
-      latency_ms: Number(res?.latency_ms) || 0,
-      reason: String(res?.reason || ''),
-      err_type: String(res?.err_type || ''),
-      error: scrubUiText(String(res?.error || '')),
-      reply_text: scrubUiText(String(res?.reply_text || '')),
-      at: new Date().toISOString(),
-    };
-    k.last_test = lt;
-    // Keep the legacy health fields (provider card counters, status pill) in
-    // step: a real inference test is the strongest health signal we have.
-    k.last_ok = lt.ok;
-    k.last_status = lt.status;
-    k.last_latency_ms = lt.latency_ms;
-    return lt;
-  }
-
-  // Live health for provider card counters. last_ok wins while the page is open
-  // (校验 / 批量探活 set it); once the config round-trips, only last_test is
-  // persisted, so the verdict falls back to that.
+  // 缺少 verdict 的历史记录来自推理测试，凭据仍待校验。
   function keyHealthFlag(k) {
-    if (!k || typeof k !== 'object') return undefined;
-    if (typeof k.last_ok === 'boolean') return k.last_ok;
-    if (k.last_test && typeof k.last_test.ok === 'boolean') return k.last_test.ok;
+    if (k?.last_test?.verdict === 'valid') return true;
+    if (k?.last_test?.verdict === 'invalid') return false;
     return undefined;
   }
 

@@ -64,16 +64,14 @@ type KeyEntry struct {
 	Origin    string     `json:"origin,omitempty"`    // "vault" | "local"
 	AuthType  string     `json:"auth_type,omitempty"` // "api_key" (默认) | "oauth_device"
 	OAuthMeta *OAuthMeta `json:"oauth_meta,omitempty"`
-	// LastTest is the console's most recent per-key inference test verdict
-	// (POST /api/admin/test-key). Persisted with the config so the pill survives
-	// a page reload / restart. Operator-facing metadata only: it must never
-	// carry the secret itself.
+	// LastTest is the latest credential verification for the Full console.
 	LastTest *KeyLastTest `json:"last_test,omitempty"`
 }
 
-// KeyLastTest is one console-initiated per-key test result, written by
-// POST /api/admin/test-key and stored on the KeyEntry by the UI ("保存供应商").
+// KeyLastTest stores the outcome of /api/admin/verify-key. Legacy inference
+// records have no Verdict and cannot establish the credential's health.
 type KeyLastTest struct {
+	Verdict   string `json:"verdict,omitempty"` // valid, invalid, or unknown
 	OK        bool   `json:"ok"`
 	Status    int    `json:"status"`
 	LatencyMS int64  `json:"latency_ms"`

@@ -356,7 +356,7 @@ func (s *LocalSource) PersistKeyEntry(ctx context.Context, updatedKey *types.Key
 // different providers can never cross-contaminate. Failures are returned to the
 // caller (which logs them) — a probe answer is still an answer even if the
 // verdict could not be written to disk.
-func (s *LocalSource) PersistKeyTestState(providerID, keyID, keyLabel string, lastTest *types.KeyLastTest) error {
+func (s *LocalSource) PersistKeyTestState(providerID, keyID, keyLabel, checkedSecret string, lastTest *types.KeyLastTest) error {
 	if lastTest == nil {
 		return errors.New("config: nil last_test")
 	}
@@ -395,6 +395,9 @@ func (s *LocalSource) PersistKeyTestState(providerID, keyID, keyLabel string, la
 		}
 		if keyID == "" && k.Label != keyLabel {
 			continue
+		}
+		if k.Key != checkedSecret {
+			return errors.New("config: key changed during verification")
 		}
 		lt := *lastTest
 		k.LastTest = &lt
@@ -1006,7 +1009,7 @@ func enforceVaultLock(target, source *types.ProxyConfig) error {
 				}
 				cp.Enabled = submitted.Enabled
 				// LastTest is console metadata, not a credential: the submitted
-				// verdict (POST /api/admin/test-key) is newer than storage, so it
+				// verdict (POST /api/admin/verify-key) is newer than storage, so it
 				// rides through the vault lock and survives the next config save.
 				// An older stored verdict stays when the submission carries none.
 				if submitted.LastTest != nil {

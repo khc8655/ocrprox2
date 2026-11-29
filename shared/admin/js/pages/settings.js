@@ -606,7 +606,7 @@
   // 把「待保存的改动」贴到服务端刚回读的配置上。
   //
   // 冲突重试时不能拿本地的过期快照硬覆盖：服务端在冲突发生前可能刚写下
-  // 别的内容（本页的 test-key 结论就是最常见的一种），整份覆盖会把那份
+  // 别的内容（本页的 verify-key 结论就是最常见的一种），整份覆盖会把那份
   // 内容冲掉。所以这里只把「用户正在改的那一项」搬到服务端最新配置上，
   // 其余部分原样保留。
   //
@@ -621,13 +621,16 @@
     section[edit.key] = edit.value;
     // 改名：服务端那份配置里的旧键也要删掉，否则两条路由并存。
     if (edit.removeKey && edit.removeKey !== edit.key) delete section[edit.removeKey];
-    // 服务端在冲突发生前可能刚给某把 Key 写下了测试结论（test-key 会落盘
+    // 服务端在冲突发生前可能刚给某把 Key 写下了测试结论（verify-key 会落盘
     // last_test）。整份替换供应商会把那份结论冲掉，所以按 Key 标签把它
     // 捞回来 —— 密钥本体与其它属性仍以用户这份为准。
     if (bag === 'providers' && serverProv?.api_keys && edit.value?.api_keys) {
       for (const sk of serverProv.api_keys) {
         const mine = sk?.last_test && edit.value.api_keys.find((k) => k && (k.label || k.id) === (sk.label || sk.id));
-        if (mine && !mine.last_test) mine.last_test = sk.last_test;
+        if (mine && sk.last_test.verdict &&
+            (!mine.last_test?.verdict || Date.parse(sk.last_test.at) > Date.parse(mine.last_test.at))) {
+          mine.last_test = sk.last_test;
+        }
       }
     }
     cfg[bag] = section;
@@ -653,7 +656,7 @@
 
       if (isSaveConflict(res, data)) {
         // 冲突时服务端会带回 current_version / submitted_version。
-        // 落后一两版 = 本页自己的 test-key 请求把结论落盘导致的（不是
+        // 落后一两版 = 本页自己的 verify-key 请求把结论落盘导致的（不是
         // 「别人改了」）；落后更多 = 真的有人在别处改了配置。
         const curVer = Number(data?.current_version ?? data?.data?.current_version);
         const subVer = Number(data?.submitted_version ?? data?.data?.submitted_version);

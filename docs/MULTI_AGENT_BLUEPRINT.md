@@ -85,6 +85,7 @@ type KeyEntry struct {
 	Origin    string     `json:"origin,omitempty"`    // "vault" | "local"
 	AuthType  string     `json:"auth_type,omitempty"` // "api_key" (默认) | "oauth_device"
 	OAuthMeta *OAuthMeta `json:"oauth_meta,omitempty"`
+	LastTest  *KeyLastTest `json:"last_test,omitempty"` // Full 管理页的 Key 校验结果，verdict 为 valid / invalid / unknown
 }
 
 // OAuthMeta MiniMax Code Plan 等 OAuth 2.0 刷新元数据（仅 Full 模式持久化）

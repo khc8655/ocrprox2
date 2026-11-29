@@ -34,8 +34,8 @@
     const src = pool.length ? pool : keys;
     return src.reduce((bestK, k) => {
       if (!bestK) return k;
-      const a = Number(k.last_test?.latency_ms) || Infinity;
-      const b = Number(bestK.last_test?.latency_ms) || Infinity;
+      const a = (keyHealthFlag(k) === true ? Number(k.last_test.latency_ms) : Infinity);
+      const b = (keyHealthFlag(bestK) === true ? Number(bestK.last_test.latency_ms) : Infinity);
       return a < b ? k : bestK;
     }, null);
   }
@@ -75,28 +75,27 @@
     return `<span class="fields"${title ? ` title="${eh(title)}"` : ''}><span class="dot dot--${dot}"></span><span class="text-xs text-muted">${eh(word)}</span></span>`;
   }
 
-  // 候选状态格：冷却 Xs / 可用 · 120ms / 失败 · 503 / 未测。
-  // title 里带上测试时间（fmtTime）与上游回复摘要。
+  // 推理结果只属于编辑器里测试的供应商、上游模型和 Key 绑定。
+  const candidateTests = new WeakMap();
+
   function candStatusHtml(c) {
+    const test = candidateTests.get(c);
+    const keyLabel = String(c.key_label || '');
+    if (test && test.provider === c.provider && test.keyLabel === keyLabel && test.model === edUpstreamOf(c)) {
+      const res = test.res;
+      if (res.valid) return dotWord('ok', `通过 · ${res.latency_ms}ms`, String(res.reply_text || '').trim() || '上游返回成功');
+      return dotWord('err', `失败${res.status ? ` · ${res.status}` : ''}`, res.error || res.reason || '上游无响应');
+    }
     const pId = String(c.provider || '');
     const prov = state.config?.providers?.[pId];
     if (!prov) return '<span class="text-xs text-muted">供应商不存在</span>';
-    const keyLabel = String(c.key_label || '');
     const keys = (prov.api_keys || []).filter((k) => k && (k.label || k.id));
     const k = keyLabel ? keys.find((x) => (x.label || x.id) === keyLabel) || null : pickBestKeyFor(pId, prov);
     if (!k) return '<span class="text-xs text-muted">无可用 Key</span>';
     const cd = candCooldownSec(pId, k.label || k.id || '');
     if (cd > 0) return dotWord('warn', `冷却 ${formatCooldown(cd)}`, '候选绑定 Key 正在冷却');
-    const lt = k.last_test;
-    if (lt && typeof lt === 'object') {
-      const when = fmtTime(lt.at);
-      const at = `${when ? `${when}测试 · ` : ''}`;
-      if (lt.ok) return dotWord('ok', `可用 · ${Number(lt.latency_ms) || 0}ms`, `${at}${String(lt.reply_text || '').trim() || '上游返回 200'}`);
-      return dotWord('err', `失败${Number(lt.status) ? ` · ${lt.status}` : ''}`, `${at}${String(lt.error || '上游无响应')}`);
-    }
-    if (keyHealthFlag(k) === true) return dotWord('ok', '正常');
-    if (keyHealthFlag(k) === false) return dotWord('err', '异常');
-    return dotWord('warn', '未测');
+    if (keyHealthFlag(k) === false) return dotWord('err', 'Key 无效');
+    return dotWord('warn', '未测试');
   }
 
   // 每候选 Key 下拉选项（供胶囊下拉 makePillSelect 使用）：第一项「任一」，
@@ -245,27 +244,18 @@
     }
   }
 
-  // 真发一次「你好」：test-key 会把结论落盘（配置版本 +1），所以测完立刻
-  // refreshConfigVersion() 并把结论写回本地那把 Key（applyKeyLastTest），
-  // 否则紧接着的保存必被 CAS 判为冲突。
-  async function testOnce({ provider, keyLabel, model }) {
-    const started = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  async function testOnce({ provider, keyLabel, model, candidate }) {
+    const started = performance.now();
     const res = await window.HOST.testKey({
       provider,
-      key_label: String(keyLabel || ''),
-      model: String(model || '').trim(),
+      key_label: keyLabel,
+      model,
     });
-    const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - started);
-    await refreshConfigVersion();
-    const provKeys = state.config?.providers?.[provider]?.api_keys || [];
-    const verdictKey = provKeys.find((k) => k && (k.label || k.id) === (keyLabel || res?.key_label))
-      || (keyLabel ? null : pickBestKeyFor(provider, state.config?.providers?.[provider] || {}));
-    if (verdictKey) applyKeyLastTest(verdictKey, res);
-    return { res, ms };
+    if (candidate && res) candidateTests.set(candidate, { provider, keyLabel, model, res });
+    return { res, ms: Math.round(performance.now() - started) };
   }
 
-  // 带界面状态的测试入口：测试期间禁用「保存」（CAS 竞态），结果卡统一画。
-  async function testWithUi({ btn, saveBtnId, outId, provider, keyLabel, model }) {
+  async function testWithUi({ btn, saveBtnId, outId, provider, keyLabel, model, candidate }) {
     const out = $(outId);
     const saveBtn = $(saveBtnId);
     if (saveBtn) saveBtn.disabled = true;
@@ -276,7 +266,7 @@
     }
     busyTest(out, `正在用 ${providerNameOf(provider)}${keyLabel ? ` / ${keyLabel}` : ''} 请求 ${model} …`);
     try {
-      const { res, ms } = await testOnce({ provider, keyLabel, model });
+      const { res, ms } = await testOnce({ provider, keyLabel, model, candidate });
       if (out && out.isConnected) paintTest(out, res, ms, provider, keyLabel, model);
       return res;
     } catch (err) {
@@ -1312,6 +1302,7 @@
       provider: c.provider,
       keyLabel: String(c.key_label || ''),
       model: edUpstreamOf(c),
+      candidate: c,
     });
     if (res) {
       const cell = $(`me_cand_st_${i}`);
@@ -1320,8 +1311,7 @@
     }
   }
 
-  // 测试全部候选：逐个串行（与「一键测全部 Key」一致），每把测完立刻刷新
-  // 状态列，最后给 N/M 可用汇总。测试期间禁用保存（CAS 竞态）。
+  // 逐个测试来源，实时刷新每行结果并汇总通过数。
   async function testAllEdCandidates() {
     const btn = $('me_test_all');
     const out = $('me_test_out');
@@ -1347,7 +1337,7 @@
         btn.textContent = `测试中 ${i + 1}/${cands.length}`;
         busyTest(out, `[${i + 1}/${cands.length}] 正在测试 ${providerNameOf(c.provider)} / ${edUpstreamOf(c)} …`);
         try {
-          const { res } = await testOnce({ provider: c.provider, keyLabel: String(c.key_label || ''), model: edUpstreamOf(c) });
+          const { res } = await testOnce({ provider: c.provider, keyLabel: String(c.key_label || ''), model: edUpstreamOf(c), candidate: c });
           if (res && res.valid === true) okCount++;
         } catch (err) {
           toast(`来源 ${c.provider} 测试异常: ${scrubUiText(err?.message || String(err))}`, 'err');

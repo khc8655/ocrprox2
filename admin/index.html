@@ -766,13 +766,14 @@ return res._version;
 }
 return null;
 }
-async function refreshConfigVersion() {
-if (!state.config || typeof window.HOST.getConfig !== 'function') return null;
+async function syncVerificationVersion(version, writes) {
+if (!Number.isInteger(version) || !writes) return;
 try {
-return syncVersionFromRes(await window.HOST.getConfig());
-} catch (_) {
-return null;
+const fresh = await window.HOST.getConfig();
+if (state.config?._version === version && fresh?._version === version + writes) {
+syncVersionFromRes(fresh);
 }
+} catch (_) {}
 }
 function generateRandomAlphaNum(len = 20) {
 const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
@@ -991,44 +992,9 @@ refs.push(`固定通道 ${kind}`);
 }
 return refs;
 }
-function firstRouteTargetModel(providerId) {
-const agentModels = (state.config && state.config.agent_models) || {};
-const names = Object.keys(agentModels).sort();
-const pick = (requireEnabled) => {
-for (const name of names) {
-const route = agentModels[name];
-for (const c of (route && route.candidates) || []) {
-if (!c || c.provider !== providerId) continue;
-if (requireEnabled && c.enabled === false) continue;
-const m = String(c.target_model || '').trim();
-if (m) return m;
-}
-}
-return '';
-};
-return pick(true) || pick(false);
-}
-function applyKeyLastTest(k, res) {
-const lt = {
-ok: Boolean(res && res.valid === true),
-status: Number(res?.status) || 0,
-latency_ms: Number(res?.latency_ms) || 0,
-reason: String(res?.reason || ''),
-err_type: String(res?.err_type || ''),
-error: scrubUiText(String(res?.error || '')),
-reply_text: scrubUiText(String(res?.reply_text || '')),
-at: new Date().toISOString(),
-};
-k.last_test = lt;
-k.last_ok = lt.ok;
-k.last_status = lt.status;
-k.last_latency_ms = lt.latency_ms;
-return lt;
-}
 function keyHealthFlag(k) {
-if (!k || typeof k !== 'object') return undefined;
-if (typeof k.last_ok === 'boolean') return k.last_ok;
-if (k.last_test && typeof k.last_test.ok === 'boolean') return k.last_test.ok;
+if (k?.last_test?.verdict === 'valid') return true;
+if (k?.last_test?.verdict === 'invalid') return false;
 return undefined;
 }
 const eh = escapeHtml;
@@ -3241,7 +3207,7 @@ const showOAuth = Boolean(window.HOST.capabilities.oauthLogin && !isVaultProv
 const lockAttr = isVaultProv ? ' disabled' : '';
 body.innerHTML = `
 ${isVaultProv ? `<div class="notice-strip mb-2"><span>中枢托管供应商：名称、接口地址与适配规则由中枢统一管理（只读）。如需修改请在中枢操作后点「重新拉取」。</span></div>${ruleHashDrift ? '<div class="notice-strip notice-strip--warn mb-2"><span>中枢规则已更新：本地与中枢清单不一致，请点「重新拉取」同步。</span></div>' : ''}` : ''}
-<div class="form-2col"><label>启用</label><div id="ed_p_enable_slot"></div><label>预设</label><div id="ed_p_preset_slot_${pId}"></div><label>接口地址</label><div class="input-row"><input class="input input--code" id="ed_p_base_${pId}" value="${eh(p.base_url || '')}" placeholder="${eh(baseDefault || 'https://api.example.com/v1')}"${lockAttr}><button class="btn btn--sm" id="btn_base_default_${pId}" type="button" title="重置为预设默认"${baseDefault ? '' : ' disabled'}${lockAttr}>默认</button></div><div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="用每把 Key 真发一句「你好」">全部测试</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div><div class="col-full"><div class="klist"><div id="p_keys_tbody_${pId}"></div><div class="kadd"><input class="input kadd-lbl" id="new_key_lbl_${pId}" placeholder="标签（可选）"><input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" placeholder="粘贴一把或多把 Key，换行分隔"><button class="btn" id="btn_add_key_${pId}" type="button">添加</button></div></div></div>
+<div class="form-2col"><label>启用</label><div id="ed_p_enable_slot"></div><label>预设</label><div id="ed_p_preset_slot_${pId}"></div><label>接口地址</label><div class="input-row"><input class="input input--code" id="ed_p_base_${pId}" value="${eh(p.base_url || '')}" placeholder="${eh(baseDefault || 'https://api.example.com/v1')}"${lockAttr}><button class="btn btn--sm" id="btn_base_default_${pId}" type="button" title="重置为预设默认"${baseDefault ? '' : ' disabled'}${lockAttr}>默认</button></div><div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div><div class="col-full"><div class="klist"><div id="p_keys_tbody_${pId}"></div><div class="kadd"><input class="input kadd-lbl" id="new_key_lbl_${pId}" placeholder="标签（可选）"><input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" placeholder="粘贴一把或多把 Key，换行分隔"><button class="btn" id="btn_add_key_${pId}" type="button">添加</button></div></div></div>
 ${isVaultProv ? `
 <div class="col-full"><div class="section-bar"><span class="form-label">从中枢添加 Key（本地缺失的标签）</span><div class="fields"><button class="btn btn--sm" id="btn_vault_add_keys_${pId}" type="button">从中枢添加</button></div></div><div class="probe-pills-wrap hidden" id="vault_keys_pick_${pId}" hidden></div><div class="form-actions hidden" id="vault_keys_actions_${pId}" hidden><button class="btn btn--sm btn--primary" id="btn_vault_fetch_keys_${pId}" type="button">拉取所选 Key</button></div></div>` : ''}
 <div class="col-full snippet-box hidden" id="oauth_box_${pId}" hidden><div class="snippet-header"><span class="form-label">MiniMax OAuth 设备授权码:</span><span class="pill pill--amber" id="oauth_status_${pId}">等待扫码...</span></div><div class="text-sm mt-1">请点击访问：<a id="oauth_link_${pId}" target="_blank" rel="noopener noreferrer" class="tabular"></a> 并在页面中输入验证码：<strong class="tabular" id="oauth_code_${pId}"></strong></div></div><div class="dlg-secline">限流与适配</div><label>RPM 上限</label><div id="ed_p_rpm_slot_${pId}"></div><label>每日重置</label><div><input class="input input--short" id="ed_p_reset_${pId}" value="${eh(p.quota_reset_at || '')}" placeholder="00:00"${lockAttr}></div><label>客户端标识</label><div><label class="form-label form-label--check"><input type="checkbox" id="ed_p_hide_ua_${pId}" ${p.hide_client_name ? 'checked' : ''}${lockAttr}><span>不向上游透传客户端 UA</span></label></div><label>供应商 ID</label><div class="fields"><span class="tabular text-sm">${eh(pId)}</span><span class="text-xs text-muted">· 保存后不可修改</span></div><details class="adv-details"><summary>高级设置</summary><div class="adv-body"><div class="form-2col"><label>名称</label><div><input class="input" id="ed_p_name_${pId}" value="${eh(p.name || pId)}"${lockAttr}></div><label>Anthropic 端点</label><div><label class="form-label form-label--check"><input type="checkbox" id="ed_p_ant_on_${pId}" ${antEnabled ? 'checked' : ''}${lockAttr}><span>同时启用 /v1/messages 入口</span></label><div class="input-row mt-1"><input class="input input--code" id="ed_p_ant_${pId}" value="${eh(p.anthropic_base_url || antDefault)}" placeholder="${eh(antDefault || 'https://api.example.com/anthropic')}"${antEnabled ? '' : ' disabled'}${lockAttr}><button class="btn btn--sm" id="btn_ant_default_${pId}" type="button" title="重置为预设默认"${antDefault ? '' : ' disabled'}${lockAttr}>默认</button></div></div><label>适配规则 JSON</label><div><textarea class="textarea textarea--json" id="ed_p_rules_${pId}" placeholder='{"stream_only":false}'${lockAttr}>${eh(adapterText)}</textarea></div></div></div></details></div>`;
@@ -3316,12 +3282,12 @@ function buildProviderKeyTable(pId, p) {
 const dlg = $('providerDialog');
 if (!dlg || dlg.hidden || dlg.dataset.providerId !== pId) return;
 const keys = p.api_keys || [];
-const okCount = keys.filter((k) => keyHealthFlag(k) === true).length;
+const okCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === true).length;
 const headEl = $('pKeysSectionHead');
 if (headEl) {
 headEl.textContent = isHubMode()
 ? `Key 池 · ${keys.length} 把`
-: `Key 池 · ${keys.length} 把${keys.length ? `，${okCount} 把可用` : ''}`;
+: `Key 池 · ${keys.length} 把${keys.length ? `，${okCount} 把校验通过` : ''}`;
 }
 const tbody = $(`p_keys_tbody_${pId}`);
 if (!tbody) return;
@@ -3361,7 +3327,7 @@ ${renderKeyCell(k, vaultKey, idx)}
 <span>· ${refs.length ? `用于 ${refs.length} 个模型` : '未被引用'}</span></div></div>
 ${probeFree ? '' : `<div class="krow-st k-status-cell">${keyStatusCellHtml(k, cdInfo.sec, cdInfo.target)}</div>`}
 <div class="krow-a">
-${probeFree ? '' : '<button class="btn btn--sm btn--ghost btn_test_k" type="button" title="用这把 Key 真发一句「你好」">测试</button>'}
+${probeFree ? '' : '<button class="btn btn--sm btn--ghost btn_test_k" type="button" title="校验这把上游凭据">校验</button>'}
 <span class="key-menu-slot"></span></div>
 `;
 row.dataset.keyIdx = String(idx);
@@ -3392,17 +3358,11 @@ else renderProvidersList();
 },
 });
 row.querySelector('.k-enable-cell')?.appendChild(sw);
-clk(row.querySelector('.btn_test_k'), (e) => testOneKey(pId, k, keyLabel, e.currentTarget));
+clk(row.querySelector('.btn_test_k'), (e) => checkProviderKey(pId, k, keyLabel, e.currentTarget));
 const menuSlot = row.querySelector('.key-menu-slot');
 if (menuSlot) {
 const menuItems = [];
 if (!probeFree) {
-menuItems.push({
-label: '校验（探活）',
-cls: 'btn_verify_k',
-title: '只探活，不消耗推理额度',
-onClick: () => verifyOneKey(pId, p, k, keyLabel),
-});
 menuItems.push({
 label: '解除冷却',
 cls: 'btn_clear_k_cd',
@@ -3444,51 +3404,43 @@ let html = `<span class="fields" title="${eh(st.title)}"><span class="dot ${st.d
 if (cooldownSec > 0) {
 html += `<div class="krow-s"><span>${eh(formatCooldown(cooldownSec))}后恢复 · </span><button class="text-link btn_clear_k_cd_inline" data-cd-target="${eh(cdTarget || '')}" type="button" title="到期前手动恢复调度">立即解除</button></div>`;
 } else {
-const testedAt = k && k.last_test && k.last_test.at ? fmtTime(k.last_test.at) : '';
+const testedAt = k?.last_test?.verdict && k.last_test.at ? fmtTime(k.last_test.at) : '';
 if (testedAt) {
-html += `<div class="krow-s">${eh(testedAt)}测试</div>`;
+html += `<div class="krow-s">${eh(testedAt)}校验</div>`;
 }
 }
 return html;
 }
 const REASON_HUMAN = {
-model_not_found: '模型不存在（换模型，不是 Key 的问题）',
-model_unspecified: '未指定模型（先加一个路由或用模型页测试）',
 auth_invalid: 'Key 无效或已过期',
+models_unsupported: '上游未提供模型列表接口',
+models_forbidden: '上游拒绝访问模型列表',
 quota_exhausted: '余额或配额耗尽',
-rate_limited: '被限流（稍后自动恢复）',
-context_too_long: '输入超出上下文长度',
+rate_limited: '上游暂时限流',
 network: '网络不通',
 timeout: '超时无响应',
 upstream_error: '上游报错',
-bad_response: '上游返回异常格式',
-client_disconnected: '客户端提前断开',
+bad_response: '上游未返回模型列表',
 };
 function reasonWord(reason) {
-return REASON_HUMAN[reason] || reason || '未知原因';
+return REASON_HUMAN[reason] || '校验未完成';
 }
 function keyStatusView(k, cooldownSec) {
 if (cooldownSec > 0) {
 return { dot: 'dot--warn', word: `冷却 ${formatCooldown(cooldownSec)}`, title: `冷却 ${formatCooldown(cooldownSec)}（到期后自动恢复）` };
 }
 const lt = k.last_test;
-if (lt && typeof lt === 'object') {
-if (lt.ok) {
-return { dot: 'dot--ok', word: `可用 · ${Number(lt.latency_ms) || 0}ms`, title: `${String(lt.reply_text || '').trim() || '上游返回 200（未抽到文本）'}${lt.at ? ` · ${fmtTime(lt.at)}` : ''}` };
+if (lt?.verdict === 'valid') {
+return { dot: 'dot--ok', word: `校验通过 · ${lt.latency_ms}ms`, title: '上游模型列表接受此 Key' };
 }
-const status = Number(lt.status) || 0;
-const reason = String(lt.reason || 'unknown');
-const errType = String(lt.err_type || '');
-const soft = reason === 'rate_limited' || reason === 'quota_exhausted' || reason === 'timeout';
+if (lt?.verdict === 'invalid' || lt?.verdict === 'unknown') {
 return {
-dot: soft ? 'dot--warn' : 'dot--err',
-word: `失败 · ${reasonWord(reason)}`,
-title: `${lt.error || '上游无响应'}${errType ? ` · ${errType}` : ''}${status ? ` · HTTP ${status}` : ''}${lt.at ? ` · ${fmtTime(lt.at)}` : ''}`,
+dot: lt.verdict === 'invalid' ? 'dot--err' : 'dot--warn',
+word: lt.verdict === 'invalid' ? reasonWord(lt.reason) : `无法确认 · ${reasonWord(lt.reason)}`,
+title: [lt.error || reasonWord(lt.reason), lt.status ? `HTTP ${lt.status}` : '', lt.at ? fmtTime(lt.at) : ''].filter(Boolean).join(' · '),
 };
 }
-if (k.last_ok === true) return { dot: 'dot--ok', word: `正常 · ${k.last_latency_ms || 0}ms`, title: '正常' };
-if (k.last_ok === false) return { dot: 'dot--err', word: `异常${k.last_status ? ` · ${k.last_status}` : ''}`, title: k.last_status ? `探活失败：${k.last_status}` : '探活失败' };
-return { dot: 'dot--warn', word: '就绪', title: '未测试' };
+return { dot: 'dot--warn', word: '未校验', title: '尚未校验凭据' };
 }
 function wireProviderDialog(pId, p, ctx) {
 const isVaultProv = ctx.isVaultProv;
@@ -3549,7 +3501,7 @@ clearSingleCooldown(cdBtn.dataset.cdTarget);
 });
 }
 clk(q(`#btn_batch_test_keys_${pId}`), (e) => {
-batchTestProviderKeys(pId, e.currentTarget);
+checkProviderKeys(pId, e.currentTarget);
 });
 const oauthBtn = q(`#btn_oauth_start_${pId}`);
 if (oauthBtn) {
@@ -3859,145 +3811,76 @@ providerDialogBackup = null;
 providerDialogSnapVal = '';
 closeDialog(dlg);
 }
-async function testKeyOnce(pId, k, keyLabel, quiet) {
-const payload = { provider: pId, key_id: k.id || '', key_label: keyLabel };
-const routeModel = firstRouteTargetModel(pId);
-if (routeModel) payload.model = routeModel;
+async function verifyOneKey(pId, k, keyLabel) {
 try {
-const res = await window.HOST.testKey(payload);
-if (!quiet) await refreshConfigVersion();
-return applyKeyLastTest(k, res);
+const res = await window.HOST.verifyKey({ provider: pId, key_id: k.id || '', key_label: keyLabel });
+if (res?.persisted && res.last_test) k.last_test = res.last_test;
+return res || { verdict: 'unknown' };
 } catch (err) {
-k.last_ok = false;
-return { ok: false, error: scrubUiText(err.message) };
+return { verdict: 'unknown', error: scrubUiText(err.message) };
 }
 }
-async function testOneKey(pId, k, keyLabel, btn) {
+async function checkProviderKey(pId, k, keyLabel, btn) {
 if (btn) {
 btn.disabled = true;
-btn.textContent = '测试中…';
+btn.textContent = '校验中…';
 }
-toast(`正在测试 Key [${keyLabel}]（真实推理）...`, 'info');
-const lt = await testKeyOnce(pId, k, keyLabel);
-toast(
-lt.ok
-? `Key [${keyLabel}] 可用 · ${lt.latency_ms}ms`
-: `Key [${keyLabel}] 测试失败: ${lt.status || 0} ${lt.reason || 'unknown'}${lt.err_type ? ` · ${lt.err_type}` : ''}`,
-lt.ok ? 'ok' : 'err'
-);
+const version = state.config?._version;
+const res = await verifyOneKey(pId, k, keyLabel);
+await syncVerificationVersion(version, Number(Boolean(res.persisted)));
+const prefix = `Key [${keyLabel}]`;
+if (res.verdict === 'valid') toast(`${prefix} 校验通过 · ${res.latency_ms}ms`, 'ok');
+else if (res.verdict === 'invalid') toast(`${prefix} 无效或已过期`, 'err');
+else toast(`${prefix} 无法确认 · ${res.reason ? reasonWord(res.reason) : (res.error || '校验未完成')}`, 'warn');
 renderProvidersList();
 }
-async function verifyOneKey(pId, p, k, keyLabel, quiet) {
-if (!quiet) toast(`正在校验 Key [${keyLabel}]...`, 'info');
-try {
-const res = await window.HOST.verifyKey({
-provider: pId,
-api_key: k.key,
-key: k.key,
-key_label: keyLabel,
-base_url: p.base_url || '',
-api_type: normalizeApiType(p.api_type),
-});
-syncVersionFromRes(res);
-const ok = res && (res.valid === true || (res.ok && res.valid !== false && res.latency_ms !== undefined));
-const lat = res?.latency_ms ?? res?.ms ?? 0;
-k.last_ok = Boolean(ok);
-k.last_latency_ms = lat;
-k.last_status = ok ? (res.status || 200) : (res?.status || 0);
-if (!quiet) {
-toast(ok ? `Key [${keyLabel}] 校验成功: 延迟 ${lat}ms` : `Key [${keyLabel}] 校验失败: ${res?.error || '无效凭据'}`, ok ? 'ok' : 'err');
-}
-} catch (e) {
-k.last_ok = false;
-if (!quiet) toast(`校验异常: ${e.message}`, 'err');
-}
-if (quiet) return;
-renderProvidersList();
-}
-async function batchTestProviderKeys(pId, btn) {
+async function checkProviderKeys(pId, btn) {
+if (isHubMode() || btn?.disabled) return;
 const keys = state.config?.providers?.[pId]?.api_keys || [];
 const total = keys.length;
 if (total === 0) {
 toast('这个供应商还没有 Key，先添加一把', 'warn');
 return;
 }
-const label = btn ? btn.textContent : '';
+const label = btn?.textContent;
 if (btn) {
-if (btn.disabled) return;
 btn.disabled = true;
-btn.textContent = `测试中 0/${total}…`;
+btn.textContent = `校验中 0/${total}…`;
 }
-let succ = 0;
+const version = state.config?._version;
+const counts = { valid: 0, invalid: 0, unknown: 0 };
+let next = 0;
 let done = 0;
-let aborted = '';
-const redrawKeyRows = () => {
-const tbody = $(`p_keys_tbody_${pId}`);
-if (!tbody || !tbody.isConnected) return;
-tbody.querySelectorAll('.krow').forEach((row) => {
-const idx = Number(row.dataset.keyIdx);
-const k = keys[idx];
-const cell = row.querySelector('.k-status-cell');
-if (!k || !cell) return;
-const cd = findKeyCooldown(pId, k, idx);
-cell.innerHTML = keyStatusCellHtml(k, cd.sec, cd.target);
-row.dataset.cdSec = String(cd.sec);
-row.dataset.cdTarget = cd.target || '';
-});
-};
-const CONCURRENCY = 3;
-let streakLimited = 0;
-const okCount = new Map();
-const runOne = async (i) => {
-if (aborted) return;
+let writes = 0;
+const worker = async () => {
+while (next < total) {
+const i = next++;
 const k = keys[i];
-const keyLabel = k.label || k.id || `key-${i}`;
-const lt = await testKeyOnce(pId, k, keyLabel, true);
-if (lt.ok) {
-succ++;
-streakLimited = 0;
-} else {
-const r = String(lt.reason || '');
-streakLimited = r === 'rate_limited' || r === 'quota_exhausted' ? streakLimited + 1 : 0;
-}
-okCount.set(i, Boolean(lt.ok));
+const res = await verifyOneKey(pId, k, k.label || k.id || `key-${i}`);
+if (res.verdict === 'valid') counts.valid++;
+else if (res.verdict === 'invalid') counts.invalid++;
+else counts.unknown++;
+if (res.persisted) writes++;
 done++;
-if (btn) {
-btn.textContent = aborted
-? `已停·收尾 ${done}/${total}…`
-: `测试中 ${done}/${total}…`;
+if (btn) btn.textContent = `校验中 ${done}/${total}…`;
+const cell = $(`p_keys_tbody_${pId}`)?.querySelector(`.krow[data-key-idx="${i}"] .k-status-cell`);
+if (cell) {
+const cd = findKeyCooldown(pId, k, i);
+cell.innerHTML = keyStatusCellHtml(k, cd.sec, cd.target);
 }
-redrawKeyRows();
-if (streakLimited >= 3 && !aborted) {
-aborted = '连续 3 把被限流或余额不足，已提前结束';
-if (btn) btn.textContent = `已停·收尾 ${done}/${total}…`;
 }
 };
 try {
-let next = 0;
-const worker = async () => {
-while (next < total && !aborted) {
-const i = next++;
-await runOne(i);
-}
-};
-await new Promise((r) => setTimeout(r, 30));
-await Promise.all(Array.from({ length: Math.min(CONCURRENCY, total) }, worker));
+await Promise.all(Array.from({ length: Math.min(3, total) }, worker));
 } finally {
-await refreshConfigVersion();
+await syncVerificationVersion(version, writes);
 if (btn) {
 btn.disabled = false;
 btn.textContent = label;
 }
 renderProvidersList();
 }
-const tested = okCount.size;
-if (tested === 0) {
-toast('没有测到任何 Key', 'warn');
-} else if (aborted) {
-toast(`${aborted}（测了 ${tested}/${total} 把，${succ} 把可用）`, 'warn');
-} else {
-toast(`逐把测试完成: ${succ}/${tested} 把 Key 可用`, succ === tested ? 'ok' : 'warn');
-}
+toast(`Key 校验完成 · ${counts.valid} 把通过，${counts.invalid} 把无效，${counts.unknown} 把无法确认`, counts.valid === total ? 'ok' : 'warn');
 }
 function renderTabList(tab) {
 if (tab === 'providers') renderProvidersList();
@@ -4259,15 +4142,13 @@ if (failCount > 0 && okCount === 0) return { word: '异常', dot: 'err' };
 if (busyCount > 0) return { word: `运行中 ${busyCount}${waitCount ? ` (排队 ${waitCount})` : ''}`, dot: (failCount > 0 || coolingCount > 0) ? 'warn' : 'ok' };
 if (failCount > 0 || coolingCount > 0) return { word: '部分异常', dot: 'warn' };
 if (okCount > 0) return { word: '正常', dot: 'ok' };
-return { word: '未测', dot: 'warn' };
+return { word: (p.api_keys || []).some((k) => k?.last_test?.verdict === 'unknown') ? '待确认' : '未校验', dot: 'warn' };
 }
 function providerProblemText(pId, p, keys, cooling) {
 if (!keys.length) return '还没有 Key，引用它的模型不会生效';
 for (const k of keys) {
-if (keyHealthFlag(k) === false) {
-const lt = k.last_test;
-const reason = lt && lt.reason ? reasonWord(lt.reason) : (k.last_status ? `探活失败 ${k.last_status}` : '测试失败');
-return `${k.label || k.id || 'Key'} · ${reason}`;
+if (k?.enabled !== false && keyHealthFlag(k) === false) {
+return `${k.label || k.id || 'Key'} · ${reasonWord(k.last_test.reason)}`;
 }
 }
 if (cooling) return `${cooling.label} 冷却中，${formatCooldown(cooling.sec)}后恢复`;
@@ -4301,8 +4182,8 @@ return `<span class="kdots">${parts.join('')}</span>`;
 }
 function providerView(pId, p) {
 const keys = p.api_keys || [];
-const okCount = keys.filter((k) => keyHealthFlag(k) === true).length;
-const failCount = keys.filter((k) => keyHealthFlag(k) === false).length;
+const okCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === true).length;
+const failCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === false).length;
 let cooling = null;
 let coolingCount = 0;
 keys.forEach((k, i) => {
@@ -4447,7 +4328,7 @@ const extra = isHubMode()
 ? `<span class="tabular">${v.keys.length} 把</span>`
 : (isOff || !v.keys.length
 ? `${keyHealthDotsHtml(v.pId, v.keys, !isOff)}<span class="tabular">${v.keys.length} 把</span>`
-: `${keyHealthDotsHtml(v.pId, v.keys, true)}<span class="tabular">${v.okCount}/${v.keys.length} 可用</span>`);
+: `${keyHealthDotsHtml(v.pId, v.keys, true)}<span class="tabular">${v.okCount}/${v.keys.length} 校验通过</span>`);
 return listRow({
 logo: { name: v.p.name || v.pId, off: isOff },
 off: isOff,
@@ -4500,7 +4381,7 @@ if (countEl) {
 countEl.textContent = allViews.length
 ? (isHubMode()
 ? `${allViews.length} 个 · ${gKeys} 把 Key`
-: `${allViews.length} 个 · ${gKeys} 把 Key · ${gOk} 把可用`)
+: `${allViews.length} 个 · ${gKeys} 把 Key · ${gOk} 把校验通过`)
 : '';
 }
 const views = allViews.filter((v) => {
@@ -4596,20 +4477,6 @@ if (!providers[id]) return id;
 }
 return `p-${generateRandomAlphaNum(12).toLowerCase()}`;
 }
-async function detectProviderProtocol(baseUrl, apiKey) {
-try {
-const res = isHubMode() ? null : await window.HOST.detectProvider({ base_url: baseUrl, api_key: apiKey });
-if (res && res.ok) {
-const protos = Array.isArray(res.protocols) ? res.protocols : (res.protocol ? [res.protocol] : []);
-const first = protos[0] || '';
-const mapped = first === 'openai' ? 'openai-completions'
-: first === 'anthropic' ? 'anthropic-messages'
-: first;
-if (['openai-completions', 'anthropic-messages', 'gemini', 'ocr'].includes(mapped)) return mapped;
-}
-} catch (_) {}
-return 'openai-completions';
-}
 function protoLabel(apiType) {
 const t = normalizeApiType(apiType);
 if (t === 'anthropic-messages') return 'Anthropic';
@@ -4676,7 +4543,7 @@ body.innerHTML = `
 <div class="search-box"><span class="search-ico">${window.uiIcon ? window.uiIcon('search') : ''}</span><input class="input search-input" id="addProvSearch" placeholder="搜索 ${Object.keys(PRESETS_META).length} 个预设" aria-label="搜索预设"></div><div class="tiles mt-2" id="addProvTiles"></div><div class="text-xs text-muted mt-2" id="addProvTilesEmpty" hidden>没有匹配的预设</div><div class="mt-3" id="newProvVaultGroup" hidden><div class="section-bar"><span class="form-label">选择中枢托管供应商（仅列出本地缺失的）</span></div><div class="probe-pills-wrap" id="newProvVaultPick"></div><span class="text-xs text-muted" id="newProvVaultHint"></span></div><div class="dlg-secline mt-3"><span id="addProvSectionTitle">自定义供应商</span><span class="text-xs text-muted" id="addProvPresetHint"></span></div><div class="form-grid mt-2">
 ${fg('名称', `<input class="input" id="newProvName" placeholder="例如 DeepSeek 官方">`)}
 ${fg('接口地址', `<input class="input input--code" id="newProvBaseUrl" placeholder="https://api.example.com/v1">`)}
-${fg('API Key', `<textarea class="textarea input--code privacy-mask" id="newProvApiKey" placeholder="粘贴一把或多把 Key，换行分隔；添加后会逐把测试"></textarea>`, 'newProvApiKeyGroup', 'form-group--full')}
+${fg('API Key', `<textarea class="textarea input--code privacy-mask" id="newProvApiKey" placeholder="粘贴一把或多把 Key，换行分隔"></textarea>`, 'newProvApiKeyGroup', 'form-group--full')}
 </div><div class="form-group mt-2${isHubMode() ? ' hidden' : ''}" id="addProvProbeGroup"${isHubMode() ? ' hidden' : ''}><label class="form-label form-label--check"><input type="checkbox" id="addProvProbeModels" checked><span>添加后从上游拉取模型列表，方便在模型页挑选</span></label></div><div class="form-group mt-2 hidden" id="curlPasteWrap" hidden><textarea class="textarea input--code" id="curlPasteInput" placeholder="粘贴 curl 命令，自动解析出接口地址与密钥"></textarea></div><input type="hidden" id="newProvSource" value="custom">
 `;
 const footLeft = $('addProviderFootLeft');
@@ -4687,7 +4554,7 @@ footLeft.innerHTML = `<span class="text-xs text-muted">也可以 <button type="b
 const footRight = $('addProviderFootRight');
 if (footRight) {
 footRight.innerHTML = `<button class="btn btn--ghost" id="btnCancelAddProvider" type="button">取消</button>`
-+ `<button class="btn btn--primary" id="btnConfirmAddProvider" type="button">添加并测试</button>`;
++ `<button class="btn btn--primary" id="btnConfirmAddProvider" type="button">${isHubMode() ? '添加' : '添加并校验'}</button>`;
 }
 state.addProvPresetId = 'custom';
 renderAddProvTiles();
@@ -4779,9 +4646,10 @@ if (matchedMeta) resolvedPresetId = matchedMeta.preset_id || matchedMeta.id || '
 const id = resolvedPresetId || autoProviderId(name);
 const existing = (state.config && state.config.providers) || {};
 if (existing[id]) return toast(`供应商 ID「${id}」已存在，请换一个名称或预设`, 'warn');
-const apiType = matchedMeta && matchedMeta.api_type
+const apiType = matchedMeta?.api_type
 ? normalizeApiType(matchedMeta.api_type)
-: await detectProviderProtocol(baseUrl, apiKey);
+: (/(^|[./])anthropic([./:]|$)/i.test(baseUrl) || apiKey.startsWith('sk-ant-') ? 'anthropic-messages' : 'openai-completions');
+const listModels = $('addProvProbeModels')?.checked && !isHubMode();
 state.config = state.config || { providers: {}, agent_models: {} };
 state.config.providers = state.config.providers || {};
 const defOrigin = isHubMode() ? 'vault' : 'local';
@@ -4807,10 +4675,10 @@ state.creatingProvider = false;
 closeDialog($('addProviderDialog'));
 state.activeEditorKey = `p_${id}`;
 renderProvidersList();
-await batchTestProviderKeys(id, null);
-if ($('addProvProbeModels')?.checked && !isHubMode() && window.HOST.probeModels) {
+await checkProviderKeys(id, null);
+if (listModels) {
 try {
-const probe = await window.HOST.probeModels({ base_url: baseUrl, api_key: apiKey });
+const probe = await window.HOST.probeModels({ provider: id });
 if (probe && (probe.ok || probe.count)) {
 state.probedModelsByProvider[id] = probe.models || [];
 toast(`已拉取 ${probe.count || probe.models?.length || 0} 个上游模型，可在模型页挑选`, 'ok');
@@ -5738,8 +5606,8 @@ const pool = usable.length ? usable : keys.filter((k) => candCooldownSec(pId, k.
 const src = pool.length ? pool : keys;
 return src.reduce((bestK, k) => {
 if (!bestK) return k;
-const a = Number(k.last_test?.latency_ms) || Infinity;
-const b = Number(bestK.last_test?.latency_ms) || Infinity;
+const a = (keyHealthFlag(k) === true ? Number(k.last_test.latency_ms) : Infinity);
+const b = (keyHealthFlag(bestK) === true ? Number(bestK.last_test.latency_ms) : Infinity);
 return a < b ? k : bestK;
 }, null);
 }
@@ -5769,26 +5637,25 @@ return `<div class="col-full"><label class="form-label--check"><input type="chec
 function dotWord(dot, word, title) {
 return `<span class="fields"${title ? ` title="${eh(title)}"` : ''}><span class="dot dot--${dot}"></span><span class="text-xs text-muted">${eh(word)}</span></span>`;
 }
+const candidateTests = new WeakMap();
 function candStatusHtml(c) {
+const test = candidateTests.get(c);
+const keyLabel = String(c.key_label || '');
+if (test && test.provider === c.provider && test.keyLabel === keyLabel && test.model === edUpstreamOf(c)) {
+const res = test.res;
+if (res.valid) return dotWord('ok', `通过 · ${res.latency_ms}ms`, String(res.reply_text || '').trim() || '上游返回成功');
+return dotWord('err', `失败${res.status ? ` · ${res.status}` : ''}`, res.error || res.reason || '上游无响应');
+}
 const pId = String(c.provider || '');
 const prov = state.config?.providers?.[pId];
 if (!prov) return '<span class="text-xs text-muted">供应商不存在</span>';
-const keyLabel = String(c.key_label || '');
 const keys = (prov.api_keys || []).filter((k) => k && (k.label || k.id));
 const k = keyLabel ? keys.find((x) => (x.label || x.id) === keyLabel) || null : pickBestKeyFor(pId, prov);
 if (!k) return '<span class="text-xs text-muted">无可用 Key</span>';
 const cd = candCooldownSec(pId, k.label || k.id || '');
 if (cd > 0) return dotWord('warn', `冷却 ${formatCooldown(cd)}`, '候选绑定 Key 正在冷却');
-const lt = k.last_test;
-if (lt && typeof lt === 'object') {
-const when = fmtTime(lt.at);
-const at = `${when ? `${when}测试 · ` : ''}`;
-if (lt.ok) return dotWord('ok', `可用 · ${Number(lt.latency_ms) || 0}ms`, `${at}${String(lt.reply_text || '').trim() || '上游返回 200'}`);
-return dotWord('err', `失败${Number(lt.status) ? ` · ${lt.status}` : ''}`, `${at}${String(lt.error || '上游无响应')}`);
-}
-if (keyHealthFlag(k) === true) return dotWord('ok', '正常');
-if (keyHealthFlag(k) === false) return dotWord('err', '异常');
-return dotWord('warn', '未测');
+if (keyHealthFlag(k) === false) return dotWord('err', 'Key 无效');
+return dotWord('warn', '未测试');
 }
 function keyOptsList(c) {
 const prov = state.config?.providers?.[c.provider] || {};
@@ -5906,22 +5773,17 @@ out.innerHTML = `<div class="gw-test-meta">${eh(bits.join(' · '))}</div>`
 + (errText ? `<div class="gw-test-error">${eh(errText)}</div>` : '');
 }
 }
-async function testOnce({ provider, keyLabel, model }) {
-const started = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+async function testOnce({ provider, keyLabel, model, candidate }) {
+const started = performance.now();
 const res = await window.HOST.testKey({
 provider,
-key_label: String(keyLabel || ''),
-model: String(model || '').trim(),
+key_label: keyLabel,
+model,
 });
-const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - started);
-await refreshConfigVersion();
-const provKeys = state.config?.providers?.[provider]?.api_keys || [];
-const verdictKey = provKeys.find((k) => k && (k.label || k.id) === (keyLabel || res?.key_label))
-|| (keyLabel ? null : pickBestKeyFor(provider, state.config?.providers?.[provider] || {}));
-if (verdictKey) applyKeyLastTest(verdictKey, res);
-return { res, ms };
+if (candidate && res) candidateTests.set(candidate, { provider, keyLabel, model, res });
+return { res, ms: Math.round(performance.now() - started) };
 }
-async function testWithUi({ btn, saveBtnId, outId, provider, keyLabel, model }) {
+async function testWithUi({ btn, saveBtnId, outId, provider, keyLabel, model, candidate }) {
 const out = $(outId);
 const saveBtn = $(saveBtnId);
 if (saveBtn) saveBtn.disabled = true;
@@ -5932,7 +5794,7 @@ btn.textContent = '测试中…';
 }
 busyTest(out, `正在用 ${providerNameOf(provider)}${keyLabel ? ` / ${keyLabel}` : ''} 请求 ${model} …`);
 try {
-const { res, ms } = await testOnce({ provider, keyLabel, model });
+const { res, ms } = await testOnce({ provider, keyLabel, model, candidate });
 if (out && out.isConnected) paintTest(out, res, ms, provider, keyLabel, model);
 return res;
 } catch (err) {
@@ -6806,6 +6668,7 @@ outId: 'me_test_out',
 provider: c.provider,
 keyLabel: String(c.key_label || ''),
 model: edUpstreamOf(c),
+candidate: c,
 });
 if (res) {
 const cell = $(`me_cand_st_${i}`);
@@ -6838,7 +6701,7 @@ if (!c || !c.provider) continue;
 btn.textContent = `测试中 ${i + 1}/${cands.length}`;
 busyTest(out, `[${i + 1}/${cands.length}] 正在测试 ${providerNameOf(c.provider)} / ${edUpstreamOf(c)} …`);
 try {
-const { res } = await testOnce({ provider: c.provider, keyLabel: String(c.key_label || ''), model: edUpstreamOf(c) });
+const { res } = await testOnce({ provider: c.provider, keyLabel: String(c.key_label || ''), model: edUpstreamOf(c), candidate: c });
 if (res && res.valid === true) okCount++;
 } catch (err) {
 toast(`来源 ${c.provider} 测试异常: ${scrubUiText(err?.message || String(err))}`, 'err');
@@ -8079,7 +7942,10 @@ if (edit.removeKey && edit.removeKey !== edit.key) delete section[edit.removeKey
 if (bag === 'providers' && serverProv?.api_keys && edit.value?.api_keys) {
 for (const sk of serverProv.api_keys) {
 const mine = sk?.last_test && edit.value.api_keys.find((k) => k && (k.label || k.id) === (sk.label || sk.id));
-if (mine && !mine.last_test) mine.last_test = sk.last_test;
+if (mine && sk.last_test.verdict &&
+(!mine.last_test?.verdict || Date.parse(sk.last_test.at) > Date.parse(mine.last_test.at))) {
+mine.last_test = sk.last_test;
+}
 }
 }
 cfg[bag] = section;
