@@ -1000,6 +1000,10 @@ button.row {
 }
 
 /* Full 概览 · 错误日志与逐次尝试 */
+.overview-traffic { min-width: var(--overview-log-min); }
+.overview-traffic td { overflow-wrap: anywhere; }
+.overview-traffic th,
+.overview-traffic td.tabular { white-space: nowrap; }
 .reqlog-row { cursor: pointer; }
 .overview-errors { min-width: var(--overview-log-min); table-layout: fixed; }
 .overview-errors th,

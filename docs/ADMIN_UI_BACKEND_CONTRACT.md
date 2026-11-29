@@ -312,6 +312,11 @@
 
 **`RequestTrace.source`**：`"client"` 表示真实客户端流量（**空串等价于 client**），`"probe"` 表示控制台自己发起的探测/测试请求。
 
+**Full 最近请求和模型活动**（均需管理员认证）：
+
+- `GET /api/admin/recent-requests?limit=50&snapshot=1` 读取已写入账本末尾的最多 50 条客户端请求，返回 `{ok, requests, source, truncated}`。`requests` 由旧到新，包含请求模型 `req`、实际模型 `served`、供应商 `provider`、输入和输出 Token `in/out`、总耗时 `ms`、流式首字和输出耗时 `ttft_ms/flow_ms`、最终 `status`。快照读允许等待下一次后台写入。原接口的 `failed=1` 保留失败和重试筛选。
+- `GET /api/admin/model-activity` 返回 `{ok, last_requested_at}`。映射按配置中的对外模型名索引，值为保留账本里最后一条客户端请求的 Unix 秒数，包括失败请求。无记录的模型省略。
+
 **落盘**：`usage.jsonl` 的 `try_failed[]`（`TryFailure`）逐条携带失败 Key 的 `provider` / `key_id` / `status` / `reason` / `err_type` / `err` / `rid`；**成功请求只要中途用过故障转移，其失败尝试同样记录**，便于按 (provider, key, reason) 做聚合。
 
 **app.log**：最终失败（返回非 nil error）或存在任意失败尝试时，写恰好一行（已整体脱敏）：

@@ -149,14 +149,15 @@ const (
 
 // Manager coordinates trace buffer and usage ledger, implementing types.ObservabilitySink.
 type Manager struct {
-	role        types.Role
-	traceBuffer *TraceBuffer
-	mu          sync.Mutex
-	ledgerPath  string
-	ledgerFile  *os.File
-	ledgerSize  int64
-	ledgerLimit atomic.Int64
-	memRecords  []UsageRecord // For lite mode or fast queries
+	role          types.Role
+	traceBuffer   *TraceBuffer
+	mu            sync.Mutex
+	ledgerPath    string
+	ledgerFile    *os.File
+	ledgerSize    int64
+	ledgerLimit   atomic.Int64
+	memRecords    []UsageRecord // For lite mode or fast queries
+	modelActivity modelActivityIndex
 
 	// Async non-blocking ledger writer
 	recordChan chan UsageRecord
@@ -1417,7 +1418,15 @@ func (m *Manager) RecentRequestsReplay(limit int, onlyFailedOrRetried bool) ([]U
 	// Flush buffered appends first so "recent" includes everything already
 	// recorded, not just what the 500 ms ticker has written.
 	_ = m.Flush()
+	return m.RecentRequestsSnapshot(limit, onlyFailedOrRetried)
+}
 
+// RecentRequestsSnapshot reads the current published ledger without requesting
+// a synchronous flush from the background writer.
+func (m *Manager) RecentRequestsSnapshot(limit int, onlyFailedOrRetried bool) ([]UsageRecord, string, bool) {
+	if m == nil || limit <= 0 {
+		return nil, "memory", true
+	}
 	if m.ledgerPath == "" {
 		recs := m.memoryTail(limit, onlyFailedOrRetried)
 		return recs, "memory", len(recs) < limit

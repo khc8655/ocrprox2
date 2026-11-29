@@ -378,8 +378,13 @@
     // Ledger-backed request history (usage.jsonl), so it survives a restart —
     // unlike /api/admin/traces, which only sees the in-memory ring. `failed`
     // narrows to the failed/retried rows server-side.
-    async getRecentRequests(limit = 50, failed = false) {
-      const res = await HOST.request(`/api/admin/recent-requests?limit=${limit}${failed ? '&failed=1' : ''}`);
+    async getRecentRequests(limit = 50, failed = false, snapshot = false) {
+      const res = await HOST.request(`/api/admin/recent-requests?limit=${limit}${failed ? '&failed=1' : ''}${snapshot ? '&snapshot=1' : ''}`);
+      return res.json();
+    },
+
+    async getModelActivity() {
+      const res = await HOST.request('/api/admin/model-activity');
       return res.json();
     },
 

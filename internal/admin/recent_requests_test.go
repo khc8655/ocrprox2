@@ -82,6 +82,46 @@ func TestRecentRequestsEndpoint_RequiresAuth(t *testing.T) {
 	}
 }
 
+func TestModelActivityEndpointOnlyReturnsConfiguredClientAliases(t *testing.T) {
+	mgr, err := obs.NewManager(types.RoleFull, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	mgr.RecordRequest(types.RequestTrace{ReqModel: "alias", ServedModel: "upstream", Timestamp: now, Status: 200})
+	mgr.RecordRequest(types.RequestTrace{ReqModel: "alias", Timestamp: now + 1, Status: 429})
+	mgr.RecordRequest(types.RequestTrace{ReqModel: "alias", Timestamp: now + 2, Source: "probe"})
+	mgr.RecordRequest(types.RequestTrace{ReqModel: "upstream", Timestamp: now + 3, Status: 200})
+	srv, mux := newRecentRequestsServer(t, mgr)
+	_, err = srv.localSrc.SaveConfig(&types.ProxyConfig{
+		Version: 1, AgentModels: map[string]*types.AgentModelRoute{"alias": {Enabled: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest("GET", "/api/admin/model-activity", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d", rec.Code)
+	}
+	req = httptest.NewRequest("GET", "/api/admin/model-activity", nil)
+	req.Header.Set("Authorization", "Bearer admin-pass")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	var payload struct {
+		OK     bool             `json:"ok"`
+		Latest map[string]int64 `json:"last_requested_at"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || !payload.OK || len(payload.Latest) != 1 || payload.Latest["alias"] != now+1 {
+		t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestRecentRequestsEndpoint_ReturnsLast50FromLedger(t *testing.T) {
 	obsMgr, err := obs.NewManager(types.RoleFull, t.TempDir())
 	if err != nil {

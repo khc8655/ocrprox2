@@ -1281,6 +1281,8 @@
       renderAccessView();
     }
 
+    if (tab === 'models' && window.HOST.capabilities.usageAndTraces) refreshModelActivity();
+
     if (tab === 'settings' && !isHubMode() && window.HOST.getToken()) refreshCooldowns();
 
     if (tab === 'providers' && window.HOST.getToken()) refreshProviderUsage();

@@ -58,6 +58,8 @@ var FullOnlyRoutes = map[string]bool{
 	"DELETE /api/admin/traces":         true,
 	"/api/admin/recent-requests":       true,
 	"GET /api/admin/recent-requests":   true,
+	"/api/admin/model-activity":        true,
+	"GET /api/admin/model-activity":    true,
 	"/api/lanes":                       true,
 	"GET /api/lanes":                   true,
 	"/api/admin/lanes":                 true,

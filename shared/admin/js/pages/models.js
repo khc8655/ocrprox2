@@ -670,6 +670,35 @@
 
   // ============ 模型列表（v2 §7.12.1：一行 = 名称 + 首选来源 + 状态 + 来源数） ============
 
+  let modelLastRequests = null;
+  let modelActivityPending = false;
+
+  function renderModelActivity() {
+    $('modelsList')?.querySelectorAll('[data-model-activity]').forEach((note) => {
+      const timestamp = Object.hasOwn(modelLastRequests || {}, note.dataset.modelActivity)
+        ? Number(modelLastRequests[note.dataset.modelActivity]) : 0;
+      note.textContent = timestamp > 0 ? `最近请求 ${fmtTime(timestamp)}`
+        : modelLastRequests ? '最近请求暂无记录' : '';
+      note.title = timestamp > 0 ? new Date(timestamp * 1000).toLocaleString() : '';
+    });
+  }
+
+  async function refreshModelActivity() {
+    if (modelActivityPending || !window.HOST.getToken()) return;
+    modelActivityPending = true;
+    try {
+      const res = await window.HOST.getModelActivity();
+      if (res?.ok && res.last_requested_at) {
+        modelLastRequests = res.last_requested_at;
+        renderModelActivity();
+      }
+    } catch (_) {
+      // Keep the available snapshot when the activity request fails.
+    } finally {
+      modelActivityPending = false;
+    }
+  }
+
   function renderModelsList() {
     const container = $('modelsList');
     if (!container) return;
@@ -734,7 +763,7 @@
         const row = listRow({
           title: `<span>${eh(mName)}</span>`,
           sub,
-          note: isHubMode() ? '' : `<div class="fields protocol-pills">${modelProtocolStatus(modelProtocols(m))}</div>`,
+          note: isHubMode() ? '' : `<div class="fields protocol-pills">${modelProtocolStatus(modelProtocols(m))}<span class="text-xs text-muted" data-model-activity="${eh(mName)}"></span></div>`,
           status: { dot: st.dot, label: st.word },
           count: `${cands.length} 个来源`,
           onOpen: () => openModelEditDialog(mName),
@@ -742,6 +771,7 @@
         group.appendChild(row);
       }
     }
+    renderModelActivity();
   }
 
   // 保存 / 删除成功后：列表滚到那一行并短暂高亮（借 .expanded 的悬停底色）。

@@ -167,8 +167,81 @@
     container.appendChild(wrap);
   }
 
-  async function loadActivityData() {
+  function requestDuration(value) {
+    const ms = Number(value);
+    if (!Number.isFinite(ms) || ms < 0) return '—';
+    return ms >= 1000 ? `${(ms / 1000).toFixed(1)} 秒` : `${ms} ms`;
+  }
+
+  function requestSpeed(rec) {
+    const out = Number(rec.out);
+    const ttft = Number(rec.ttft_ms);
+    const flow = Number(rec.flow_ms) || (ttft > 0 ? Number(rec.ms) - ttft : 0);
+    return rec.stream && Number.isFinite(out) && out > 0 && flow >= 20
+      ? `${Math.round(out * 1000 / flow).toLocaleString()} token/秒` : '—';
+  }
+
+  function renderRecentTraffic(records) {
+    const container = $('recentTrafficList');
+    if (!records.length) {
+      container.replaceChildren(listRow({ title: '暂无客户端请求', cls: 'text-muted' }));
+      return;
+    }
+    const wrap = ce('div');
+    wrap.className = 'table-wrap';
+    const table = ce('table');
+    table.className = 'data-table overview-traffic';
+    table.innerHTML = '<thead><tr><th>时间</th><th>请求模型</th><th>实际模型 / 供应商</th><th class="r">输入 Token</th><th class="r">输出 Token</th><th class="r">首字耗时</th><th class="r">总耗时</th><th class="r" title="仅显示有可靠输出计时的流式请求">速度</th><th>状态</th></tr></thead>';
+    const body = table.createTBody();
+    for (const rec of records.slice().reverse()) {
+      const row = body.insertRow();
+      const date = new Date(Number(rec.t) * 1000);
+      const status = Number(rec.status) || 0;
+      const failed = isFailedRequest(rec);
+      const statusWord = status ? String(status) : '无响应';
+      const statusHtml = dotWord(failed ? 'err' : 'ok', statusWord);
+      const withDetail = failed || Boolean(rec.try_failed?.length);
+      const provider = rec.provider || rec.try_failed?.at(-1)?.provider;
+      row.innerHTML = `<td class="tabular text-muted" title="${eh(date.toLocaleString())}">${eh(date.toLocaleTimeString())}</td>
+        <td>${eh(rec.req || '—')}</td>
+        <td>${eh(rec.served || '—')}${provider ? `<div class="text-xs text-muted">${eh(providerNameOf(provider))}</div>` : ''}</td>
+        <td class="r tabular">${(Number(rec.in) || 0).toLocaleString()}</td>
+        <td class="r tabular">${(Number(rec.out) || 0).toLocaleString()}</td>
+        <td class="r tabular">${rec.stream && rec.ttft_ms > 0 ? requestDuration(rec.ttft_ms) : '—'}</td>
+        <td class="r tabular">${requestDuration(rec.ms)}</td>
+        <td class="r tabular">${requestSpeed(rec)}</td>
+        <td>${withDetail ? `<button type="button" class="overview-error-button" aria-label="查看 ${eh(rec.req || '请求')} 的失败尝试">${statusHtml}</button>` : statusHtml}</td>`;
+      const button = row.querySelector('button');
+      clk(button, () => showRequestError(rec, button));
+    }
+    wrap.appendChild(table);
+    container.replaceChildren(wrap);
+  }
+
+  async function loadRecentTraffic() {
+    const button = $('btnRefreshRecentTraffic');
+    const container = $('recentTrafficList');
+    if (button.disabled || !window.HOST.getToken()) return;
+    button.disabled = true;
+    container.setAttribute('aria-busy', 'true');
+    if (!container.firstChild) {
+      container.appendChild(listRow({ title: '正在加载最近请求…', cls: 'text-muted' }));
+    }
+    try {
+      const res = await window.HOST.getRecentRequests(50, false, true);
+      if (!res?.ok) throw new Error('recent requests unavailable');
+      renderRecentTraffic(res.requests || []);
+    } catch (_) {
+      container.replaceChildren(listRow({ title: '最近请求加载失败，请刷新重试', cls: 'text-muted' }));
+    } finally {
+      button.disabled = false;
+      container.removeAttribute('aria-busy');
+    }
+  }
+
+  async function loadActivityData({ refreshRecent = true } = {}) {
     if (!window.HOST.getToken()) return;
+    if (refreshRecent) loadRecentTraffic();
     const loadID = ++overviewLoadID;
     const period = state.currentPeriod;
     const start = usagePeriodStart(period);

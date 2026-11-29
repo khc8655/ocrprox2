@@ -259,6 +259,33 @@
         "providers": "provider ID → usage summary; optional last_success_date (YYYY-MM-DD in the requested timezone and period)"
       }
     },
+    "model_activity": {
+      "method": "GET",
+      "path": "/api/admin/model-activity",
+      "auth": "ADMIN_PASSWORD",
+      "roles": ["full"],
+      "response": {
+        "ok": true,
+        "last_requested_at": "configured request model name → Unix seconds of the latest recorded client request in the retained ledger"
+      }
+    },
+    "recent_requests": {
+      "method": "GET",
+      "path": "/api/admin/recent-requests",
+      "auth": "ADMIN_PASSWORD",
+      "roles": ["full"],
+      "params": {
+        "limit": "1–200, default 50",
+        "failed": "1 to include only failures or retries",
+        "snapshot": "1 to read the published ledger without forcing a flush"
+      },
+      "response": {
+        "ok": true,
+        "requests": "oldest-first UsageRecord array with request and served models, token counts, timing and status",
+        "source": "ledger | memory",
+        "truncated": "true when fewer than limit rows are available"
+      }
+    },
     "traces": {
       "method": "GET",
       "path": "/api/admin/traces",

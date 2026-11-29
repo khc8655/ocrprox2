@@ -425,9 +425,10 @@
           option.classList.toggle('on', option === btn);
           option.setAttribute('aria-pressed', String(option === btn));
         });
-        loadActivityData();
+        loadActivityData({ refreshRecent: false });
       });
     });
+    clk($('btnRefreshRecentTraffic'), loadRecentTraffic);
     clk($('btnClearErrors'), clearOverviewErrors);
     for (const id of ['btnCloseRequestError', 'btnDoneRequestError']) {
       clk($(id), () => closeDialogById('requestErrorDialog'));

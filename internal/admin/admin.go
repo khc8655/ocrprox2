@@ -227,6 +227,7 @@ func (s *Server) RegisterRoutes(r any) {
 	register("GET /api/admin/traces", s.handleTraces)
 	register("DELETE /api/admin/traces", s.handleTraces)
 	register("GET /api/admin/recent-requests", s.handleRecentRequests)
+	register("GET /api/admin/model-activity", s.handleModelActivity)
 	register("GET /api/admin/cooldowns", s.handleCooldowns)
 	register("DELETE /api/admin/cooldowns", s.handleCooldowns)
 	register("GET /api/lanes", s.handleLanes)

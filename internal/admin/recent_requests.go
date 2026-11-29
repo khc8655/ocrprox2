@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/khc8655/llmproxy2/internal/obs"
+	"github.com/khc8655/llmproxy2/internal/types"
 )
 
 const (
@@ -20,6 +21,10 @@ const (
 // untouched; those have no per-request history and get an empty replay.
 type recentRequestsProvider interface {
 	RecentRequestsReplay(limit int, onlyFailedOrRetried bool) ([]obs.UsageRecord, string, bool)
+}
+
+type recentRequestsSnapshotProvider interface {
+	RecentRequestsSnapshot(limit int, onlyFailedOrRetried bool) ([]obs.UsageRecord, string, bool)
 }
 
 // handleRecentRequests serves GET /api/admin/recent-requests?limit=50&failed=1.
@@ -52,7 +57,11 @@ func (s *Server) handleRecentRequests(w http.ResponseWriter, r *http.Request) {
 	var requests []obs.UsageRecord
 	source := "memory"
 	truncated := true
-	if p, ok := s.obsSink.(recentRequestsProvider); ok {
+	if r.URL.Query().Get("snapshot") == "1" {
+		if p, ok := s.obsSink.(recentRequestsSnapshotProvider); ok {
+			requests, source, truncated = p.RecentRequestsSnapshot(limit, onlyFailed)
+		}
+	} else if p, ok := s.obsSink.(recentRequestsProvider); ok {
 		requests, source, truncated = p.RecentRequestsReplay(limit, onlyFailed)
 	}
 	if requests == nil {
@@ -60,10 +69,29 @@ func (s *Server) handleRecentRequests(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":        true,
 		"requests":  requests,
 		"source":    source,
 		"truncated": truncated,
 	})
+}
+
+func (s *Server) handleModelActivity(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	latest := map[string]int64{}
+	type reader interface {
+		LastModelRequests(map[string]*types.AgentModelRoute) map[string]int64
+	}
+	if p, ok := s.obsSink.(reader); ok && s.localSrc != nil {
+		if snap, err := s.localSrc.Current(r.Context(), false); err == nil && snap != nil && snap.Config != nil {
+			latest = p.LastModelRequests(snap.Config.AgentModels)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "last_requested_at": latest})
 }
