@@ -767,7 +767,7 @@ HTTP `400`。校验在写盘前、Kernel Guard 之前完成，配置不被改动
 ## 八、 前端单文件构建预算与门禁规范
 
 - 前端控制台源码统一位于 `shared/admin/`，通过 `node shared/admin/build.mjs` 构建为内嵌单一单页 HTML（输出至 `shared/admin/dist/index.html` 与 `internal/admin/assets/index.html`）。
-- 打包体积硬门禁：**`≤ 400 KiB`（`409,600 bytes`）**（执行 G4 门禁校验与 T1 合同测试）。2026-11-29 把注释剥离从「全局正则」改成「按行判定」：原实现会把字符串里的 `/*`（如 `js/pages/*`、`/v1/*`）当成块注释起点，两处出现在不同文件时会把中间整段代码删掉（`init`、`registerDialog` 曾因此在产物里消失）。修复后体积不变（约 393 KB）。（沿革：2026-11-22 由 240 KB 重标 320 KiB；2026-11-26 重标 384 KiB；2026-11-29 重标 400 KiB——供应商卡片网格 + 使用数据 + 设置分节，实测 394,238。）
+- 打包体积：**不是平台限制，只保留 1.5 MiB 的异常内联兜底**（G4 与 T1 只做 sanity 检查）。控制台是静态资产（`admin/index.html`），不进边缘脚本；一代在同一个平台跑 648 KB 边缘 JS 也没事，所以过去那个 384 KiB「硬门禁」测的并不是真实上限，为了守它删注释、压 CSS 是白费。同轮把注释剥离从「全局正则」改成「按行判定」：原实现会把字符串里的 `/*`（如 `js/pages/*`、`/v1/*`）当块注释起点，两处配对后删掉中间整段代码（`init`、`registerDialog`、`mountSettingRows` 都曾这样消失）。（沿革：2026-11-22 240 KB → 320 KiB；2026-11-26 → 384 KiB；2026-11-29 取消硬限，改 sanity 兜底。）
 - 零内联样式（严禁 `style="` 与 `.style.xxx`）、零 Drawer 抽屉（全部行内展开 `.editor`）、零彩色左边框条、原生 `[hidden]` 显隐控制。
 - **流程纪律**：任何对 `shared/admin/` 源码（`admin.html` / `js/*` / `css/*`）的改动，必须当场跑 `npm run test:admin`（含全部体积/样式门禁并再生成 dist、`internal/admin/assets`、`admin/index.html` 与 `edge-functions/_hub` 同步产物）；只跑 `verify:release` 之类的下游产物校验不算数——下游校验看到的是上一次构建的陈旧产物，门禁失败会被静默漏掉。
 
