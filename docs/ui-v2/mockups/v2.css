@@ -424,3 +424,25 @@ details.fold{margin-top:4px}
 .btn.txt.danger{color:var(--err-fg)}
 .dh b{display:inline-flex;align-items:center}.dh b .av{flex:none}
 .srow3{grid-template-columns:44px 96px minmax(0,1fr) 104px 72px 88px 28px}
+/* 路由（v2.5） */
+.stgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.stc{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface);cursor:pointer}
+.stc b{display:block;font-size:13px;font-weight:500}.stc span:not(.rd){display:block;font-size:12px;color:var(--muted);margin-top:2px;line-height:1.4}
+.stc .rd{flex:none;width:14px;height:14px;border-radius:50%;border:1.5px solid #c4c4cc;margin-top:2px}
+.stc.on{border-color:var(--accent);background:var(--accent-soft)}.stc.on .rd{border:4px solid var(--accent)}
+.rrow{display:grid;gap:10px;align-items:center;padding:8px 14px;border-top:1px solid var(--line-2);font-size:13px}
+.rrow:first-child{border-top:0}.rrow.hd{font-size:12px;color:var(--muted);padding:6px 14px}
+.rrow.c8{grid-template-columns:34px 84px minmax(0,1fr) 104px 120px 64px 80px 24px}
+.rrow>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wt{display:flex;align-items:center;gap:6px}.wt input{width:36px;height:26px;padding:0 6px;text-align:center}
+.wt i{flex:1;height:4px;background:var(--line-2);border-radius:2px;overflow:hidden}.wt i b{display:block;height:100%;background:var(--accent)}
+.wt em{font-style:normal;font-size:11px;color:var(--muted);width:28px;text-align:right}
+.ordc{display:flex;align-items:center;gap:6px}.ordc b{font-weight:400;font-size:12px;color:var(--fg-2)}.ordc b.pri{color:var(--accent);font-weight:500}
+.rrow:has(.ordc){grid-template-columns:72px 34px 84px minmax(0,1fr) 104px 64px 88px 24px}
+.rtag{font-size:12px;font-weight:400;color:var(--fg-2);background:var(--seg-track);border-radius:5px;padding:1px 7px;margin-left:10px}
+.rtag.g{color:var(--muted);background:transparent;border:1px solid var(--line);margin-left:6px}
+.merge{margin-top:6px;font-size:12px;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:6px 10px}
+.rrow.wg{grid-template-columns:34px 80px minmax(0,1fr) 96px 116px 60px 80px 28px}
+.rrow.fo{grid-template-columns:66px 34px 80px minmax(0,1fr) 96px 60px 80px 28px}
+.rrow .more{padding:0 4px}
+.rrow.fo,.rrow.fo:has(.ordc){grid-template-columns:66px 34px 80px minmax(0,1fr) 96px 60px 80px 28px}
