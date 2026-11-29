@@ -30,10 +30,26 @@
     return ((num / den) * 100).toFixed(1) + '%';
   }
 
+  // 冷却 target → 人话。内部形状是 p:<provider>:k:<key>:m:<model>（Key 级）或
+  // p:<provider>:m:<model>（模型级）。认不出的形状原样返回，别把信息弄丢。
+  function cooldownTargetLabel(entry) {
+    const raw = String(entry?.target || '');
+    const provider = String(entry?.provider || '').trim();
+    const keyID = String(entry?.key_id || '').trim();
+    const model = String(entry?.model || '').trim();
+    if (provider || keyID || model) {
+      const head = [provider, keyID].filter(Boolean).join(' / ');
+      return [head, model].filter(Boolean).join(' · ') || raw;
+    }
+    const m = /^p:([^:]+)(?::k:([^:]+))?(?::m:(.+))?$/.exec(raw);
+    if (!m) return raw;
+    const head = [m[1], m[2]].filter(Boolean).join(' / ');
+    return [head, m[3]].filter(Boolean).join(' · ');
+  }
+
   function setText(id, val) {
     const el = document.getElementById(id);
-    if (el) el.textContent = val;
-  }
+    if (el) el.textContent = val;  }
 
   // Guard non-stream / ultra-short flow TPS calculation so (total_ms - ttft_ms < 20)
   // uses total_ms instead of a 1ms denominator.
@@ -183,8 +199,11 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn btn--sm btn--danger tabular';
-        btn.title = `点击解除冷却 (${entry.reason || 'cooldown'})`;
-        btn.textContent = `${entry.target} (${entry.remaining_sec || 0}s) · 解除`;
+        btn.title = `点击解除冷却 (${entry.reason || 'cooldown'}) · ${entry.target}`;
+        // 内部 target 形如 p:<provider>:k:<key>:m:<model>，直接铺到按钮上就是
+        // 「p:sensenova:k:小号:m:sensenova-6.8-flash (8s)」，操作者看不懂。
+        // 这里转成「供应商 / Key · 模型」；认不出的形状退回原串，别把信息弄丢。
+        btn.textContent = `${cooldownTargetLabel(entry)} (${entry.remaining_sec || 0}s) · 解除`;
         btn.addEventListener('click', () => {
           if (typeof onClearCooldown === 'function') {
             onClearCooldown(entry.target);

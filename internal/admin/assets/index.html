@@ -63,10 +63,23 @@ function fmtPct(num, den) {
 if (!den || den <= 0) return '0.0%';
 return ((num / den) * 100).toFixed(1) + '%';
 }
+function cooldownTargetLabel(entry) {
+const raw = String(entry?.target || '');
+const provider = String(entry?.provider || '').trim();
+const keyID = String(entry?.key_id || '').trim();
+const model = String(entry?.model || '').trim();
+if (provider || keyID || model) {
+const head = [provider, keyID].filter(Boolean).join(' / ');
+return [head, model].filter(Boolean).join(' · ') || raw;
+}
+const m = /^p:([^:]+)(?::k:([^:]+))?(?::m:(.+))?$/.exec(raw);
+if (!m) return raw;
+const head = [m[1], m[2]].filter(Boolean).join(' / ');
+return [head, m[3]].filter(Boolean).join(' · ');
+}
 function setText(id, val) {
 const el = document.getElementById(id);
-if (el) el.textContent = val;
-}
+if (el) el.textContent = val;  }
 function resolveSafeTps(reportedTps, outTokens, totalMs, ttftMs) {
 const out = Number(outTokens) || 0;
 const tot = Number(totalMs) || 0;
@@ -191,8 +204,8 @@ cdList.slice(0, 8).forEach((entry) => {
 const btn = document.createElement('button');
 btn.type = 'button';
 btn.className = 'btn btn--sm btn--danger tabular';
-btn.title = `点击解除冷却 (${entry.reason || 'cooldown'})`;
-btn.textContent = `${entry.target} (${entry.remaining_sec || 0}s) · 解除`;
+btn.title = `点击解除冷却 (${entry.reason || 'cooldown'}) · ${entry.target}`;
+btn.textContent = `${cooldownTargetLabel(entry)} (${entry.remaining_sec || 0}s) · 解除`;
 btn.addEventListener('click', () => {
 if (typeof onClearCooldown === 'function') {
 onClearCooldown(entry.target);
