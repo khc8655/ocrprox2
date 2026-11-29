@@ -42,6 +42,7 @@
     nodesTimer: null,
     batchVerifying: false,
     probedModelsByProvider: {},
+    modelProbeTimes: Object.create(null),
     vaultManifest: null,
     addProvVaultPick: '',
     // Model catalog meta: the settings card fetches it once per page load; the

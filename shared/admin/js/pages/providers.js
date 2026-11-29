@@ -318,7 +318,7 @@
         <div class="col-full">
           <div class="klist">
             <div id="p_keys_tbody_${pId}"></div>
-            ${isHubMode() ? '' : `<form class="form-2col kedit" id="edit_key_${pId}" hidden>
+            <form class="form-2col kedit" id="edit_key_${pId}" hidden>
               <label for="edit_key_name_${pId}">Key 名称</label>
               <div><input class="input" id="edit_key_name_${pId}" name="key_name" required autocomplete="off"></div>
               <label for="edit_key_secret_${pId}">API Key</label>
@@ -329,7 +329,7 @@
                 <button class="btn btn--ghost" data-cancel-key-edit type="button">取消</button>
                 <button class="btn btn--primary" type="submit">确定</button>
               </div>
-            </form>`}
+            </form>
             <details class="kadd-details">
               <summary>添加 Key</summary>
               <form class="kadd">
@@ -499,8 +499,8 @@
     const menuSlot = row.querySelector('.key-menu-slot');
     if (menuSlot) {
       const menuItems = [];
-      if (!probeFree && !vaultKey) {
-        menuItems.push({ label: '编辑本地 Key', onClick: () => openLocalKeyEdit(pId, k) });
+      if (!vaultKey) {
+        menuItems.push({ label: isHubMode() ? '编辑 Key' : '编辑本地 Key', onClick: () => openProviderKeyEdit(pId, k) });
       }
       if (!probeFree) {
         menuItems.push({
@@ -568,7 +568,7 @@
     form.hidden = true;
   }
 
-  function openLocalKeyEdit(pId, key) {
+  function openProviderKeyEdit(pId, key) {
     const form = $(`edit_key_${pId}`);
     if (focusPendingLocalKeyEdit(form)) return;
     form.reset();
@@ -608,7 +608,7 @@
     return true;
   }
 
-  function wireLocalKeyEdit(pId, isVaultProv) {
+  function wireProviderKeyEdit(pId, isVaultProv) {
     const form = $(`edit_key_${pId}`);
     if (!form) return;
     const button = form.querySelector('[type="submit"]');
@@ -628,7 +628,8 @@
       const keys = provider?.api_keys || [];
       const idx = keys.findIndex((entry) => entry && (entry.id || entry.label) === form.dataset.keyRef);
       const key = keys[idx];
-      if (!key || (key.origin || provider.origin) === 'vault') return toast('只能编辑本地 Key', 'warn');
+      if (!key) return toast('这把 Key 已不存在', 'warn');
+      if (!isHubMode() && (key.origin || provider.origin) === 'vault') return toast('只能编辑本地 Key', 'warn');
       const label = form.elements.key_name.value.trim();
       const secret = form.elements.secret.disabled ? '' : form.elements.secret.value.trim();
       const rpm = Number(form.elements.rpm.value);
@@ -663,7 +664,7 @@
         keys[idx] = edited;
         closeLocalKeyEdit(form);
         renderProvidersList();
-        toast('已修改本地 Key，保存供应商后生效', 'info');
+        toast('已修改 Key，保存供应商后生效', 'info');
       }
     });
   }
@@ -723,7 +724,7 @@
     const body = $('providerDialogBody');
     if (!body) return;
     const q = makeScopedQuery(body);
-    wireLocalKeyEdit(pId, isVaultProv);
+    wireProviderKeyEdit(pId, isVaultProv);
 
     // --- Key 表格的行内委托：掩码显隐 + 冷却「立即解除」 ---
     const tbody = q(`#p_keys_tbody_${pId}`);
@@ -1981,7 +1982,7 @@
         const models = await checkProviderKeys(id, null, listModels);
         if (listModels) {
           state.probedModelsByProvider[id] = models || [];
-          if (models) probeTimes[id] = Date.now();
+          if (models) state.modelProbeTimes[id] = Date.now();
         }
       } finally {
         state.verifyingProvider = null;

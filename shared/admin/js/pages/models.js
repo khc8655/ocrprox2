@@ -190,7 +190,8 @@
     return set;
   }
 
-  // 模型在 models.dev 目录里是否支持思考（决定「思考档位」行是否出现）。
+  // 添加模型与添加来源共用的模型能力徽标缓存。
+  const modelCapCache = Object.create(null);
 
   function capKey(provId, model) {
     return JSON.stringify([String(provId || ''), String(model || '')]);
@@ -200,7 +201,8 @@
     const info = modelCapCache[capKey(provId, model)];
     if (!info || info.ok === false || !info.found) return '';
     let html = '';
-    if (thinkCap(info)) html += '<span class="pill">思考</span>';
+    const effort = Array.isArray(info.efforts) && info.efforts.some(Boolean);
+    if (effort || info.supports_toggle || info.toggle) html += '<span class="pill">思考</span>';
     const ctx = fmtTokens(info.context_tokens);
     if (ctx) html += `<span class="pill tabular">${eh(ctx)}</span>`;
     return html;
@@ -333,7 +335,7 @@
       const models = Array.isArray(res?.models) ? res.models : [];
       if (models.length > 0) {
         state.probedModelsByProvider[provId] = models;
-        probeTimes[provId] = Date.now();
+        state.modelProbeTimes[provId] = Date.now();
         setNote('');
         return { ok: true, count: models.length };
       }
@@ -615,7 +617,7 @@
         } else if (st.probeError) {
           note.textContent = st.probeError;
         } else {
-          const ts = probeTimes[st.provId];
+          const ts = state.modelProbeTimes[st.provId];
           const models = state.probedModelsByProvider[st.provId];
           note.textContent = ts && models?.length
             ? `${fmtTime(ts)}拉取 · ${models.length} 个上游模型`
@@ -1625,6 +1627,7 @@
     return changePickerProv(edAdd, nextId, {
       provSlotId: 'me_ac_prov_slot',
       draw: drawEdAddModels,
+      afterChange: drawEdAddKeys,
     }, 'me_ac_probe_note');
   }
 

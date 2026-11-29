@@ -729,6 +729,7 @@ oauthExpireTimer: null,
 nodesTimer: null,
 batchVerifying: false,
 probedModelsByProvider: {},
+modelProbeTimes: Object.create(null),
 vaultManifest: null,
 addProvVaultPick: '',
 modelCatalogMetaLoaded: false,
@@ -2954,9 +2955,7 @@ ${versionDate ? `<div class="text-xs text-muted mt-1">${eh(versionDate)}</div>` 
 ${generic ? providerEndpointFields(`ed_p_${pId}`, p, lockAttr) : `
 ${providerAddressField(`ed_p_${pId}_base`, baseLabel, p.base_url, baseDefault, lockAttr)}
 ${(p.anthropic_base_url || antDefault) ? providerAddressField(`ed_p_${pId}_ant`, 'Anthropic 独立地址', p.anthropic_base_url, antDefault, lockAttr) : ''}`}
-<div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div><div class="col-full"><div class="klist"><div id="p_keys_tbody_${pId}"></div>
-${isHubMode() ? '' : `<form class="form-2col kedit" id="edit_key_${pId}" hidden><label for="edit_key_name_${pId}">Key 名称</label><div><input class="input" id="edit_key_name_${pId}" name="key_name" required autocomplete="off"></div><label for="edit_key_secret_${pId}">API Key</label><div><input class="input privacy-mask" id="edit_key_secret_${pId}" name="secret" type="password" placeholder="留空保留原 Key" autocomplete="off"></div><label for="edit_key_rpm_${pId}">每分钟请求上限</label><div><input class="input input--short" id="edit_key_rpm_${pId}" name="rpm" type="number" min="0" step="1" placeholder="不限"></div><div class="col-full form-actions"><button class="btn btn--ghost" data-cancel-key-edit type="button">取消</button><button class="btn btn--primary" type="submit">确定</button></div></form>`}
-<details class="kadd-details"><summary>添加 Key</summary><form class="kadd"><input class="input kadd-lbl" id="new_key_lbl_${pId}" aria-label="Key 名称" placeholder="Key 名称" autocomplete="off" required><input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" type="password" aria-label="API Key" placeholder="API Key" autocomplete="off" required><button class="btn" id="btn_add_key_${pId}" type="submit">添加</button></form></details></div></div>
+<div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div><div class="col-full"><div class="klist"><div id="p_keys_tbody_${pId}"></div><form class="form-2col kedit" id="edit_key_${pId}" hidden><label for="edit_key_name_${pId}">Key 名称</label><div><input class="input" id="edit_key_name_${pId}" name="key_name" required autocomplete="off"></div><label for="edit_key_secret_${pId}">API Key</label><div><input class="input privacy-mask" id="edit_key_secret_${pId}" name="secret" type="password" placeholder="留空保留原 Key" autocomplete="off"></div><label for="edit_key_rpm_${pId}">每分钟请求上限</label><div><input class="input input--short" id="edit_key_rpm_${pId}" name="rpm" type="number" min="0" step="1" placeholder="不限"></div><div class="col-full form-actions"><button class="btn btn--ghost" data-cancel-key-edit type="button">取消</button><button class="btn btn--primary" type="submit">确定</button></div></form><details class="kadd-details"><summary>添加 Key</summary><form class="kadd"><input class="input kadd-lbl" id="new_key_lbl_${pId}" aria-label="Key 名称" placeholder="Key 名称" autocomplete="off" required><input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" type="password" aria-label="API Key" placeholder="API Key" autocomplete="off" required><button class="btn" id="btn_add_key_${pId}" type="submit">添加</button></form></details></div></div>
 ${isVaultProv ? `
 <div class="col-full"><div class="section-bar"><span class="form-label">从中枢添加 Key（本地缺失的标签）</span><div class="fields"><button class="btn btn--sm" id="btn_vault_add_keys_${pId}" type="button">从中枢添加</button></div></div><div class="probe-pills-wrap hidden" id="vault_keys_pick_${pId}" hidden></div><div class="form-actions hidden" id="vault_keys_actions_${pId}" hidden><button class="btn btn--sm btn--primary" id="btn_vault_fetch_keys_${pId}" type="button">拉取所选 Key</button></div></div>` : ''}
 <div class="col-full snippet-box hidden" id="oauth_box_${pId}" hidden><div class="snippet-header"><span class="form-label">MiniMax OAuth 设备授权码:</span><span class="pill pill--amber" id="oauth_status_${pId}">等待扫码...</span></div><div class="text-sm mt-1">请点击访问：<a id="oauth_link_${pId}" target="_blank" rel="noopener noreferrer" class="tabular"></a> 并在页面中输入验证码：<strong class="tabular" id="oauth_code_${pId}"></strong></div></div>
@@ -3076,8 +3075,8 @@ clk(row.querySelector('.btn_test_k'), (e) => checkProviderKey(pId, k, keyLabel, 
 const menuSlot = row.querySelector('.key-menu-slot');
 if (menuSlot) {
 const menuItems = [];
-if (!probeFree && !vaultKey) {
-menuItems.push({ label: '编辑本地 Key', onClick: () => openLocalKeyEdit(pId, k) });
+if (!vaultKey) {
+menuItems.push({ label: isHubMode() ? '编辑 Key' : '编辑本地 Key', onClick: () => openProviderKeyEdit(pId, k) });
 }
 if (!probeFree) {
 menuItems.push({
@@ -3139,7 +3138,7 @@ delete form.dataset.keyRef;
 delete form.dataset.dirty;
 form.hidden = true;
 }
-function openLocalKeyEdit(pId, key) {
+function openProviderKeyEdit(pId, key) {
 const form = $(`edit_key_${pId}`);
 if (focusPendingLocalKeyEdit(form)) return;
 form.reset();
@@ -3175,7 +3174,7 @@ if (renames.has(label)) route.active_key = pId + ':' + renames.get(label);
 for (const candidates of Object.values(cfg.kb_models || {})) relabel(candidates);
 return true;
 }
-function wireLocalKeyEdit(pId, isVaultProv) {
+function wireProviderKeyEdit(pId, isVaultProv) {
 const form = $(`edit_key_${pId}`);
 if (!form) return;
 const button = form.querySelector('[type="submit"]');
@@ -3194,7 +3193,8 @@ const provider = current?.providers?.[pId];
 const keys = provider?.api_keys || [];
 const idx = keys.findIndex((entry) => entry && (entry.id || entry.label) === form.dataset.keyRef);
 const key = keys[idx];
-if (!key || (key.origin || provider.origin) === 'vault') return toast('只能编辑本地 Key', 'warn');
+if (!key) return toast('这把 Key 已不存在', 'warn');
+if (!isHubMode() && (key.origin || provider.origin) === 'vault') return toast('只能编辑本地 Key', 'warn');
 const label = form.elements.key_name.value.trim();
 const secret = form.elements.secret.disabled ? '' : form.elements.secret.value.trim();
 const rpm = Number(form.elements.rpm.value);
@@ -3229,7 +3229,7 @@ storeProviderDialogSnap();
 keys[idx] = edited;
 closeLocalKeyEdit(form);
 renderProvidersList();
-toast('已修改本地 Key，保存供应商后生效', 'info');
+toast('已修改 Key，保存供应商后生效', 'info');
 }
 });
 }
@@ -3282,7 +3282,7 @@ const isVaultProv = ctx.isVaultProv;
 const body = $('providerDialogBody');
 if (!body) return;
 const q = makeScopedQuery(body);
-wireLocalKeyEdit(pId, isVaultProv);
+wireProviderKeyEdit(pId, isVaultProv);
 const tbody = q(`#p_keys_tbody_${pId}`);
 if (tbody) {
 tbody.addEventListener('click', (ev) => {
@@ -4387,7 +4387,7 @@ try {
 const models = await checkProviderKeys(id, null, listModels);
 if (listModels) {
 state.probedModelsByProvider[id] = models || [];
-if (models) probeTimes[id] = Date.now();
+if (models) state.modelProbeTimes[id] = Date.now();
 }
 } finally {
 state.verifyingProvider = null;
@@ -5442,6 +5442,7 @@ if (c && c.provider === pId) set.add(String(c.target_model || '').trim() || Stri
 }
 return set;
 }
+const modelCapCache = Object.create(null);
 function capKey(provId, model) {
 return JSON.stringify([String(provId || ''), String(model || '')]);
 }
@@ -5449,7 +5450,8 @@ function capPills(provId, model) {
 const info = modelCapCache[capKey(provId, model)];
 if (!info || info.ok === false || !info.found) return '';
 let html = '';
-if (thinkCap(info)) html += '<span class="pill">思考</span>';
+const effort = Array.isArray(info.efforts) && info.efforts.some(Boolean);
+if (effort || info.supports_toggle || info.toggle) html += '<span class="pill">思考</span>';
 const ctx = fmtTokens(info.context_tokens);
 if (ctx) html += `<span class="pill tabular">${eh(ctx)}</span>`;
 return html;
@@ -5569,7 +5571,7 @@ api_type: normalizeApiType(p.api_type),
 const models = Array.isArray(res?.models) ? res.models : [];
 if (models.length > 0) {
 state.probedModelsByProvider[provId] = models;
-probeTimes[provId] = Date.now();
+state.modelProbeTimes[provId] = Date.now();
 setNote('');
 return { ok: true, count: models.length };
 }
@@ -5804,7 +5806,7 @@ note.textContent = '正在拉取上游模型…';
 } else if (st.probeError) {
 note.textContent = st.probeError;
 } else {
-const ts = probeTimes[st.provId];
+const ts = state.modelProbeTimes[st.provId];
 const models = state.probedModelsByProvider[st.provId];
 note.textContent = ts && models?.length
 ? `${fmtTime(ts)}拉取 · ${models.length} 个上游模型`
@@ -6680,6 +6682,7 @@ function onEdAddProvChange(nextId) {
 return changePickerProv(edAdd, nextId, {
 provSlotId: 'me_ac_prov_slot',
 draw: drawEdAddModels,
+afterChange: drawEdAddKeys,
 }, 'me_ac_probe_note');
 }
 function buildEdAddSourcePanel() {
