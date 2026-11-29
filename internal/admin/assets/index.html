@@ -4538,10 +4538,15 @@ streakLimited = r === 'rate_limited' || r === 'quota_exhausted' ? streakLimited 
 }
 okCount.set(i, Boolean(lt.ok));
 done++;
-if (btn) btn.textContent = `测试中 ${Math.min(done + 1, total)}/${total}…`;
+if (btn) {
+btn.textContent = aborted
+? `已停·收尾 ${done}/${total}…`
+: `测试中 ${done}/${total}…`;
+}
 redrawKeyRows();
 if (streakLimited >= 3 && !aborted) {
 aborted = '连续 3 把被限流或余额不足，已提前结束';
+if (btn) btn.textContent = `已停·收尾 ${done}/${total}…`;
 }
 };
 try {

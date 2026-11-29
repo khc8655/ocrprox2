@@ -1149,10 +1149,19 @@
       }
       okCount.set(i, Boolean(lt.ok));
       done++;
-      if (btn) btn.textContent = `测试中 ${Math.min(done + 1, total)}/${total}…`;
+      // 如实显示「已出结论的把数」。以前是 done+1 并夹到 total，于是提前中止时
+      // （测了 5 把就短路）按钮会显示到「测试中 6/6…」，把没测的那把算成测过了。
+      if (btn) {
+        // 中止后仍在飞的那几把会陆续带着结论回来，数字还会涨 —— 标成「收尾」，
+        // 否则「已停 3/6 → 已停 5/6」看起来像没停住。
+        btn.textContent = aborted
+          ? `已停·收尾 ${done}/${total}…`
+          : `测试中 ${done}/${total}…`;
+      }
       redrawKeyRows();
       if (streakLimited >= 3 && !aborted) {
         aborted = '连续 3 把被限流或余额不足，已提前结束';
+        if (btn) btn.textContent = `已停·收尾 ${done}/${total}…`;
       }
     };
     try {
