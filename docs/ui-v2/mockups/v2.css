@@ -446,3 +446,14 @@ details.fold{margin-top:4px}
 .rrow.fo{grid-template-columns:66px 34px 80px minmax(0,1fr) 96px 60px 80px 28px}
 .rrow .more{padding:0 4px}
 .rrow.fo,.rrow.fo:has(.ordc){grid-template-columns:66px 34px 80px minmax(0,1fr) 96px 60px 80px 28px}
+/* 供应商卡片：适配与接口类型（v2.6） */
+.pcard.v3{gap:10px}
+.pcard.v3 .ptop .pn{flex:1;min-width:0;font-weight:500;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adb{flex:none;font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:1px 6px;white-space:nowrap;position:relative}
+.adb.ok{color:var(--accent);border-color:transparent;background:var(--accent-soft)}
+.adb i{position:absolute;top:-3px;right:-3px;width:7px;height:7px;border-radius:50%;background:var(--warn);border:1.5px solid var(--surface)}
+.pchips{display:flex;gap:6px;flex-wrap:wrap}
+.pchip{font-size:11px;color:var(--fg-2);background:var(--seg-track);border-radius:4px;padding:1px 6px}
+.upd{font-size:12px;color:var(--warn);cursor:pointer}
+.adl{display:grid;grid-template-columns:5em minmax(0,1fr);gap:6px 12px;font-size:13px}
+.adl>div{display:contents}.adl dt{color:var(--muted);font-size:12px;line-height:20px}.adl dd{margin:0;line-height:20px}
