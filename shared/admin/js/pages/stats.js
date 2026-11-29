@@ -1,5 +1,4 @@
-// stats.js — 统计页（Hub，#statsView：指标带 + 模型使用分布 / 节点分布）与
-// Full 概览复用的最近请求表、失败分析与相关时间格式化助手
+// Hub 统计与 Full 概览。
   const FAILURE_REASON_LABELS = {
     auth_invalid: 'Key 无效或无权限',
     quota_exhausted: '额度/余额耗尽',
@@ -12,7 +11,7 @@
     client_disconnected: '客户端断开',
     bad_response: '上游响应异常',
     protocol_mismatch: '协议不匹配',
-    no_candidate: '无可用 Key',
+    no_candidate: '没有可用来源',
     config_unavailable: '配置不可用',
     unknown: '未知',
   };
@@ -22,306 +21,199 @@
     return FAILURE_REASON_LABELS[r] || r;
   }
 
-  const pad2 = (n) => String(n).padStart(2, '0');
 
-  // Ledger timestamps are whole unix seconds, so the table shows a fixed HH:MM:SS
-  // clock and keeps the full date in title=.
-  function clockOf(unixSec) {
-    const sec = Number(unixSec) || 0;
-    if (!sec) return '-';
-    const d = new Date(sec * 1000);
-    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  const overviewErrorsKey = 'llmproxy_overview_errors_cleared_through';
+  let overviewLoaded = false;
+  let overviewLoadID = 0;
+  let overviewErrors = [];
+  let overviewClearedThrough = 0;
+  try {
+    overviewClearedThrough = Number(localStorage.getItem(overviewErrorsKey)) || 0;
+  } catch (_) {}
+
+  function usagePeriodStart(period) {
+    const start = new Date();
+    if (period === 'today') start.setHours(0, 0, 0, 0);
+    else start.setDate(start.getDate() - (period === '7d' ? 7 : 30));
+    return Math.floor(start.getTime() / 1000);
   }
 
-  function fullTimeOf(unixSec) {
-    const sec = Number(unixSec) || 0;
-    if (!sec) return '';
-    const d = new Date(sec * 1000);
-    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${clockOf(sec)}`;
+  function isFailedRequest(rec) {
+    return rec && (Number(rec.status) >= 400 || rec.status === 0) &&
+      rec.source !== 'probe' && rec.ep !== '/admin/test-key';
   }
 
-  // Console probes carry RequestTrace.Source=="probe" and never reach the usage
-  // ledger, so a probe row should not normally appear in this window. UsageRecord
-  // has no source field today; if one is added later it is honoured, otherwise the
-  // endpoint the probe trace is stamped with identifies it. Both paths covered.
-  function isProbeRecord(rec) {
-    return Boolean(rec) && (rec.source === 'probe' || rec.ep === '/admin/test-key');
-  }
+  function renderOverviewUsage(usage) {
+    const totals = usage.totals || {};
+    const requests = totals.requests || 0;
+    const input = totals.input_tokens || 0;
+    const output = totals.output_tokens || 0;
+    const failures = totals.failed || 0;
+    const { formatRate, formatTokens, renderUsageChart } = window.USAGE;
+    $('statRequests').textContent = requests.toLocaleString();
+    $('statRequestsSub').textContent = `成功率 ${formatRate(totals.success || 0, requests)}`;
+    $('statTokens').textContent = formatTokens(input + output);
+    $('statTokensSub').textContent = `输入 ${formatTokens(input)} · 输出 ${formatTokens(output)}`;
+    $('statFailures').textContent = failures.toLocaleString();
 
-  function statusPillHtml(status) {
-    const code = Number(status) || 0;
-    if (code === 0) return '<span class="pill">无响应</span>';
-    if (code >= 200 && code < 300) return `<span class="pill pill--green tabular">HTTP ${code}</span>`;
-    return `<span class="pill pill--red tabular">HTTP ${code}</span>`;
-  }
+    const retried = totals.retried_requests || 0;
+    const failuresAfterRetry = overviewErrors.filter((r) => r.tries > 1 || r.retried_ms > 0).length;
+    const retryLabel = overviewErrors.length === failures && failuresAfterRetry <= retried
+      ? `重试后成功 ${(retried - failuresAfterRetry).toLocaleString()}`
+      : `重试请求 ${retried.toLocaleString()}`;
+    $('statFailuresSub').textContent = `${formatRate(failures, requests)} · ${retryLabel}`;
 
-  // A successful row shows no reason — failover failures that still ended in a
-  // 2xx are the「尝试」column's job. A failed row is attributed to its final
-  // failed attempt (try_failed is chronological); a local early-exit has none.
-  function finalFailure(rec) {
-    const code = Number(rec.status) || 0;
-    if (code >= 200 && code < 300) return null;
-    const tries = Array.isArray(rec.try_failed) ? rec.try_failed : [];
-    if (tries.length) return tries[tries.length - 1];
-    // Local rejections (protocol mismatch, model not configured, every key
-    // cooling down) never reach a key, so the reason lives on the record.
-    if (rec.reason || rec.err_type || rec.err) {
-      return {
-        provider: String(rec.provider || ''),
-        key_id: String(rec.key_id || ''),
-        status: code,
-        reason: String(rec.reason || ''),
-        err_type: String(rec.err_type || ''),
-        err: String(rec.err || ''),
-        rid: String(rec.rid || ''),
-      };
+    renderUsageChart(Array.isArray(usage.series) ? usage.series : []);
+    const rank = $('usageModelRanks');
+    const entries = Object.entries(usage.models || {}).map(([model, row]) => ({
+      model, requests: Number(row.requests) || 0,
+      tokens: (Number(row.in_tokens) || 0) + (Number(row.out_tokens) || 0),
+    }));
+    entries.sort((a, b) => b.tokens - a.tokens || b.requests - a.requests || a.model.localeCompare(b.model));
+    rank.replaceChildren();
+    if (!entries.length) {
+      rank.appendChild(listRow({ title: '当前周期暂无模型用量', cls: 'text-muted' }));
+      return;
     }
-    return null;
+    for (const { model, requests, tokens } of entries.slice(0, 10)) {
+      const route = state.config?.agent_models?.[model];
+      const candidates = route?.candidates || state.config?.kb_models?.[model] || [];
+      const source = candidates.find((c) => c?.enabled !== false && c?.provider);
+      const provider = source ? providerNameOf(source.provider) : '';
+      const share = ce('progress');
+      share.className = 'overview-model-share';
+      share.max = Math.max(input + output, tokens, 1);
+      share.value = tokens;
+      share.setAttribute('aria-label', `Token 占比 ${formatRate(tokens, input + output)}`);
+      share.title = formatRate(tokens, input + output);
+      rank.appendChild(listRow({
+        cls: 'overview-model-row',
+        title: eh(model),
+        sub: eh([provider, `${requests.toLocaleString()} 次`].filter(Boolean).join(' · ')),
+        extra: share,
+        count: formatTokens(tokens),
+      }));
+    }
+  }
+
+  function errorTarget(rec) {
+    return [rec.provider && providerNameOf(rec.provider), rec.key_id].filter(Boolean).join(' / ') || '—';
+  }
+
+  function errorReason(rec) {
+    return reasonLabel(rec.reason) || rec.err_type || '—';
+  }
+
+  function showRequestError(rec, trigger) {
+    const dlg = $('requestErrorDialog');
+    const body = $('requestErrorBody');
+    const attempts = Array.isArray(rec.try_failed) ? rec.try_failed : [];
+    const final = attempts.at(-1) || rec;
+    const attemptHtml = (attempt, index) => `<li class="reqlog-try">
+      <div class="reqlog-try-line">
+        <strong>${index + 1}.</strong><span>${eh(errorTarget(attempt))}</span>
+        <span class="overview-fail tabular">${eh(String(attempt.status || '无响应'))}</span>
+        <span>${eh(errorReason(attempt))}</span>
+        ${attempt.ms ? `<span class="text-muted tabular">${Number(attempt.ms)}ms</span>` : ''}
+      </div>
+      ${attempt.err ? `<div class="reqlog-err">${eh(scrubUiText(attempt.err))}</div>` : ''}
+    </li>`;
+    body.innerHTML = `<div class="text-sm">${eh(rec.req || '—')} · ${eh(fmtTime(rec.t))} · ${eh(errorReason(final))}</div>
+      ${attempts.length
+        ? `<ol class="overview-attempts">${attempts.map(attemptHtml).join('')}</ol>`
+        : `<p class="text-muted text-sm">没有上游尝试明细</p>${final.err ? `<div class="reqlog-err">${eh(scrubUiText(final.err))}</div>` : ''}`}`;
+    registerDialog(dlg.id, () => {
+      closeDialog(dlg);
+      if (trigger.isConnected) trigger.focus();
+    });
+    openDialog(dlg, { focus: 'btnCloseRequestError' });
   }
 
   function renderRecentRequests() {
     const container = $('recentReqList');
-    if (!container) return;
-    container.innerHTML = '';
-
-    const sub = $('recentReqSub');
-    if (sub) {
-      sub.textContent = state.recentSource === 'memory'
-        ? '当前无账本文件，记录来自内存窗口（重启后清空）；点击任意行展开失败尝试明细'
-        : '来自账本，重启后仍保留；点击任意行展开失败尝试明细';
-    }
-
-    // The endpoint returns the window oldest first; newest first is what an
-    // operator reads and keeps「最近发生」aligned with the error analysis.
-    const records = (state.recentRequests || []).slice().reverse();
-
-    if (records.length === 0) {
-      // 空状态走 W1 的 listRow()（静态行）。
-      container.appendChild(listRow({ title: '暂无请求记录', cls: 'text-muted' }));
+    const errors = overviewErrors.filter((rec) => rec.t > overviewClearedThrough);
+    $('overviewErrorsTitle').textContent = `错误日志 · ${errors.length}`;
+    $('btnClearErrors').disabled = errors.length === 0;
+    container.replaceChildren();
+    if (!errors.length) {
+      container.appendChild(listRow({ title: overviewLoaded ? '当前周期暂无失败请求' : '正在加载错误日志…', cls: 'text-muted' }));
       return;
     }
 
     const wrap = ce('div');
     wrap.className = 'table-wrap';
     const table = ce('table');
-    // Fixed layout is what keeps a long upstream error from stretching the table:
-    // in auto layout the colspan expansion row sizes to the text's max-content and
-    // no wrap property can shrink it.
-    table.className = 'data-table reqlog-table';
-    table.innerHTML = '<thead><tr><th>时间</th><th>模型</th><th>供应商 / Key</th><th>状态</th><th>耗时</th><th>尝试</th><th>原因</th></tr></thead>';
-    const tbody = ce('tbody');
-    table.appendChild(tbody);
+    table.className = 'data-table overview-errors';
+    table.innerHTML = '<thead><tr><th>时间</th><th>模型</th><th>供应商 / Key</th><th>状态</th><th>原因</th><th class="r">尝试</th></tr></thead>';
+    const body = table.createTBody();
+    for (const rec of errors.slice().reverse()) {
+      const final = rec.try_failed?.at(-1) || rec;
+      const row = body.insertRow();
+      row.className = 'reqlog-row';
+      const model = rec.req || '—';
+      const status = Number(rec.status) || '—';
+      const attempts = Number(rec.tries) || 0;
+      row.innerHTML = `<td class="tabular text-muted" title="${eh(new Date(rec.t * 1000).toLocaleString())}">${eh(fmtTime(rec.t))}</td>
+        <td><button type="button" class="overview-error-button">${eh(model)}</button></td>
+        <td class="text-muted">${eh(errorTarget(final))}</td>
+        <td><span class="overview-fail tabular">${status}</span></td>
+        <td>${eh(errorReason(final))}</td>
+        <td class="tabular text-muted">${attempts} 次</td>`;
+      const button = row.querySelector('button');
+      button.setAttribute('aria-label', `查看 ${model} 的失败详情`);
+      clk(row, () => showRequestError(rec, button));
+    }
     wrap.appendChild(table);
     container.appendChild(wrap);
+  }
 
-    records.forEach((rec, idx) => {
-      const rowKey = `rq_${Number(rec.t) || 0}_${idx}`;
-      const isExpanded = state.activeEditorKey === rowKey;
-      const tries = Array.isArray(rec.try_failed) ? rec.try_failed : [];
-      const final = finalFailure(rec);
-      const triesCount = Number(rec.tries) || tries.length;
-      const reqModel = String(rec.req || '');
-      const served = String(rec.served || '');
-      const provider = String(rec.provider || '');
-      const keyId = String(rec.key_id || '');
-      const modelTitle = served && served !== reqModel ? `实际服务模型: ${served}` : '';
-
-      const tr = ce('tr');
-      tr.className = `reqlog-row${isExpanded ? ' expanded' : ''}`;
-      tr.innerHTML = `
-        <td class="tabular" title="${eh(fullTimeOf(rec.t))}">${isProbeRecord(rec) ? '<span class="pill pill--amber">测试</span> ' : ''}${clockOf(rec.t)}</td>
-        <td class="reqlog-model"${modelTitle ? ` title="${eh(modelTitle)}"` : ''}>${eh(reqModel || '-')}</td>
-        <td class="reqlog-target">${eh(provider || '-')}${keyId ? ` / ${eh(keyId)}` : ''}</td>
-        <td>${statusPillHtml(rec.status)}</td>
-        <td class="tabular">${Number(rec.ms) || 0}ms</td>
-        <td>${triesCount > 1 ? `<span class="pill pill--amber tabular">${triesCount} 次</span>` : '<span class="text-muted">-</span>'}</td>
-        <td>${final && final.reason
-          ? `<span class="reqlog-reason" title="${eh(final.reason)}">${eh(reasonLabel(final.reason))}</span>`
-          : '<span class="text-muted">—</span>'}</td>
-      `;
-      clk(tr, () => {
-        state.activeEditorKey = isExpanded ? null : rowKey;
-        renderRecentRequests();
-      });
-      tbody.appendChild(tr);
-
-      if (!isExpanded) return;
-
-      // Inline expansion (.editor inside a full-width row), never an overlay.
-      const expTr = ce('tr');
-      expTr.className = 'reqlog-expand-row';
-      const expTd = ce('td');
-      expTd.className = 'reqlog-expand-td';
-      expTd.colSpan = 7;
-      const editor = ce('div');
-      editor.className = 'editor';
-      const head = ce('div');
-      head.className = 'reqlog-expand-head';
-      head.innerHTML = `<span class="form-label">失败尝试明细</span>
-        <span class="text-muted text-xs tabular">${eh(rec.ep || '')}${rec.mode ? ` · ${eh(String(rec.mode).toUpperCase())}` : ''} · Tok ${Number(rec.in) || 0}→${Number(rec.out) || 0} · 总耗时 ${Number(rec.ms) || 0}ms</span>`;
-      editor.appendChild(head);
-
-      if (tries.length === 0) {
-        const none = ce('div');
-        none.className = 'text-muted text-sm mt-1';
-        if (final && (final.reason || final.err)) {
-          // A local rejection: no upstream was dialed, but the gateway can still
-          // say why it refused (model not configured / protocol mismatch / …).
-          none.innerHTML = `未发出上游请求 · <span class="reqlog-reason">${eh(reasonLabel(final.reason) || '-')}</span>`
-            + (final.err_type ? ` <span class="reqlog-errtype tabular">${eh(final.err_type)}</span>` : '');
-        } else {
-          // A failed request with zero tries never reached an upstream: the
-          // gateway rejected it locally (config unusable / model not configured /
-          // no candidate) — the reason column is empty for exactly this case.
-          none.textContent = Number(rec.status) === 0 || Number(rec.status) >= 400
-            ? '无上游尝试记录（本地早退或未发出请求）'
-            : '无失败尝试';
-        }
-        editor.appendChild(none);
-        if (final && final.err) {
-          const errEl = ce('div');
-          errEl.className = 'reqlog-err';
-          errEl.textContent = scrubUiText(String(final.err));
-          editor.appendChild(errEl);
-        }
-      } else {
-        tries.forEach((f, ti) => {
-          const item = ce('div');
-          item.className = 'reqlog-try';
-          const ms = Number(f.ms) || 0;
-          const line = [
-            `<span class="reqlog-try-head tabular">#${ti + 1}</span>`,
-            `<span class="pill">${eh(f.provider || '-')}${f.key_id ? ` / ${eh(f.key_id)}` : ''}</span>`,
-            statusPillHtml(f.status),
-            f.reason ? `<span class="reqlog-reason">${eh(reasonLabel(f.reason))}</span>` : '',
-            f.err_type ? `<span class="reqlog-errtype tabular">${eh(f.err_type)}</span>` : '',
-            ms > 0 ? `<span class="tabular text-muted">${ms}ms</span>` : '',
-          ].filter(Boolean).join(' ');
-          item.innerHTML = `<div class="reqlog-try-line">${line}</div>`;
-          if (f.err) {
-            const errEl = ce('div');
-            errEl.className = 'reqlog-err';
-            // Server-side the text is already ScrubStringWithSecrets'd; the UI
-            // scrubber is a second net so a secret can never reach the DOM.
-            errEl.textContent = scrubUiText(String(f.err));
-            item.appendChild(errEl);
-          }
-          if (f.rid) {
-            const ridEl = ce('div');
-            ridEl.className = 'reqlog-rid tabular';
-            ridEl.textContent = `rid: ${f.rid}`;
-            item.appendChild(ridEl);
-          }
-          editor.appendChild(item);
-        });
+  async function loadActivityData() {
+    if (!window.HOST.getToken()) return;
+    const loadID = ++overviewLoadID;
+    const period = state.currentPeriod;
+    const start = usagePeriodStart(period);
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+    const box = $('fullOverviewBox');
+    box.setAttribute('aria-busy', 'true');
+    const [usage, recent] = await Promise.allSettled([
+      window.HOST.getUsage(period, tz),
+      window.HOST.getRecentRequests(200, true),
+    ]);
+    if (loadID !== overviewLoadID) return;
+    box.removeAttribute('aria-busy');
+    overviewLoaded = true;
+    if (recent.value?.ok) {
+      overviewErrors = (recent.value.requests || []).filter((rec) => rec.t >= start && isFailedRequest(rec));
+      renderRecentRequests();
+    } else {
+      overviewErrors = [];
+      renderRecentRequests();
+      $('recentReqList').replaceChildren(listRow({ title: '错误日志加载失败', cls: 'text-muted' }));
+    }
+    if (usage.value?.ok) {
+      renderOverviewUsage(usage.value);
+    } else {
+      for (const id of ['statRequests', 'statRequestsSub', 'statTokens', 'statTokensSub', 'statFailures', 'statFailuresSub']) {
+        $(id).textContent = '—';
       }
-      expTd.appendChild(editor);
-      expTr.appendChild(expTd);
-      tbody.appendChild(expTr);
+      $('usageChartBox').replaceChildren(listRow({ title: '用量加载失败', cls: 'text-muted' }));
+      $('usageModelRanks').replaceChildren();
+    }
+  }
+
+  async function clearOverviewErrors() {
+    const ok = await confirmDialog({
+      title: '清空错误日志',
+      message: '从此浏览器隐藏已记录的错误。用量统计和服务器账本会保留。',
+      confirmText: '清空',
     });
-
-    if (state.recentTruncated) {
-      const foot = ce('div');
-      foot.className = 'reqlog-foot text-muted';
-      foot.textContent = `账本中仅 ${records.length} 条`;
-      container.appendChild(foot);
-    }
-  }
-
-  // Aggregates the failed attempts inside the current window by
-  // (reason, provider, key_id). The window is whatever the table shows — 50
-  // records or the failed-only segment — never the whole day.
-  function aggregateFailures(records) {
-    const map = new Map();
-    const add = (reason, provider, keyId, err, errType, ts) => {
-      const k = `${reason}\u0000${provider}\u0000${keyId}`;
-      let item = map.get(k);
-      if (!item) {
-        item = { reason, provider, keyId, count: 0, lastTs: 0, lastErr: '', lastErrType: '' };
-        map.set(k, item);
-      }
-      item.count += 1;
-      // >= keeps the later record when two share a second: the ledger appends in
-      // order, and「最近一次」must not point at the older of the two.
-      if (ts >= item.lastTs) {
-        item.lastTs = ts;
-        item.lastErr = err;
-        item.lastErrType = errType;
-      }
-    };
-    for (const rec of records) {
-      const ts = Number(rec.t) || 0;
-      const tries = Array.isArray(rec.try_failed) ? rec.try_failed : [];
-      for (const f of tries) {
-        add(String(f.reason || ''), String(f.provider || ''), String(f.key_id || ''),
-          String(f.err || ''), String(f.err_type || ''), ts);
-      }
-      // Local rejections (model not configured, protocol mismatch, every key
-      // cooling down) never reach a key and therefore have no try_failed entry;
-      // their reason lives on the record. Without this they would be missing
-      // from the analysis even though the request table shows them.
-      const failed = Number(rec.status) >= 400 || Number(rec.status) === 0;
-      if (failed && tries.length === 0 && (rec.reason || rec.err_type || rec.err)) {
-        add(String(rec.reason || ''), String(rec.provider || ''), String(rec.key_id || ''),
-          String(rec.err || ''), String(rec.err_type || ''), ts);
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => b.count - a.count || b.lastTs - a.lastTs);
-  }
-
-  function renderErrorAnalysis() {
-    const container = $('errorAnalysisList');
-    if (!container) return;
-    container.innerHTML = '';
-
-    // The scope sentence must match the window actually loaded: the failed-only
-    // segment is narrower than「最近 50 条请求」and must say so.
-    const sub = $('errorAnalysisSub');
-    if (sub) {
-      sub.textContent = state.recentFailedOnly
-        ? '基于当前「仅失败与重试」窗口的失败记录统计'
-        : '基于最近 50 条请求中的失败记录统计';
-    }
-
-    const agg = aggregateFailures(state.recentRequests || []);
-    if (agg.length === 0) {
-      // 空状态走 W1 的 listRow()（静态行）。
-      container.appendChild(listRow({ title: '当前窗口内没有失败记录', cls: 'text-muted' }));
-      return;
-    }
-
-    const shown = agg.slice(0, 10);
-    const wrap = ce('div');
-    wrap.className = 'table-wrap';
-    const table = ce('table');
-    table.className = 'data-table';
-    table.innerHTML = '<thead><tr><th>原因</th><th>供应商 / Key</th><th>次数</th><th>最近发生</th><th>错误类型</th><th>最近一条原文</th></tr></thead>';
-    const tbody = ce('tbody');
-    table.appendChild(tbody);
-    wrap.appendChild(table);
-    container.appendChild(wrap);
-
-    for (const item of shown) {
-      const chars = Array.from(item.lastErr || '');
-      const short = chars.slice(0, 80).join('');
-      const tr = ce('tr');
-      tr.innerHTML = `
-        <td><span class="reqlog-reason" title="${eh(item.reason || '')}">${eh(item.reason ? reasonLabel(item.reason) : '—')}</span></td>
-        <td class="reqlog-target">${eh(item.provider || '—')}${item.keyId ? ` / ${eh(item.keyId)}` : ''}</td>
-        <td class="tabular">${item.count}</td>
-        <td class="tabular" title="${eh(fullTimeOf(item.lastTs))}">${clockOf(item.lastTs)}</td>
-        <td class="tabular">${eh(item.lastErrType || '—')}</td>
-        <td class="reqlog-err-cell" title="${eh(item.lastErr || '')}">${eh(short || '—')}${chars.length > short.length ? '…' : ''}</td>
-      `;
-      tbody.appendChild(tr);
-    }
-
-    if (agg.length > shown.length) {
-      const foot = ce('div');
-      foot.className = 'reqlog-foot text-muted';
-      foot.textContent = `还有 ${agg.length - shown.length} 类`;
-      container.appendChild(foot);
-    }
+    if (!ok) return;
+    overviewClearedThrough = Math.floor(Date.now() / 1000);
+    try {
+      localStorage.setItem(overviewErrorsKey, String(overviewClearedThrough));
+    } catch (_) {}
+    renderRecentRequests();
+    toast('错误日志已清空', 'ok');
   }
 
   // ================================================================

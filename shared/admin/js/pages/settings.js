@@ -80,34 +80,40 @@
     applySettingsSections();
   }
 
-  // 按角色显示分节标题，并隐藏 Hub 上用不到的「并发护栏」。
-  // Hub：「Lite 节点」（下发给节点）与「中枢」（只影响中枢本身）两节。
-  // Full：节标题不显示，保持原有的「本机 / 中枢连接 / 系统」分组顺序。
   function applySettingsSections() {
     const hub = isHubMode();
-    const liteHead = $('settingsSectHubLite');
-    if (liteHead) liteHead.hidden = !hub;
-    const selfHead = $('settingsSectHubSelf');
-    if (selfHead) selfHead.hidden = !hub;
-    // 并发护栏：Lite 节点忽略它，Full 节点用本地设置，Hub 上没有任何作用。
-    const guards = $('settingsGrpGuards');
-    if (guards) guards.hidden = hub;
+    for (const id of ['settingsSectHubLite', 'settingsSectHubSelf', 'settingsGrpCatalog', 'settingsBackupTitle', 'settingsRawConfig']) {
+      $(id).hidden = !hub;
+    }
+    for (const id of ['settingsSectFullLocal', 'settingsGrpCooldown', 'settingsGrpGuards', 'settingsGrpHub', 'settingsSectFullSystem']) {
+      $(id).hidden = hub;
+    }
+    $('settingsContent').classList.toggle('console-narrow', !hub);
+    $('settingsRoutingTitle').textContent = hub ? '路由与冷却' : '路由与超时';
   }
-
 
   // Mounts the routing-policy and concurrency-guard rows once at init; the inputs
   // keep the same ids, so renderSettingsView keeps filling values by id afterwards.
   function mountSettingRows() {
+    const hub = isHubMode();
     const routingRows = $('routingPolicyRows');
     if (routingRows && !routingRows.childElementCount) {
       routingRows.innerHTML = [
         settingRow('默认分流策略', '候选 Key 间的调度方式；会话粘性优先可保住上下文缓存。', `<div id="cfgRoutingStrategySlot"></div>`),
         settingRow('首字超时', '5~600 秒；等上游吐出首个字片的时限，超时自动换下一候选。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
-        settingRow('429 限流冷却', 'Key 被上游限流（HTTP 429）后暂停调度的时长。期间同一模型改用其它 Key 或来源；到期自动恢复，也可以在供应商里当场解除。', `<div id="cfgCooldown429Slot"></div>`),
-        settingRow('5xx 冷却', '上游返回 5xx 服务端异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldown5xxSlot"></div>`),
-        settingRow('网络超时冷却', '网络超时等连接异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldownNetSlot"></div>`),
-        settingRow('401 / 403 封禁', '鉴权失败封禁该 Key 的时长；选「不封禁」则只计一次失败而不长期禁用。', `<div id="cfgCooldownAuthSlot"></div>`),
       ].join('');
+      const cooldownRows = hub ? routingRows : $('cooldownRows');
+      cooldownRows.insertAdjacentHTML('beforeend', [
+        settingRow('429 限流', 'Key 被上游限流（HTTP 429）后暂停调度的时长。', `<div id="cfgCooldown429Slot"></div>`),
+        settingRow('5xx 错误', '上游返回 5xx 服务端异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldown5xxSlot"></div>`),
+        settingRow('网络超时', '网络异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldownNetSlot"></div>`),
+        settingRow('401 / 403', '鉴权失败时封禁该 Key 的时长。', `<div id="cfgCooldownAuthSlot"></div>`),
+      ].join(''));
+      if (!hub) {
+        cooldownRows.insertAdjacentHTML('beforeend', settingRow('正在冷却', '',
+          `<span class="text-muted text-xs tabular" id="coolingKeyCount">0 把 Key</span><button class="btn" id="btnClearAllCooldowns" type="button" disabled>全部解除</button>`));
+        clk($('btnClearAllCooldowns'), clearSettingsCooldowns);
+      }
       mountPillControl($('cfgRoutingStrategySlot'), {
         id: 'cfgRoutingStrategy',
         ariaLabel: '默认分流策略',
@@ -171,31 +177,31 @@
           `<input class="input input--code input--wide" id="gwBaseUrl" readonly>`, 'gwBaseUrlGroup'),
         settingRow('客户端密钥',
           '调用 /v1/* 的主密钥；修改后旧密钥立即失效。在 Hub 端修改后会通过 /api/node/config 下发至所有节点，并覆盖 Lite 节点的本地 --client-key。',
-          `<input class="input input--code input--wide privacy-mask" id="gwClientKey" placeholder="输入或生成客户端 API Key"><button class="btn" id="btnGenClientKey" type="button">生成</button>`),
+          `<input class="input input--code input--wide privacy-mask" id="gwClientKey" type="${hub ? 'text' : 'password'}" autocomplete="off" placeholder="输入或生成客户端 API Key"><button class="btn" id="btnGenClientKey" type="button">生成</button>`),
       ].join('');
     }
     // Vault link (Full only): URL + node token.
     const vaultRows = $('vaultLinkRows');
     if (vaultRows && !vaultRows.childElementCount) {
       vaultRows.innerHTML = [
-        settingRow('Vault 中枢地址',
+        settingRow('中枢地址',
           '中枢（Hub）的根地址；改地址必须重新输入 Token。',
           `<input class="input input--code input--wide" id="cfgVaultUrl" placeholder="https://key.example.com">`),
-        settingRow('节点同步 Token',
+        settingRow('节点 Token',
           '该节点专属的 stk_node_* 令牌，仅用于向中枢拉取配置与供应商；丢失请在中枢轮换。',
-          `<input class="input input--code input--wide privacy-mask" id="cfgVaultToken" placeholder="输入 NODE_TOKEN">`),
+          `<input class="input input--code input--wide privacy-mask" id="cfgVaultToken" type="password" autocomplete="off" placeholder="输入 NODE_TOKEN">`),
       ].join('');
     }
     // Config backup: export / import.
     const backupRows = $('configBackupRows');
     if (backupRows && !backupRows.childElementCount) {
       backupRows.innerHTML = [
-        settingRow('导出当前配置',
+        settingRow('导出配置',
           '下载一份包含供应商、路由与设置的完整配置 JSON，可用于备份或迁移到另一台节点。',
           `<button class="btn" id="btnExportConfig" type="button">导出 JSON</button>`),
-        settingRow('导入配置文件',
+        settingRow('导入配置',
           '从 v1 / v2 备份恢复：增量合并保留现有内容，全量覆盖会替换全部配置；密钥类字段按脱敏规则处理。',
-          `<div id="importConfigModeSlot"></div><input type="file" id="importConfigFile" accept=".json,application/json" hidden><button class="btn" id="btnTriggerImport" type="button">选择文件导入</button>`),
+          `<div id="importConfigModeSlot"></div><input type="file" id="importConfigFile" accept=".json,application/json" hidden><button class="btn" id="btnTriggerImport" type="button">选择文件</button>`),
       ].join('');
       mountPillControl($('importConfigModeSlot'), {
         id: 'importConfigMode',
@@ -217,9 +223,9 @@
     // 预设与中枢同步（Full only）
     const syncRows = $('presetSyncRows');
     if (syncRows && !syncRows.childElementCount) {
-      syncRows.innerHTML = settingRow('预设与中枢同步',
+      syncRows.innerHTML = settingRow('预设同步',
         '检查各供应商的预设适配规则是否有新版本；一键更新会重新拉取中枢托管供应商，并把未手动改过规则的本地供应商换到最新预设规则。',
-        `<span class="text-xs text-muted tabular" id="presetSyncMeta">检查中…</span><button class="btn" id="btnSyncProviders" type="button">一键更新</button>`);
+        `<span class="text-xs text-muted tabular" id="presetSyncMeta">检查中…</span><button class="btn" id="btnSyncProviders" type="button">立即同步</button>`);
     }
   }
 
@@ -314,40 +320,26 @@
   // 「一键更新」POST /api/admin/providers/sync，完成后在这行下方给一个简短
   // 结果清单（更新了谁、从哪个版本到哪个版本、Key 增减、跳过及原因）并刷新配置。
   // 与 state.presetUpdateFlags（供应商列表行「可更新」）共用同一次 status 查询。
+  const presetSyncTimeKey = 'llmproxy_preset_sync_time';
+
+  function updatePresetSyncStatus(res) {
+    const meta = $('presetSyncMeta');
+    if (!meta) return;
+    const rows = res?.providers || [];
+    const versions = [...new Set(rows.map((row) => row.current_version).filter(Boolean))];
+    let lastSync = '';
+    try {
+      lastSync = fmtTime(localStorage.getItem(presetSyncTimeKey));
+    } catch (_) {}
+    const status = res?.ok
+      ? (res.update_count > 0 ? `${res.update_count} 个可更新` : '预设已是最新')
+      : '预设状态未知';
+    meta.textContent = [versions.length === 1 ? versions[0] : '', status, lastSync ? `上次同步 ${lastSync}` : '尚无同步记录'].filter(Boolean).join(' · ');
+  }
+
   function renderPresetSyncRow() {
-    const box = $('presetSyncBox');
-    if (!box) return;
-    const isFull = Boolean(window.HOST.capabilities.kbModels) && !isHubMode();
-    box.hidden = !isFull;
-    if (!isFull) return;
-
-    const metaEl = $('presetSyncMeta');
+    if (isHubMode()) return;
     const btn = $('btnSyncProviders');
-    const applyStatus = (res) => {
-      if (metaEl) {
-        if (res && res.ok) {
-          const n = Number(res.update_count) || 0;
-          metaEl.textContent = n > 0 ? `${n} 个供应商有新版本` : '全部为最新版本';
-        } else {
-          metaEl.textContent = '状态获取失败（节点或中枢不可达）';
-        }
-      }
-    };
-
-    // 每次进设置页都取一次：版本比较是服务端算的，前端不缓存。
-    if (typeof window.HOST.getPresetStatus === 'function') {
-      window.HOST.getPresetStatus().then((res) => {
-        applyStatus(res);
-        if (res && res.ok) {
-          const flags = {};
-          for (const row of Array.isArray(res.providers) ? res.providers : []) {
-            if (row && row.id && row.has_update) flags[row.id] = String(row.latest_version || '') || true;
-          }
-          state.presetUpdateFlags = flags;
-          renderProvidersList();
-        }
-      }).catch(() => applyStatus(null));
-    }
 
     if (btn) {
       btn.onclick = async () => {
@@ -364,6 +356,11 @@
           const updated = Array.isArray(res.updated) ? res.updated : [];
           const skipped = Array.isArray(res.skipped) ? res.skipped : [];
           const errors = Array.isArray(res.errors) ? res.errors : [];
+          if (updated.length || !errors.length) {
+            try {
+              localStorage.setItem(presetSyncTimeKey, new Date().toISOString());
+            } catch (_) {}
+          }
           toast(updated.length
             ? `已更新 ${updated.length} 个供应商`
             : (errors.length ? `更新完成，${errors.length} 个失败` : '没有需要更新的供应商'),
@@ -391,7 +388,7 @@
           toast(`一键更新异常: ${scrubUiText(e.message)}`, 'err');
         } finally {
           btn.disabled = false;
-          btn.textContent = '一键更新';
+          btn.textContent = '立即同步';
         }
       };
     }
@@ -423,21 +420,8 @@
     setVal('cfgOcrInflight', s.ocr_max_inflight || 4);
     setVal('cfgKbConcurrency', s.kb_global_max_concurrency || 16);
 
-    // 分组显隐：Base URL 行与 Hub 投影提示按端互换；模型目录只有 Hub 有。
     const gwBaseUrlGroup = $('gwBaseUrlGroup');
-    const gwHubNotice = $('gwHubNotice');
-    const sysBox = $('systemUpdateBox');
-
     if (gwBaseUrlGroup) gwBaseUrlGroup.hidden = !isFull;
-    if (gwHubNotice) gwHubNotice.hidden = isFull;
-    if (sysBox) sysBox.hidden = !window.HOST.capabilities.systemUpdate;
-    // 模型目录 exists only on the Hub: it is the side that stores the catalog in
-    // KV and may reach models.dev. A Full node pulls the artifact instead.
-    const catalogBox = $('modelCatalogBox');
-    if (catalogBox) catalogBox.hidden = !isHubMode();
-    // 第 4 组的标题跟端走：Hub 是 models.dev 目录，Full 是预设与中枢同步。
-    const grpCatalogTitle = $('grpCatalogTitle');
-    if (grpCatalogTitle) grpCatalogTitle.textContent = isFull ? '预设与中枢同步' : '模型目录';
 
     const baseOrigin = location.origin || 'http://127.0.0.1:3425';
     const localBase = `${baseOrigin}/v1`;
@@ -464,22 +448,12 @@
   function renderSettingsView() {
     state.config = state.config || {};
     state.config.settings = state.config.settings || {};
-    const isFull = Boolean(window.HOST.capabilities.kbModels);
-
+    const hub = isHubMode();
     fillSettingsValues();
-    if (isHubMode()) renderModelCatalogCard();
-    // 预设与中枢同步：Full only（Hub 没有这两个接口，不显示入口，约定 D）。
-    renderPresetSyncRow();
-
-    // 锚点计数摘要（Hub 5 组 / Full 6 组；Hub 未设主密钥时以灰色摘要提示）。
-    const countEl = $('settingsCount');
-    if (countEl) {
-      const s = state.config.settings || {};
-      const hasClientKey = Boolean(s.client_key || s.proxy_api_key);
-      const grp = `${settingsAnchorTargets().length} 组`;
-      countEl.textContent = !isFull && !hasClientKey ? `${grp} · 待设置下发至节点` : grp;
-    }
-
+    if (hub) renderModelCatalogCard();
+    else renderPresetSyncRow();
+    const s = state.config.settings;
+    $('settingsCount').textContent = hub && !(s.client_key || s.proxy_api_key) ? '待设置下发至节点的密钥' : '';
     const gwClientKey = $('gwClientKey');
     const btnGen = $('btnGenClientKey');
     if (btnGen) {
@@ -491,36 +465,43 @@
       };
     }
 
-    if (isFull) {
-      const sysSub = $('sysCurrentVersionSub');
-      if (sysSub && state.systemVersion) {
-        const sv = state.systemVersion;
-        sysSub.textContent = `当前版本: ${sv.current_version || '-'} (SemVer ${sv.semver || '-'} · ${sv.os || ''}/${sv.arch || ''} · ${sv.commit || ''})`;
-      }
-
-      const btnClearCd = $('btnClearAllCooldowns');
-      if (btnClearCd) {
-        btnClearCd.onclick = async () => {
-          const ok = await confirmDialog({
-            title: '解除全部冷却',
-            message: '确定解除所有模型与密钥的当前冷却限制吗？',
-            confirmText: '解除',
-          });
-          if (!ok) return;
-          try {
-            const res = await window.HOST.clearCooldowns();
-            if (res && res.ok) toast('已清除所有冷却状态', 'ok');
-          } catch (e) {
-            toast(e.message, 'err');
-          }
-        };
-      }
-    }
+    renderSystemVersion();
+    renderSettingsCooldown();
 
     // 回填完成 → 重取基线并刷新浮条（配置被外部改动/保存成功时浮条自动收起）。
     markSettingsBaseline();
     settingsSaveBarUpdate();
     applySettingsSections();
+  }
+
+  function renderSystemVersion() {
+    const version = state.systemVersion?.current_version;
+    $('sysCurrentVersionSub').textContent = [version || '—', state.systemUpdateStatus || ''].filter(Boolean).join(' · ');
+  }
+
+  function renderSettingsCooldown() {
+    const count = $('coolingKeyCount');
+    if (!count) return;
+    const keys = new Set(state.cooldownsAll.filter((entry) => entry.key_id).map((entry) => JSON.stringify([entry.provider, entry.key_id])));
+    count.textContent = `${keys.size} 把 Key`;
+    $('btnClearAllCooldowns').disabled = keys.size === 0;
+  }
+
+  async function clearSettingsCooldowns() {
+    const ok = await confirmDialog({
+      title: '解除全部冷却',
+      message: '确定解除所有模型与密钥的当前冷却限制吗？',
+      confirmText: '解除',
+    });
+    if (!ok) return;
+    try {
+      const res = await window.HOST.clearCooldowns();
+      if (!res?.ok) throw new Error(res?.error || '解除失败');
+      await refreshCooldowns();
+      toast('已清除所有冷却状态', 'ok');
+    } catch (e) {
+      toast(scrubUiText(e.message), 'err');
+    }
   }
 
   // 保存浮条上的「保存」：与旧页头「保存全部设置」按钮完全相同的校验与落盘路径

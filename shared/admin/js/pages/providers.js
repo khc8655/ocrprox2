@@ -1102,7 +1102,6 @@
     if (tab === 'providers') renderProvidersList();
     else if (tab === 'models') renderModelsList();
     else if (tab === 'nodes') renderNodesList();
-    else if (tab === 'activity') renderRecentRequests();
   }
 
   // create 弹框归哪个页签管：state 标志 → 页签。
@@ -1144,7 +1143,7 @@
     state.nodeInstallFor = null;
     if (hadExpanded && leaving) renderTabList(leaving);
 
-    document.querySelectorAll('.seg-btn').forEach((b) => {
+    $('navSeg')?.querySelectorAll('.seg-btn').forEach((b) => {
       if (b.getAttribute('data-tab') === tab) {
         b.classList.add('active');
       } else {
@@ -1180,6 +1179,8 @@
       // Re-read on every visit: routes and keys change on other tabs.
       renderAccessView();
     }
+
+    if (tab === 'settings' && !isHubMode() && window.HOST.getToken()) refreshCooldowns();
 
     if (tab === 'providers' && !isHubMode() && window.HOST.capabilities.vaultClient) {
       loadVaultManifest().then((manifest) => {
@@ -1259,7 +1260,7 @@
           setBrandVersion(v);
           if (v && v.ok) {
             state.systemVersion = v;
-            renderSettingsView();
+            renderSystemVersion();
           }
         }).catch(() => {});
       }
@@ -1289,93 +1290,6 @@
     }
   }
 
-  // One snapshot feeds both overview cards (recent requests + error analysis), so
-  // the aggregate can never describe a different window than the table above it.
-  function applyRecentRequests(res) {
-    state.recentRequests = Array.isArray(res.requests) ? res.requests : [];
-    state.recentSource = typeof res.source === 'string' ? res.source : '';
-    state.recentTruncated = Boolean(res.truncated);
-    renderRecentRequests();
-    renderErrorAnalysis();
-  }
-
-  async function loadRecentRequests() {
-    try {
-      const res = await window.HOST.getRecentRequests(50, state.recentFailedOnly);
-      if (res && res.ok) applyRecentRequests(res);
-      return res;
-    } catch (e) {
-      toast(`请求记录加载失败: ${scrubUiText(e.message)}`, 'err');
-      return null;
-    }
-  }
-
-  async function loadActivityData() {
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
-      const [usageRes, recentRes, lanesRes, cdRes] = await Promise.all([
-        window.HOST.getUsage(state.currentPeriod, tz),
-        window.HOST.getRecentRequests(50, state.recentFailedOnly).catch(() => null),
-        window.HOST.getLanes().catch(() => null),
-        window.HOST.getCooldowns().catch(() => null),
-      ]);
-      if (lanesRes && lanesRes.ok) {
-        state.lanes = lanesRes.lane_map || {};
-      }
-      if (cdRes) {
-        const cdMap = {};
-        for (const entry of cdRes.cooldowns || []) {
-          if (entry && entry.target) cdMap[entry.target] = entry.remaining_sec || 0;
-        }
-        state.cooldowns = cdMap;
-        state.cooldownsAll = cdRes.cooldowns || [];
-      }
-      if (usageRes && usageRes.ok) {
-        state.usage = usageRes;
-        window.USAGE.renderKPIs(usageRes, { lanes: state.lanes, cooldowns: state.cooldownsAll });
-        window.USAGE.renderLiveStrip(state.lanes, state.cooldownsAll, clearSingleCooldown);
-        window.USAGE.renderStackedBarChart(usageRes);
-        window.USAGE.renderBreakdown(usageRes);
-      }
-      if (recentRes && recentRes.ok) {
-        applyRecentRequests(recentRes);
-      }
-    } catch (e) {
-      toast(`统计加载失败: ${e.message}`, 'err');
-    }
-  }
-
-  // --- Vault Link Connectivity Test (Full, settings page) ---
-  async function handleTestVaultLink() {
-    const hubUrl = ($('cfgVaultUrl')?.value || '').trim();
-    const nodeToken = ($('cfgVaultToken')?.value || '').trim();
-    if (!hubUrl) return toast('请先填写 Vault 中枢地址', 'warn');
-    const btn = $('btnTestVaultLink');
-    if (btn) btn.disabled = true;
-    toast('正在测试 Vault 中枢连接...', 'info');
-    try {
-      const tokenForReq = isMaskedSecretVal(nodeToken) ? '' : nodeToken;
-      const res = await window.HOST.fetchVaultManifest(hubUrl, tokenForReq);
-      if (res && res.ok && res.providers && typeof res.providers === 'object') {
-        toast(`连接成功：中枢可用供应商 ${Object.keys(res.providers).length} 个`, 'ok');
-      } else {
-        toast(`连接失败: ${scrubUiText(res?.error || `HTTP ${res?.status || '请求未成功'}`)}`, 'err');
-      }
-    } catch (e) {
-      toast(`连接失败: ${scrubUiText(e.message)}`, 'err');
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  }
-
-  // =====================================================================
-  // 供应商列表（组件 3 · listRow）：分组「需要处理 / 正常 / 已停用」问题优先，
-  // 行 = logo + 名称 | 次要信息（预设版本 · 地址；出问题改为原因，红字）|
-  // 状态 | Key 健康条 + N/M 校验通过 | 被 N 个模型使用。
-  // =====================================================================
-
-  // Full 端：问一次 preset-status，把 has_update 的供应商 id 记进 state（列表行
-  // 「可更新」弱警告用）。静默失败：拿不到就不标，绝不阻塞列表本身。
   async function refreshPresetUpdateFlags() {
     if (isHubMode() || typeof window.HOST.getPresetStatus !== 'function') return;
     try {
@@ -1387,8 +1301,11 @@
         }
       }
       state.presetUpdateFlags = flags;
+      updatePresetSyncStatus(res);
       renderProvidersList();
-    } catch (_) {}
+    } catch (_) {
+      updatePresetSyncStatus(null);
+    }
   }
 
   // 去掉协议前缀的地址展示（api.siliconflow.cn/v1）。

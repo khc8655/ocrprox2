@@ -16,8 +16,7 @@
     // （这正是「导出 JSON」「选择文件导入」点了没反应的历史根因）。
     mountSettingRows();
     setupConfigBackup();
-    // 设置页骨架：分组锚点 + 保存浮条（脏检查）。浮条元素挂在 #viewSettings 里，
-    // 保存走 saveSettingsFromBar()（原页头「保存全部设置」的处理体）。
+    // 设置分节和保存浮条。
     setupSettingsChrome();
     // Only fetch data when a credential is already present. An unauthenticated
     // page load must not issue /api/* requests: every one of those is a 401 and
@@ -150,7 +149,6 @@
     const topVersionBox = $('topVersionBox');
     const cfgVaultLinkBox = $('cfgVaultLinkBox');
     const fullOverviewBox = $('fullOverviewBox');
-    const btnClearAllCooldowns = $('btnClearAllCooldowns');
 
     if (navModels) navModels.hidden = false;
     if (navNodes) navNodes.hidden = !caps.nodeManager;
@@ -163,23 +161,12 @@
     if (topVersionBox) topVersionBox.hidden = !caps.vaultHub;
     if (cfgVaultLinkBox) cfgVaultLinkBox.hidden = !caps.vaultClient;
     if (fullOverviewBox) fullOverviewBox.hidden = isHub;
-    if (btnClearAllCooldowns) btnClearAllCooldowns.hidden = !caps.kbModels;
     // 中枢没有数据面：这两个分组的参数只是「下发给 Lite 节点的默认值」，
     // 不说明白的话没人知道改了它影响谁。
     const hubRoutingScopeNote = $('hubRoutingScopeNote');
     if (hubRoutingScopeNote) hubRoutingScopeNote.hidden = !isHub;
-    const hubGuardScopeNote = $('hubGuardScopeNote');
-    if (hubGuardScopeNote) hubGuardScopeNote.hidden = !isHub;
     const sysBox = $('systemUpdateBox');
     if (sysBox) sysBox.hidden = !caps.systemUpdate;
-    // 「中枢连接与升级」分组（Vault 连接 + 版本与升级）只有 Full 有这两个能力；
-    // Hub 端两个子块都隐藏，整组也隐藏，锚点清单同步少一组。
-    const hubLinkGrp = $('settingsGrpHub');
-    if (hubLinkGrp) hubLinkGrp.hidden = !(caps.vaultClient || caps.systemUpdate);
-    // 预设与中枢同步：Full only（Hub 主机没有 preset-status / sync 能力）。
-    const presetSyncBox = $('presetSyncBox');
-    if (presetSyncBox) presetSyncBox.hidden = !caps.kbModels;
-
     const provSub = $('providersSubtitle');
     if (provSub) {
       provSub.textContent = isHub
@@ -189,11 +176,6 @@
     const modelsTitle = $('modelsTitle');
     if (modelsTitle) {
       modelsTitle.textContent = '模型';
-    }
-    // 「并发护栏」在 Hub 上只是下发默认值，Lite 节点会忽略 —— 一句话说清，不再铺标题 + 副标题。
-    const cgTitle = $('concurrencyGuardTitle');
-    if (cgTitle) {
-      cgTitle.textContent = isHub ? '并发护栏（Lite 节点自动忽略）' : '并发护栏';
     }
     // Hub 登录后默认进「节点」（导航已无「概览」页）；Full 仍是「概览」。
     state.activeTab = isHub ? 'nodes' : 'activity';
@@ -266,6 +248,11 @@
           settleConfirmDialog(false);
           return;
         }
+        const requestError = $('requestErrorDialog');
+        if (requestError && !requestError.hidden) {
+          closeDialogById(requestError.id);
+          return;
+        }
         let closedSomething = false;
         // 「新增」编辑器（列表顶部的空白 .editor）：Esc 直接丢弃 —— 必须重绘它
         // 所属的列表，否则空白的 create 编辑器还留在 DOM 里（state 标志清了
@@ -303,7 +290,12 @@
 
     const poll = async () => {
       if (document.visibilityState === 'hidden' || !window.HOST.getToken()) return;
-      if (state.activeTab !== 'providers' && state.activeTab !== 'models' && state.activeTab !== 'activity') return;
+      const tab = state.activeTab;
+      if (tab === 'settings') {
+        await refreshCooldowns();
+        return;
+      }
+      if (tab !== 'providers' && tab !== 'models') return;
       // 刷新页面上已经渲染出来的 Key 状态列。冷却会自己到期、也可能被解除，
 // 不回写的话用户得手动折叠再展开才看得到变化。
       const repaintKeyStatusCells = () => {
@@ -327,28 +319,9 @@
       };
       state.repaintKeyStatusCells = repaintKeyStatusCells;
       try {
-        const [lanesRes, cdRes] = await Promise.all([
-          window.HOST.getLanes(),
-          window.HOST.getCooldowns(),
-        ]);
-        if (lanesRes && lanesRes.ok) {
-          state.lanes = lanesRes.lane_map || {};
-        }
-        if (cdRes) {
-          const cdMap = {};
-          for (const entry of cdRes.cooldowns || []) {
-            if (entry && entry.target) cdMap[entry.target] = entry.remaining_sec || 0;
-          }
-          state.cooldowns = cdMap;
-          state.cooldownsAll = cdRes.cooldowns || [];
-        }
+        const [lanesRes] = await Promise.all([window.HOST.getLanes(), refreshCooldowns()]);
+        if (lanesRes?.ok) state.lanes = lanesRes.lane_map || {};
         if (state.activeTab === 'providers') repaintKeyStatusCells();
-        if (state.activeTab === 'activity' && window.USAGE) {
-          if (state.usage) {
-            window.USAGE.renderKPIs(state.usage, { lanes: state.lanes, cooldowns: state.cooldownsAll });
-          }
-          window.USAGE.renderLiveStrip(state.lanes, state.cooldownsAll, clearSingleCooldown);
-        }
       } catch (_) {}
     };
 
@@ -450,125 +423,43 @@
     // registered closer below.
     registerDialog('nodeInstallOverlay', closeNodeInstallOverlay);
 
-    clk($('btnTestVaultLink'), handleTestVaultLink);
-
-    // Analytics Period Selector
     const periodSeg = $('activityPeriodSeg');
-    if (periodSeg) {
-      periodSeg.querySelectorAll('.seg-btn').forEach((btn) => {
-        clk(btn, async () => {
-          const p = btn.getAttribute('data-period');
-          if (!p || p === state.currentPeriod) return;
-          state.currentPeriod = p;
-          periodSeg.querySelectorAll('.seg-btn').forEach((b) => {
-            if (b.getAttribute('data-period') === p) b.classList.add('active');
-            else b.classList.remove('active');
-          });
-          await loadActivityData();
+    periodSeg?.querySelectorAll('[data-period]').forEach((btn) => {
+      clk(btn, () => {
+        state.currentPeriod = btn.dataset.period;
+        periodSeg.querySelectorAll('[data-period]').forEach((option) => {
+          option.classList.toggle('on', option === btn);
+          option.setAttribute('aria-pressed', String(option === btn));
         });
+        loadActivityData();
       });
-    }
-
-    // Analytics 3-Dimension Breakdown Sub-Tabs (M10)
-    const dimSeg = $('usageDimensionSeg');
-    if (dimSeg) {
-      dimSeg.querySelectorAll('.seg-btn').forEach((btn) => {
-        clk(btn, () => {
-          const dim = btn.getAttribute('data-dim');
-          if (!dim) return;
-          window.USAGE.state.subTab = dim;
-          dimSeg.querySelectorAll('.seg-btn').forEach((b) => {
-            if (b.getAttribute('data-dim') === dim) b.classList.add('active');
-            else b.classList.remove('active');
-          });
-          if (state.usage) window.USAGE.renderBreakdown(state.usage);
-        });
-      });
-    }
-
-    const btnClearTraces = $('btnClearTraces');
-    if (btnClearTraces) {
-      clk(btnClearTraces, async () => {
-        // The endpoint only empties the in-memory trace ring; the usage ledger
-        // behind「最近请求」/「错误分析」is untouched, so the wording must not
-        // promise more than it does.
-        const ok = await confirmDialog({
-          title: '清空内存请求轨迹',
-          message: '确定清空内存中的请求轨迹吗？账本记录（最近请求与错误分析）会保留。',
-          confirmText: '清空',
-        });
-        if (!ok) return;
-        try {
-          const res = await window.HOST.clearTraces();
-          if (res && res.ok) {
-            toast('内存轨迹已清空', 'ok');
-            await loadActivityData();
-          }
-        } catch (e) {
-          toast(scrubUiText(e.message), 'err');
-        }
-      });
-    }
-
-    const recentSeg = $('recentReqSeg');
-    if (recentSeg) {
-      recentSeg.querySelectorAll('.seg-btn').forEach((btn) => {
-        clk(btn, async () => {
-          const failed = btn.getAttribute('data-failed') === '1';
-          if (failed === state.recentFailedOnly) return;
-          state.recentFailedOnly = failed;
-          // An expanded row keyed to the previous window would outlive its record.
-          state.activeEditorKey = null;
-          recentSeg.querySelectorAll('.seg-btn').forEach((b) => {
-            b.classList.toggle('active', b === btn);
-          });
-          await loadRecentRequests();
-        });
-      });
-    }
-
-    clk($('btnRefreshActivity'), async () => {
-      await loadActivityData();
-      toast('运行监控与统计已刷新', 'ok');
     });
-
-    const chartMetricSeg = $('usageChartMetricSeg');
-    if (chartMetricSeg) {
-      chartMetricSeg.querySelectorAll('.seg-btn').forEach((btn) => {
-        clk(btn, () => {
-          const m = btn.getAttribute('data-metric');
-          if (!m) return;
-          window.USAGE.state.chartMetric = m;
-          chartMetricSeg.querySelectorAll('.seg-btn').forEach((b) => {
-            b.classList.toggle('active', b.getAttribute('data-metric') === m);
-          });
-          if (state.usage) window.USAGE.renderStackedBarChart(state.usage);
-        });
-      });
+    clk($('btnClearErrors'), clearOverviewErrors);
+    for (const id of ['btnCloseRequestError', 'btnDoneRequestError']) {
+      clk($(id), () => closeDialogById('requestErrorDialog'));
     }
   }
 
+  async function refreshCooldowns() {
+    const requestId = ++cooldownRefreshID;
+    try {
+      const res = await window.HOST.getCooldowns();
+      if (requestId !== cooldownRefreshID || !res?.ok) return;
+      state.cooldownsAll = res.cooldowns || [];
+      state.cooldowns = Object.fromEntries(state.cooldownsAll.map((entry) => [entry.target, entry.remaining_sec || 0]));
+      renderSettingsCooldown();
+    } catch (_) {}
+  }
+
+  let cooldownRefreshID = 0;
   async function clearSingleCooldown(target) {
     if (!target) return;
     try {
       const res = await window.HOST.clearCooldowns(target);
       if (res && res.ok) {
         toast(`已解除冷却: ${target}`, 'ok');
-        const cdRes = await window.HOST.getCooldowns();
-        if (cdRes) {
-          const cdMap = {};
-          for (const entry of cdRes.cooldowns || []) {
-            if (entry && entry.target) cdMap[entry.target] = entry.remaining_sec || 0;
-          }
-          state.cooldowns = cdMap;
-          state.cooldownsAll = cdRes.cooldowns || [];
-        }
-        if (state.activeTab === 'activity' && window.USAGE) {
-          if (state.usage) window.USAGE.renderKPIs(state.usage, { lanes: state.lanes, cooldowns: state.cooldownsAll });
-          window.USAGE.renderLiveStrip(state.lanes, state.cooldownsAll, clearSingleCooldown);
-        } else if (state.activeTab === 'providers') {
-          renderProvidersList();
-        }
+        await refreshCooldowns();
+        if (state.activeTab === 'providers') renderProvidersList();
       }
     } catch (e) {
       toast(`解除冷却失败: ${e.message}`, 'err');
@@ -881,6 +772,10 @@
       toast('正在检测最新版本...', 'info');
       try {
         const data = await window.HOST.checkSystemUpdate();
+        if (data?.network_error || typeof data?.has_update === 'boolean') {
+          state.systemUpdateStatus = data.network_error ? '检查失败' : data.has_update ? '有新版本' : '已是最新';
+          renderSystemVersion();
+        }
         if (box) {
           box.hidden = false;
           box.classList.remove('hidden');
@@ -968,20 +863,7 @@
       }
     });
 
-    clk($('btnRestartService'), async () => {
-      const ok = await confirmDialog({
-        title: '平滑重启服务',
-        message: '确定向服务发送平滑重启信号 (SIGTERM) 吗？(systemd 托管下约 2-3 秒自动恢复)',
-        confirmText: '重启',
-      });
-      if (!ok) return;
-      try {
-        const res = await window.HOST.restartService();
-        toast(res?.message || '已触发平滑重启', 'ok');
-      } catch (e) {
-        toast(`重启失败: ${e.message}`, 'err');
-      }
-    });
+
   }
 
   // --- Add Provider: source switch (custom vs vault on-demand) ---

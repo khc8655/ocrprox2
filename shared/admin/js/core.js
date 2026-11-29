@@ -12,14 +12,6 @@
   const state = {
     config: null,
     nodes: [],
-    usage: null,
-    // Ledger-backed recent request window (GET /api/admin/recent-requests).
-    // Kept here so the request table and the failure analysis aggregate share one
-    // snapshot: both cards must describe the same 50 records at all times.
-    recentRequests: [],
-    recentSource: '',
-    recentTruncated: false,
-    recentFailedOnly: false,
     lanes: {},
     cooldowns: {},
     cooldownsAll: [],
@@ -212,8 +204,32 @@
 
   async function copyToClipboard(text, msg) {
     if (!text) return toast('无可复制内容', 'warn');
-    try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(String(text)); return toast(msg || '已复制', 'ok'); } } catch (_) {}
-    toast('请手动复制', 'warn');
+    const value = String(text);
+    const success = () => toast(msg || '已复制', 'ok');
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        return success();
+      }
+    } catch (_) {}
+
+    // Full can be served over plain HTTP, where the Clipboard API is unavailable.
+    const previous = document.activeElement;
+    const input = ce('textarea');
+    input.className = 'clipboard-fallback';
+    input.readOnly = true;
+    input.value = value;
+    document.body.appendChild(input);
+    let copied = false;
+    try {
+      input.select();
+      copied = document.execCommand('copy');
+    } catch (_) {
+    } finally {
+      input.remove();
+      previous?.focus();
+    }
+    return copied ? success() : toast('复制失败', 'warn');
   }
 
   function isHubMode() {

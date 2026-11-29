@@ -46,131 +46,46 @@
          page:stats 是 Hub 的统计页，由 nodes-stats 包展开落地） -->
     <section id="viewActivity">
       <!-- page:overview -->
-      <!-- Full Node Analytics & Traces -->
       <div id="fullOverviewBox" hidden>
         <div class="view-header">
-          <div class="view-headings">
-            <h1 class="view-title">网关运行概览</h1>
-            <span class="view-count" id="overviewCount"></span>
-          </div>
-          <div class="view-actions">
-            <button class="btn" id="btnRefreshActivity" type="button">刷新数据</button>
-            <div class="seg" id="activityPeriodSeg">
-              <button class="seg-btn active" data-period="today" type="button">今日</button>
-              <button class="seg-btn" data-period="7d" type="button">近 7 天</button>
-              <button class="seg-btn" data-period="30d" type="button">近 30 天</button>
-              <button class="seg-btn" data-period="all" type="button">全部</button>
-            </div>
+          <h1 class="view-title">概览</h1>
+          <div class="segp" id="activityPeriodSeg" role="group" aria-label="统计周期">
+            <button class="segp-btn on" data-period="today" type="button" aria-pressed="true">今天</button>
+            <button class="segp-btn" data-period="7d" type="button" aria-pressed="false">7 天</button>
+            <button class="segp-btn" data-period="30d" type="button" aria-pressed="false">30 天</button>
           </div>
         </div>
 
-        <!-- 8 项 KPI 用指标带（.metric-grid + .metric-box，仅边框无阴影）：
-             数值与说明仍按 id 填充（usage.js renderKPIs），结构换成组件 9 的格子。 -->
-        <div class="metric-grid">
-          <div class="metric-box">
-            <span class="metric-box-label">请求总数</span>
-            <div class="metric-box-val tabular" id="statRequests">0</div>
-            <span class="metric-box-label" id="statRequestsSub">-</span>
+        <div class="gcard overview-metrics">
+          <div class="overview-metric">
+            <div class="text-muted text-xs">请求</div>
+            <strong class="tabular" id="statRequests">—</strong>
+            <div class="text-xs" id="statRequestsSub">成功率 —</div>
           </div>
-          <div class="metric-box">
-            <span class="metric-box-label">请求成功率</span>
-            <div class="metric-box-val tabular" id="statSuccess">-</div>
-            <span class="metric-box-label" id="statSuccessSub">-</span>
+          <div class="overview-metric">
+            <div class="text-muted text-xs">Token</div>
+            <strong class="tabular" id="statTokens">—</strong>
+            <div class="text-xs" id="statTokensSub">输入 — · 输出 —</div>
           </div>
-          <div class="metric-box">
-            <span class="metric-box-label">Token 总消耗</span>
-            <div class="metric-box-val tabular" id="statTokens">0</div>
-            <span class="metric-box-label" id="statTokensSub">-</span>
-          </div>
-          <div class="metric-box">
-            <span class="metric-box-label">缓存命中与写入</span>
-            <div class="metric-box-val tabular" id="statCacheHit">0%</div>
-            <span class="metric-box-label" id="statCacheHitSub">-</span>
-          </div>
-          <div class="metric-box">
-            <span class="metric-box-label">平均首字 (TTFT)</span>
-            <div class="metric-box-val tabular" id="statTTFT">-</div>
-            <span class="metric-box-label" id="statTTFTSub">-</span>
-          </div>
-          <div class="metric-box">
-            <span class="metric-box-label">生成速率 (TPS)</span>
-            <div class="metric-box-val tabular" id="statTPS">-</div>
-            <span class="metric-box-label" id="statTPSSub">-</span>
-          </div>
-          <div class="metric-box">
-            <span class="metric-box-label">上下行流量</span>
-            <div class="metric-box-val tabular" id="statBandwidth">0 B</div>
-            <span class="metric-box-label" id="statBandwidthSub">-</span>
-          </div>
-          <div class="metric-box">
-            <span class="metric-box-label">活跃路由 / 实时并发</span>
-            <div class="metric-box-val tabular" id="statActiveScope">-</div>
-            <span class="metric-box-label" id="statActiveScopeSub">-</span>
+          <div class="overview-metric">
+            <div class="text-muted text-xs">失败</div>
+            <strong class="tabular overview-fail" id="statFailures">—</strong>
+            <div class="text-xs" id="statFailuresSub">—</div>
           </div>
         </div>
 
-        <div class="card card-pad" id="liveRuntimeStripCard" hidden>
-          <div class="live-strip" id="liveRuntimeStrip"></div>
+        <div class="gcard overview-chart" id="usageChartBox">
+          <p class="text-muted text-sm">正在加载用量…</p>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <div class="card-headings">
-              <h2 class="card-title">吞吐与 Token 趋势</h2>
-              <div class="chart-legend" id="usageChartLegend"></div>
-            </div>
-            <div class="seg" id="usageChartMetricSeg">
-              <button class="seg-btn active" data-metric="tokens" type="button">Token 消耗</button>
-              <button class="seg-btn" data-metric="requests" type="button">请求与异常</button>
-            </div>
-          </div>
-          <div class="card-pad" id="usageChartWrapper">
-            <div id="usageChartBox"></div>
-          </div>
-        </div>
+        <div class="glabel"><span>按模型</span></div>
+        <div class="gcard" id="usageModelRanks"></div>
 
-        <div class="card">
-          <div class="card-header">
-            <div class="card-headings">
-              <h2 class="card-title">多维用量统计</h2>
-              <div class="card-sub">点击任意行展开详情</div>
-            </div>
-            <div class="seg" id="usageDimensionSeg">
-              <button class="seg-btn active" data-dim="providers" type="button">按供应商</button>
-              <button class="seg-btn" data-dim="models" type="button">按模型</button>
-              <button class="seg-btn" data-dim="keys" type="button">按密钥</button>
-              <button class="seg-btn" data-dim="endpoints" type="button">按接口通道</button>
-            </div>
-          </div>
-          <div id="usageBreakdownList"></div>
+        <div class="glabel">
+          <span id="overviewErrorsTitle">错误日志</span>
+          <button class="text-link" id="btnClearErrors" type="button" disabled>清空</button>
         </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div class="card-headings">
-              <h2 class="card-title">最近请求</h2>
-              <div class="card-sub" id="recentReqSub">来自账本，重启后仍保留</div>
-            </div>
-            <div class="fields">
-              <div class="seg" id="recentReqSeg">
-                <button class="seg-btn active" data-failed="0" type="button">全部</button>
-                <button class="seg-btn" data-failed="1" type="button">仅失败与重试</button>
-              </div>
-              <button class="btn btn--sm btn--danger" id="btnClearTraces" type="button" title="只清内存轨迹，账本记录保留">清空</button>
-            </div>
-          </div>
-          <div id="recentReqList"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div class="card-headings">
-              <h2 class="card-title">错误分析</h2>
-              <div class="card-sub" id="errorAnalysisSub">基于最近 50 条请求中的失败记录统计</div>
-            </div>
-          </div>
-          <div id="errorAnalysisList"></div>
-        </div>
+        <div class="gcard" id="recentReqList"></div>
       </div>
       <!-- /page:overview -->
 
@@ -444,78 +359,29 @@
 
     <!-- page:access -->
     <section id="viewAccess" hidden>
-      <div class="view-header">
-        <div class="view-headings">
-          <h1 class="view-title">接入信息</h1>
-          <span class="view-count" id="accessCount"></span>
-        </div>
-      </div>
-
-      <div class="glabel">
-        <span>客户端接入</span>
-        <div class="segp" id="gwClientSeg" role="tablist" aria-label="客户端协议">
-          <button class="segp-btn on" type="button" data-gw-client="openai">OpenAI 兼容</button>
-          <button class="segp-btn" type="button" data-gw-client="anthropic">Claude 系</button>
-        </div>
-      </div>
-      <div class="gcard" id="gwCopyChips">
-        <div class="srow2">
-          <div class="t">
-            <span id="chipBaseLabel">base_url</span>
-            <span class="tipwrap"><button class="qi" type="button" aria-label="说明">?</button><span class="tip" id="gwAccessNote" role="tooltip"></span></span>
+      <div class="view-header"><h1 class="view-title">接入信息</h1></div>
+      <div class="console-narrow">
+        <div class="gcard" id="gwCopyChips">
+          <div class="access-copy-row">
+            <span>OpenAI 地址</span><span class="access-copy-value tabular" id="accessOpenAI"></span>
+            <button class="btn btn--sm btn--ghost" type="button" data-copy="openai" aria-label="复制 OpenAI 地址">复制</button>
           </div>
-          <div class="c">
-            <input class="input input--code input--wide" id="chipBaseValue" readonly>
-            <button class="btn" type="button" data-copy="base" title="复制基址">复制</button>
+          <div class="access-copy-row">
+            <span>Claude 地址</span><span class="access-copy-value tabular" id="accessClaude"></span>
+            <button class="btn btn--sm btn--ghost" type="button" data-copy="claude" aria-label="复制 Claude 地址">复制</button>
+          </div>
+          <div class="access-copy-row">
+            <span>API Key</span><span class="access-copy-value" id="accessKey"></span>
+            <button class="btn btn--sm btn--ghost" type="button" data-copy="key" aria-label="复制 API Key">复制</button>
           </div>
         </div>
-        <div class="srow2">
-          <div class="t">
-            <span>API Key</span>
-            <span class="tipwrap"><button class="qi" type="button" aria-label="说明">?</button><span class="tip" role="tooltip"><b>API Key</b>客户端请求 /v1/* 携带的主密钥；可在「设置 · 接入」中生成或更换。</span></span>
-          </div>
-          <div class="c">
-            <input class="input input--code input--wide privacy-mask" id="chipKeyValue" readonly placeholder="尚未配置，到「设置 · 接入」生成">
-            <button class="btn" type="button" data-copy="key" title="复制主客户端密钥">复制</button>
-          </div>
+        <div class="glabel">
+          <span id="gwModelCount">模型</span>
+          <button class="text-link" type="button" id="btnCopyAllModels" disabled>复制全部</button>
         </div>
-        <div class="srow2">
-          <div class="t"><span>请求地址</span></div>
-          <div class="c">
-            <input class="input input--code input--wide" id="chipEndpointValue" readonly>
-            <button class="btn" type="button" data-copy="endpoint" title="复制请求地址">复制</button>
-          </div>
-        </div>
-        <div class="srow2-stack" id="gwAccessKeyState" hidden>
-          <span class="access-note access-note--warn">尚未配置客户端密钥：去「设置 · 接入」生成一把，否则所有请求都会被 401</span>
-        </div>
+        <div class="gcard access-model-chips" id="gwModelChips"></div>
+        <p class="access-model-note text-xs text-muted">点一下模型名即复制。</p>
       </div>
-
-      <div class="glabel">
-        <span>模拟请求</span>
-        <div class="segp" id="gwTestProto" role="tablist" aria-label="模拟请求协议">
-          <button class="segp-btn on" type="button" data-gw-proto="openai">OpenAI 兼容</button>
-          <button class="segp-btn" type="button" data-gw-proto="anthropic">Claude 系</button>
-        </div>
-      </div>
-      <div class="gcard gcard--padded">
-        <div class="input-row gw-test-row">
-          <input class="input" id="gwTestModel" list="gwTestModelList" placeholder="模型 ID（可从下拉选）" />
-          <datalist id="gwTestModelList"></datalist>
-          <input class="input" id="gwTestPrompt" value="你好" placeholder="要说的话，默认「你好」" />
-          <button class="btn btn--primary" type="button" id="btnGwTestSend">发送</button>
-        </div>
-        <div class="gw-test-result" id="gwTestResult" hidden></div>
-      </div>
-
-      <div class="glabel">
-        <span>可用模型 <span class="pill tabular" id="gwModelCount">0</span></span>
-        <button class="btn btn--sm" type="button" id="btnCopyAllModels" hidden>复制全部</button>
-      </div>
-      <div class="gw-model-grid" id="gwModelChips"></div>
-
-      <div class="glabel"><span>支持的接口</span></div>
-      <div class="gcard" id="gwEndpointChips"></div>
     </section>
     <!-- /page:access -->
 
@@ -528,94 +394,80 @@
         </div>
       </div>
 
-      <div>
-          <div class="sect-head" id="settingsSectHubLite" hidden>
-            <h2>Lite 节点</h2>
-            <p>保存后随配置下发给所有 Lite 节点，节点下次同步时生效。</p>
-          </div>
-          <div id="settingsGrpAccess">
-            <div class="glabel"><span>接入</span></div>
-            <div class="gcard" id="gatewayAccessRows"></div>
-          </div>
+      <div id="settingsContent">
+        <div class="sect-head" id="settingsSectFullLocal" hidden>
+          <h2>本机</h2><p>只影响这台节点。</p>
+        </div>
+        <div class="sect-head" id="settingsSectHubLite" hidden>
+          <h2>Lite 节点</h2>
+          <p>保存后随配置下发给所有 Lite 节点，节点下次同步时生效。</p>
+        </div>
+        <div id="settingsGrpAccess">
+          <div class="glabel"><span>接入</span></div>
+          <div class="gcard" id="gatewayAccessRows"></div>
+        </div>
 
-          <div id="settingsGrpRouting">
-            <div class="glabel">
-              <span>路由与冷却</span>
-              <button class="btn btn--sm btn--danger" id="btnClearAllCooldowns" type="button" hidden>解除全部冷却</button>
-            </div>
-            <div class="notice-strip mb-2" id="hubRoutingScopeNote" hidden><span>中枢没有数据面：这里改的是「下发给 Lite 节点的默认值」，由 Lite 节点按它分流、冷却、超时。已装好的 Full 节点用自己的本地设置，不受这里影响。</span></div>
-            <div class="gcard" id="routingPolicyRows"></div>
-          </div>
+        <div id="settingsGrpRouting">
+          <div class="glabel"><span id="settingsRoutingTitle">路由与冷却</span></div>
+          <div class="notice-strip mb-2" id="hubRoutingScopeNote" hidden><span>中枢没有数据面：这里改的是「下发给 Lite 节点的默认值」，由 Lite 节点按它分流、冷却、超时。已装好的 Full 节点用自己的本地设置，不受这里影响。</span></div>
+          <div class="gcard" id="routingPolicyRows"></div>
+        </div>
 
-          <div id="settingsGrpGuards">
-            <div class="glabel">
-              <span id="concurrencyGuardTitle">并发护栏</span>
-            </div>
-            <div class="notice-strip mb-2" id="hubGuardScopeNote" hidden><span>同样只是下发默认值：Lite 节点按这里的上限限制并发，超出时会排队而不是打爆上游。Full 节点用自己的本地设置。</span></div>
-            <div class="gcard" id="concurrencyGuardRows"></div>
-          </div>
+        <div id="settingsGrpCooldown" hidden>
+          <div class="glabel"><span>冷却</span></div>
+          <div class="gcard" id="cooldownRows"></div>
+        </div>
 
-          <div class="sect-head" id="settingsSectHubSelf" hidden>
-            <h2>中枢</h2>
-            <p>只影响中枢本身，不下发给任何节点。</p>
-          </div>
-          <div id="settingsGrpCatalog">
-            <div class="glabel">
-              <span id="grpCatalogTitle">模型目录</span>
-            </div>
-            <div class="gcard" id="modelCatalogBox" hidden>
-              <div id="modelCatalogRows"></div>
-            </div>
-            <div class="gcard" id="presetSyncBox" hidden>
-              <div id="presetSyncRows"></div>
-              <div class="srow2-stack hidden" id="presetSyncResult" hidden></div>
-            </div>
-          </div>
+        <div id="settingsGrpGuards">
+          <div class="glabel"><span>并发</span></div>
+          <div class="gcard" id="concurrencyGuardRows"></div>
+        </div>
 
-          <div id="settingsGrpBackup">
-            <div class="glabel"><span>备份与迁移</span></div>
-            <div class="gcard" id="configBackupBox">
-              <div id="configBackupRows"></div>
-              <div class="srow2-stack">
-                <details class="adv-details" id="rawJsonDetails">
-                  <summary>高级（原始 JSON 查看与直接保存）</summary>
-                  <div class="adv-body">
-                    <textarea class="textarea textarea--json" id="rawConfigTextarea" placeholder="展开后自动加载当前配置 JSON..."></textarea>
-                    <div class="form-actions">
-                      <button class="btn" id="btnRefreshRawJson" type="button">重新载入当前配置</button>
-                      <button class="btn" id="btnFormatRawJson" type="button">格式化 JSON</button>
-                      <button class="btn btn--primary" id="btnSaveRawJson" type="button">应用此 JSON 配置</button>
-                    </div>
-                  </div>
-                </details>
-              </div>
-            </div>
+        <div class="settings-section" id="settingsGrpHub" hidden>
+          <div class="sect-head"><h2>中枢连接</h2><p>从中枢拉取供应商预设与配置。</p></div>
+          <div class="gcard" id="cfgVaultLinkBox">
+            <div id="vaultLinkRows"></div>
+            <div id="presetSyncRows"></div>
+            <div class="srow2-stack hidden" id="presetSyncResult" hidden></div>
           </div>
+        </div>
 
-          <div id="settingsGrpHub" hidden>
-            <div id="cfgVaultLinkBox" hidden>
-              <div class="glabel">
-                <span>Vault 中枢连接</span>
-                <button class="btn btn--sm" id="btnTestVaultLink" type="button">测试连接</button>
-              </div>
-              <div class="gcard" id="vaultLinkRows"></div>
-            </div>
+        <div class="sect-head" id="settingsSectHubSelf" hidden>
+          <h2>中枢</h2>
+          <p>只影响中枢本身，不下发给任何节点。</p>
+        </div>
+        <div id="settingsGrpCatalog" hidden>
+          <div class="glabel"><span>模型目录</span></div>
+          <div class="gcard" id="modelCatalogBox"><div id="modelCatalogRows"></div></div>
+        </div>
 
+        <div id="settingsGrpBackup">
+          <div class="sect-head settings-section" id="settingsSectFullSystem" hidden><h2>系统</h2></div>
+          <div class="glabel" id="settingsBackupTitle"><span>备份与迁移</span></div>
+          <div class="gcard" id="configBackupBox">
             <div id="systemUpdateBox" hidden>
-              <div class="glabel">
-                <span>版本与升级</span>
-                <div class="fields">
-                  <button class="btn btn--sm" id="btnCheckSystemUpdate" type="button">检查程序更新</button>
-                  <button class="btn btn--sm btn--danger" id="btnRestartService" type="button">平滑重启服务</button>
+              <div class="srow2">
+                <div class="t">版本</div>
+                <div class="c">
+                  <span class="text-xs text-muted tabular" id="sysCurrentVersionSub">—</span>
+                  <button class="btn" id="btnCheckSystemUpdate" type="button">检查更新</button>
                 </div>
               </div>
-              <div class="gcard">
-                <div class="srow2">
-                  <div class="t">当前版本</div>
-                  <div class="c"><span class="text-xs text-muted tabular" id="sysCurrentVersionSub">-</span></div>
+              <div class="srow2-stack hidden" id="systemUpdateResult" hidden></div>
+            </div>
+            <div id="configBackupRows"></div>
+            <div class="srow2-stack" id="settingsRawConfig">
+              <details class="adv-details" id="rawJsonDetails">
+                <summary>高级（原始 JSON 查看与直接保存）</summary>
+                <div class="adv-body">
+                  <textarea class="textarea textarea--json" id="rawConfigTextarea" placeholder="展开后自动加载当前配置 JSON..."></textarea>
+                  <div class="form-actions">
+                    <button class="btn" id="btnRefreshRawJson" type="button">重新载入当前配置</button>
+                    <button class="btn" id="btnFormatRawJson" type="button">格式化 JSON</button>
+                    <button class="btn btn--primary" id="btnSaveRawJson" type="button">应用此 JSON 配置</button>
+                  </div>
                 </div>
-                <div class="srow2-stack hidden" id="systemUpdateResult" hidden></div>
-              </div>
+              </details>
             </div>
           </div>
         </div>
@@ -625,6 +477,19 @@
   </main>
 
   <!-- shared -->
+  <div class="dialog hidden" id="requestErrorDialog" hidden role="dialog" aria-modal="true" aria-labelledby="requestErrorTitle">
+    <div class="dialog-panel">
+      <div class="dialog-head">
+        <h2 class="dialog-title" id="requestErrorTitle">请求失败详情</h2>
+        <button class="dialog-close" id="btnCloseRequestError" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="dialog-scroll" id="requestErrorBody"></div>
+      <div class="dialog-foot">
+        <div class="dialog-foot-left"></div>
+        <div class="dialog-foot-right"><button class="btn" id="btnDoneRequestError" type="button">关闭</button></div>
+      </div>
+    </div>
+  </div>
   <!-- 统一确认弹框（窄版）：删除 / 吊销 / 轮换 / 覆盖类二次确认。 -->
   <div class="dialog hidden" id="confirmDialog" hidden>
     <div class="dialog-panel dialog-panel--sm">
