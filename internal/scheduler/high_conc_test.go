@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/khc8655/llmproxy2/internal/types"
 )
@@ -45,6 +46,18 @@ func TestScheduler_HighConcurrencyStrategies_Weighted_LeastBusy_Fast_RoundRobin(
 	if counts["p1:k1"] != 6 || counts["p1:k2"] != 2 || counts["p1:k3"] != 2 {
 		t.Errorf("weighted SWRR mismatch: got %v, want k1=6, k2=2, k3=2", counts)
 	}
+	t.Run("cooldown does not consume a turn", func(t *testing.T) {
+		sched.Cooldowns().ApplyCooldown("p1", "emb-model", "k1", 429, time.Minute, time.Minute, time.Minute, time.Minute)
+		defer sched.Cooldowns().ClearKey("p1", "k1")
+		counts := map[string]int{}
+		for i := 0; i < 10; i++ {
+			order := sched.OrderCandidates(weightedRoute, providers, "emb-model")
+			counts[order[0].KeyTag]++
+		}
+		if counts["p1:k1"] != 0 || counts["p1:k2"] != 5 || counts["p1:k3"] != 5 {
+			t.Errorf("cooldown changed the surviving keys' shares: got %v", counts)
+		}
+	})
 
 	// 2. Round-robin with free-slot partitioning (saturated MaxConc=1 moved after free slot)
 	rrRoute := &types.AgentModelRoute{

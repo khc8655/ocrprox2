@@ -657,9 +657,11 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 	}
 
 	type ProviderStats struct {
-		Provider         string         `json:"provider,omitempty"`
-		Requests         int            `json:"requests"`
-		Successes        int            `json:"successes"`
+		Provider         string `json:"provider,omitempty"`
+		Requests         int    `json:"requests"`
+		Successes        int    `json:"successes"`
+		LastSuccessDate  string `json:"last_success_date,omitempty"`
+		lastSuccessUnix  int64
 		Failed           int            `json:"failed"`
 		Retried          int            `json:"retried"`
 		SuccessRate      float64        `json:"success_rate,omitempty"`
@@ -925,6 +927,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 			ps.Requests++
 			if isSuccess {
 				ps.Successes++
+				if r.Timestamp > ps.lastSuccessUnix && r.Timestamp > MinValidUsageUnix {
+					ps.lastSuccessUnix = r.Timestamp
+				}
 			} else {
 				ps.Failed++
 			}
@@ -1120,6 +1125,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 	}
 
 	for _, ps := range provMap {
+		if ps.lastSuccessUnix != 0 {
+			ps.LastSuccessDate = time.Unix(ps.lastSuccessUnix, 0).In(loc).Format("2006-01-02")
+		}
 		if ps.Requests > 0 {
 			ps.SuccessRate = float64(ps.Successes) / float64(ps.Requests)
 			ps.AvgTotalMillis = ps.totalMsSum / int64(ps.Requests)

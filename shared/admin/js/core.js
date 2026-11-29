@@ -21,6 +21,8 @@
     activeEditorKey: null,
     providerQuery: '',
     providerFilter: 'all',
+    providerLastUsed: null,
+    verifyingProvider: null,
     // 「新增 X」在列表顶部插入一个空白编辑器（create 模式），与普通编辑互斥：
     // 用 activeEditorKey 的哨兵值表示（普通编辑是 p_<id> / m_<name>）。
     creatingProvider: false,
@@ -354,25 +356,19 @@
   // Only two strategies are surfaced by default; the rest stay available but are
   // grouped under "高级策略" because they need operator judgement (weights, latency
   // profiles, pinned keys) that the common case does not.
-  const ADVANCED_STRATEGIES = ['weighted', 'least_busy', 'fast', 'manual'];
+  const ROUTE_PURPOSES = [
+    { value: 'sticky_failover', label: '粘性', detail: '同一会话优先复用 Key，失败后切换' },
+    { value: 'least_busy', label: '并发', detail: '优先交给负载较低的来源，适合批量请求' },
+  ];
+  const isRoutePurpose = (value) => ROUTE_PURPOSES.some((purpose) => purpose.value === value);
   const STRATEGY_LABELS = {
-    sticky_failover: '多路会话粘性',
+    sticky_failover: '粘性',
     round_robin: '空闲优先轮询',
     weighted: '按权重比例分摊',
-    least_busy: '最少并发优先',
+    least_busy: '并发',
     fast: '动态低延迟优先',
     manual: '手动严格直通',
   };
-  // One-line "what it does + when to use it" copy shown under the strategy pills.
-  const STRATEGY_HINTS = {
-    sticky_failover: '会话固定同一 Key，失败才切换；保上下文缓存（推荐）',
-    round_robin: '优先分给空闲 Key；高并发均摊',
-    weighted: '按权重比例分摊；配额差异大时用',
-    least_busy: '优先分给并发最小 Key；求瞬时均衡',
-    fast: '按实测延迟动态选最快 Key；首字敏感时用',
-    manual: '按候选顺序直通；调试排障用',
-  };
-
   // Which routes reference this provider/key pair? Used to warn before a key is
   // disabled or deleted, since candidates bind to an explicit provider:key_label.
   function routesUsingKey(providerId, keyLabel) {
@@ -751,15 +747,22 @@
 
   function mountFormSwitch(id, checked, label, disabled = false, onChange = null) {
     const input = $(id);
+    const update = (next) => {
+      input.value = next ? '1' : '';
+      onChange?.(next);
+    };
     const control = makeSwitch({
       on: checked, label, disabled,
-      onChange: (next) => {
-        input.value = next ? '1' : '';
-        onChange?.(next);
-      },
+      onChange: update,
     });
     input.value = checked ? '1' : '';
     input.after(control);
+    return {
+      setValue(next) {
+        control.setAttribute('aria-checked', String(next));
+        update(next);
+      },
+    };
   }
 
   // --- 芯片（v2 §4.3）：多选或筛选；选中态 = --accent-soft 底 + --accent 字。
@@ -944,7 +947,9 @@
     function syncUi() {
       const matched = presets.find((p) => String(p.value) === curVal);
       for (const b of btns) {
-        b.classList.toggle('on', Boolean(matched) && b.dataset.segVal === String(matched.value));
+        const selected = Boolean(matched) && b.dataset.segVal === String(matched.value);
+        b.classList.toggle('on', selected);
+        b.setAttribute('aria-pressed', String(selected));
       }
       if (cusBtn) {
         const isCustomActive = !matched && curVal !== '';

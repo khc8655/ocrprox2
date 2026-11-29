@@ -201,7 +201,7 @@ func TestAdminServer_VerifyKeyAndProbeModels(t *testing.T) {
 	srv.RegisterRoutes(mux)
 
 	// 1. VerifyKey with masked key (should resolve from localSrc)
-	verifyBody := strings.NewReader(`{"provider":"mock-prov","api_key":"●●●●●●"}`)
+	verifyBody := strings.NewReader(`{"provider":"mock-prov","api_key":"●●●●●●","include_models":true}`)
 	req := httptest.NewRequest("POST", "/api/admin/verify-key", verifyBody)
 	req.Header.Set("Authorization", "Bearer admin-pass")
 	rec := httptest.NewRecorder()
@@ -214,6 +214,9 @@ func TestAdminServer_VerifyKeyAndProbeModels(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &vResp)
 	if vResp["valid"] != true || vResp["status"] != float64(200) || vResp["models_count"] != float64(2) {
 		t.Errorf("unexpected verify response: %+v", vResp)
+	}
+	if models, ok := vResp["models"].([]any); !ok || len(models) != 2 || models[0] != "gpt-4o" || models[1] != "claude-3-5-sonnet" {
+		t.Errorf("unexpected models from verification: %v", vResp["models"])
 	}
 
 	// 2. ProbeModels with masked key

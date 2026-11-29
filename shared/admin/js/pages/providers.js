@@ -263,18 +263,23 @@
     // 深拷贝留作「放弃修改」的还原底片（见 restoreProviderDialogBackup）。
     providerDialogBackup = { pId, data: JSON.parse(JSON.stringify(p)) };
     const isVaultProv = !isHubMode() && p.origin === 'vault';
-    const meta = presetMetaForProvider(p, p.preset_id);
+    const presetId = providerPresetId(p);
+    const meta = presetId ? presetMetaForProvider(p, presetId) : null;
     const head = $('providerDialogHead');
     if (head) {
       head.innerHTML = `${window.renderBrandIcon ? window.renderBrandIcon(p.name || pId, { off: p.enabled === false }) : ''}`
-        + `<h2 class="dialog-title">${eh(p.name || pId)}</h2>`
-        + `<span class="text-xs text-muted">${eh(hostOfBaseUrl(p.base_url || p.anthropic_base_url || '')) || '未配置接口地址'}</span>`;
+        + `<h2 class="dialog-title">${eh(p.name || pId)}</h2>`;
     }
     const body = $('providerDialogBody');
     if (!body) return;
 
     // Hub 是预设的权威端：详情弹框里可改绑定（含「自定义（不绑定）」）；Full 只读。
-    const hubPresetEditable = isHubMode() && !isVaultProv;
+    const presetEditable = !isVaultProv;
+    const version = effectivePresetVersion(p, meta);
+    const update = state.presetUpdateFlags[pId];
+    const mainAnthropic = Boolean(p.anthropic_base_url || meta?.anthropic_base_url);
+    const scheme = protoLabel(p.api_type || meta?.api_type);
+    const versionDate = version && version === meta?.version ? meta.updated_at : '';
     const baseDefault = meta?.base_url || '';
     const antDefault = meta?.anthropic_base_url || '';
     const allowAuth = !p.preset_id || Boolean(p.adapter_rules);
@@ -291,9 +296,18 @@
       ${isVaultProv ? `<div class="notice-strip mb-2"><span>中枢托管供应商：名称、接口地址与适配规则由中枢统一管理（只读）。如需修改请在中枢操作后点「重新拉取」。</span></div>${ruleHashDrift ? '<div class="notice-strip notice-strip--warn mb-2"><span>中枢规则已更新：本地与中枢清单不一致，请点「重新拉取」同步。</span></div>' : ''}` : ''}
       <div class="form-2col dialog-fields">
         <label>启用</label><div id="ed_p_enable_slot"></div>
-        <label>预设</label><div class="fields"><div id="ed_p_preset_slot_${pId}"></div><span class="text-xs text-muted">${eh(protoLabel(p.api_type || meta?.api_type))}</span></div>
         <label for="ed_p_name_${pId}">名称</label><div><input class="input" id="ed_p_name_${pId}" value="${eh(p.name || pId)}"${lockAttr}></div>
-        <label>接口地址</label><div class="input-row"><input class="input input--code" id="ed_p_base_${pId}" value="${eh(p.base_url || '')}" placeholder="${eh(baseDefault || 'https://api.example.com/v1')}"${lockAttr}><button class="btn btn--sm" id="btn_base_default_${pId}" type="button" title="重置为预设默认"${baseDefault ? '' : ' disabled'}${lockAttr}>默认</button></div>
+        <label>适配</label><div>
+          <div class="fields">
+            <div id="ed_p_preset_slot_${pId}"></div>
+            ${!presetEditable ? `<span class="pill">${eh(meta?.label || presetId || '通用')}</span>` : ''}
+            ${version ? `<span class="pill">v${eh(version)}</span>` : ''}
+            ${update ? `<button class="btn btn--sm" type="button" id="btn_update_preset_${pId}">更新预设${typeof update === 'string' ? `至 v${eh(update)}` : ''}</button>` : ''}
+          </div>
+          ${presetId ? `<div class="text-xs text-muted mt-1">${eh(presetId)}${versionDate ? ` · ${eh(versionDate)}` : ''}</div>` : '<div class="text-xs text-muted mt-1">使用当前接口配置转发</div>'}
+        </div>
+        <label for="ed_p_base_${pId}">${eh(scheme)} 地址</label><div class="input-row"><input class="input input--code" id="ed_p_base_${pId}" value="${eh(p.base_url || '')}" placeholder="${eh(baseDefault || 'https://api.example.com/v1')}"${lockAttr}><button class="btn btn--sm" id="btn_base_default_${pId}" type="button" title="重置为预设默认"${baseDefault ? '' : ' disabled'}${lockAttr}>默认</button></div>
+        ${mainAnthropic ? providerAnthropicInput(`ed_p_${pId}`, p, antDefault, lockAttr) : ''}
         <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
         <div class="col-full">
           <div class="klist">
@@ -315,33 +329,19 @@
           <div class="snippet-header"><span class="form-label">MiniMax OAuth 设备授权码:</span><span class="pill pill--amber" id="oauth_status_${pId}">等待扫码...</span></div>
           <div class="text-sm mt-1">请点击访问：<a id="oauth_link_${pId}" target="_blank" rel="noopener noreferrer" class="tabular"></a> 并在页面中输入验证码：<strong class="tabular" id="oauth_code_${pId}"></strong></div>
         </div>
-        ${providerAdvanced(`ed_p_${pId}`, p, { disabled: isVaultProv, allowAuth, id: pId, antDefault })}
+        ${providerAdaptationContent(p, meta)}
+        ${providerAdvanced(`ed_p_${pId}`, p, { disabled: isVaultProv, allowAuth, id: pId, antDefault, mainAnthropic })}
       </div>`;
 
     const presetSlot = $(`ed_p_preset_slot_${pId}`);
-    if (presetSlot) {
-      const curPreset = String(p.preset_id || '').trim() || 'custom';
-      const presetOpts = hubPresetEditable
-        ? [{ value: 'custom', label: '自定义（不绑定）' }].concat(
-          Object.values(PRESETS_META).map((m) => ({
-            value: m.id,
-            label: `${m.label} · ${m.preset_id || m.id}${m.version ? ` v${m.version}` : ''}`,
-          }))
-        )
-        : [{
-          value: curPreset,
-          label: meta
-            ? `${meta.label} · ${meta.preset_id || meta.id}${meta.version ? ` v${meta.version}` : ''}`
-            : (p.preset_id || '自定义（未绑定预设）'),
-        }];
-      const ps = makePillSelect({
-        id: `ed_p_preset_${pId}`,
-        options: presetOpts,
-        value: curPreset,
-        disabled: !hubPresetEditable,
-        ariaLabel: '预设',
-      });
-      presetSlot.appendChild(ps.el);
+    if (presetSlot && presetEditable) {
+      const curPreset = presetId || 'custom';
+      const options = [{ value: 'custom', label: '通用 · 套用预设…' }].concat(
+        Object.values(PRESETS_META).map((m) => ({ value: m.id, label: m.label, meta: m.preset_id || m.id })));
+      if (!options.some((option) => option.value === curPreset)) options.push({ value: curPreset, label: curPreset });
+      presetSlot.appendChild(makePillSelect({
+        id: `ed_p_preset_${pId}`, options, value: curPreset, ariaLabel: '套用预设', searchable: true,
+      }).el);
     }
 
     mountProviderAdvanced(`ed_p_${pId}`, p, isVaultProv);
@@ -353,7 +353,9 @@
     const footRight = $('providerDialogFootRight');
     if (footRight) {
       // 中枢托管供应商没有「保存」（中枢是权威），本地 Key 的增删改即时落盘。
-      footRight.innerHTML = `<button class="btn btn--ghost" id="btn_cancel_prov_${pId}" type="button">取消</button>${isVaultProv ? '' : `<button class="btn btn--primary" id="btn_save_prov_${pId}" type="button">保存</button>`}`;
+      const canAddModel = p.enabled !== false && (p.api_keys || []).some((key) => key?.enabled !== false && key);
+      const next = canAddModel ? `<button class="btn" type="button" id="btn_add_model_${pId}"${state.verifyingProvider === pId ? ' disabled' : ''}>添加模型</button>` : '';
+      footRight.innerHTML = next + `<button class="btn btn--ghost" id="btn_cancel_prov_${pId}" type="button">取消</button>${isVaultProv ? '' : `<button class="btn btn--primary" id="btn_save_prov_${pId}" type="button">保存</button>`}`;
     }
 
     // 顶部「启用」开关：关掉 = enabled:false，重新打开删掉字段（与旧配置形状一致）。
@@ -877,13 +879,17 @@
 
         if (isHubMode()) {
           cur.origin = 'vault';
-          (cur.api_keys || []).forEach((k) => { if (k) k.origin = 'vault'; });
-          // Hub 端预设绑定下拉：custom（不绑定）/ 各预设 id。
-          const presetSel = q(`#ed_p_preset_${pId}`);
-          if (presetSel) {
-            const v = String(presetSel.value || '').trim();
-            if (v && v !== 'custom' && PRESETS_META[v]) cur.preset_id = PRESETS_META[v].preset_id || v;
-            else delete cur.preset_id;
+          (cur.api_keys || []).forEach((key) => { if (key) key.origin = 'vault'; });
+        }
+        const presetSelect = q(`#ed_p_preset_${pId}`);
+        if (presetSelect) {
+          const value = presetSelect.value;
+          const selected = PRESETS_META[value];
+          const next = selected?.preset_id || value;
+          if (next && next !== cur.preset_id) {
+            cur.preset_id = next;
+            delete cur.preset_version;
+            if (!cur.api_type && selected) cur.api_type = normalizeApiType(selected.api_type);
           }
         }
 
@@ -891,6 +897,7 @@
         state.config.providers[pId] = cur;
         const saved = await persistConfig('供应商保存成功', { scope: 'providers', key: pId, value: cur });
         if (saved) {
+          delete state.probedModelsByProvider[pId];
           state.activeEditorKey = null;
           dlgCloseProviderDialog();
           renderProvidersList();
@@ -899,6 +906,34 @@
         }
       });
     }
+
+    clk($(`btn_add_model_${pId}`), async () => {
+      if (!await requestCloseProviderDialog()) return;
+      switchTab('models');
+      openAddModelDialog(pId);
+    });
+    clk(q(`#btn_update_preset_${pId}`), async (event) => {
+      if (providerDialogDirty()) return toast('请先保存当前修改，再更新预设', 'warn');
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const result = await window.HOST.syncProviders(pId);
+        if (result?.updated?.length) {
+          delete state.probedModelsByProvider[pId];
+          delete state.presetUpdateFlags[pId];
+          await loadData();
+          if (!$('providerDialog').hidden && $('providerDialog').dataset.providerId === pId) buildProviderDialog(pId);
+          toast('已更新这个供应商的预设', 'ok');
+        } else {
+          const reason = result?.errors?.[0]?.error || result?.skipped?.[0]?.reason || result?.error || '更新未完成';
+          toast(scrubUiText(reason), 'warn');
+        }
+      } catch (err) {
+        toast(`预设更新失败：${scrubUiText(err.message)}`, 'err');
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     const cancelBtn = $(`btn_cancel_prov_${pId}`);
     if (cancelBtn) {
@@ -944,9 +979,9 @@
     closeDialog(dlg);
   }
 
-  async function verifyOneKey(pId, k, keyLabel) {
+  async function verifyOneKey(pId, k, keyLabel, includeModels = false) {
     try {
-      const res = await window.HOST.verifyKey({ provider: pId, key_id: k.id || '', key_label: keyLabel });
+      const res = await window.HOST.verifyKey({ provider: pId, key_id: k.id || '', key_label: keyLabel, include_models: includeModels });
       if (res?.persisted && res.last_test) k.last_test = res.last_test;
       return res || { verdict: 'unknown' };
     } catch (err) {
@@ -970,7 +1005,7 @@
   }
 
   // 每把 Key 独立校验。某把 Key 限流或无法确认时，继续校验其余 Key。
-  async function checkProviderKeys(pId, btn) {
+  async function checkProviderKeys(pId, btn, includeModels = false) {
     if (isHubMode() || btn?.disabled) return;
     const keys = state.config?.providers?.[pId]?.api_keys || [];
     const total = keys.length;
@@ -988,11 +1023,16 @@
     let next = 0;
     let done = 0;
     let writes = 0;
+    let models = null;
     const worker = async () => {
       while (next < total) {
         const i = next++;
         const k = keys[i];
-        const res = await verifyOneKey(pId, k, k.label || k.id || `key-${i}`);
+        const res = await verifyOneKey(pId, k, k.label || k.id || `key-${i}`, includeModels && k.enabled !== false);
+        if (Array.isArray(res.models) && res.verdict === 'valid') {
+          models ??= new Set();
+          for (const model of res.models) models.add(model);
+        }
         if (res.verdict === 'valid') counts.valid++;
         else if (res.verdict === 'invalid') counts.invalid++;
         else counts.unknown++;
@@ -1017,6 +1057,7 @@
       renderProvidersList();
     }
     toast(`Key 校验完成 · ${counts.valid} 把通过，${counts.invalid} 把无效，${counts.unknown} 把无法确认`, counts.valid === total ? 'ok' : 'warn');
+    return models ? [...models].sort() : null;
   }
 
   // 某个页签的列表重绘：state 与 DOM 必须同步 —— state 标志清了但 DOM 没清
@@ -1105,6 +1146,7 @@
 
     if (tab === 'settings' && !isHubMode() && window.HOST.getToken()) refreshCooldowns();
 
+    if (tab === 'providers' && window.HOST.getToken()) refreshProviderUsage();
     if (tab === 'providers' && !isHubMode() && window.HOST.capabilities.vaultClient) {
       loadVaultManifest().then((manifest) => {
         const srcSel = $('newProvSource');
@@ -1231,123 +1273,46 @@
     }
   }
 
-  // 去掉协议前缀的地址展示（api.siliconflow.cn/v1）。
-  function hostOfBaseUrl(raw) {
-    return String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-  }
-
   // 这个供应商被多少个模型路由引用（启用中的候选）。
-  function countModelsUsingProvider(pId) {
-    const agentModels = (state.config && state.config.agent_models) || {};
-    let n = 0;
-    for (const route of Object.values(agentModels)) {
-      if ((route?.candidates || []).some((c) => c && c.provider === pId && c.enabled !== false)) n++;
-    }
-    return n;
+  function providerUsageAvailable() {
+    return isHubMode()
+      ? (state.nodes || []).some((node) => node?.provider_use && Object.keys(node.provider_use).length)
+      : state.providerLastUsed !== null;
   }
 
-  // 供应商状态：一个词 + 一个点。综合「停用 / 无 Key / Key 健康 / 冷却 / 运行中」。
-  function providerStatusWord(p, keyCount, okCount, failCount, coolingCount, busyCount, waitCount) {
-    if (p.enabled === false) return { word: '已停用', dot: 'off' };
-    if (!keyCount) return { word: '无 Key', dot: 'err' };
-    // Hub 端不做探测：它没有数据面，Key 能不能用只有节点知道。这里只报
-    // 「有没有 Key / 有没有被停用」这种配置事实，不猜健康状况。
-    if (isHubMode()) return { word: '正常', dot: 'ok' };
-    if (failCount > 0 && okCount === 0) return { word: '异常', dot: 'err' };
-    if (busyCount > 0) return { word: `运行中 ${busyCount}${waitCount ? ` (排队 ${waitCount})` : ''}`, dot: (failCount > 0 || coolingCount > 0) ? 'warn' : 'ok' };
-    if (failCount > 0 || coolingCount > 0) return { word: '部分异常', dot: 'warn' };
-    if (okCount > 0) return { word: '正常', dot: 'ok' };
-    return { word: (p.api_keys || []).some((k) => k?.last_test?.verdict === 'unknown') ? '待确认' : '未校验', dot: 'warn' };
-  }
-
-  // 需要处理的行，次要信息直接写原因（说人话，红字由 subError 控制）。
-  function providerProblemText(pId, p, keys, cooling) {
-    if (!keys.length) return '还没有 Key，引用它的模型不会生效';
-    for (const k of keys) {
-      if (k?.enabled !== false && keyHealthFlag(k) === false) {
-        return `${k.label || k.id || 'Key'} · ${reasonWord(k.last_test.reason)}`;
+  async function refreshProviderUsage() {
+    if (isHubMode()) return;
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+      const usage = await window.HOST.getUsage('7d', tz);
+      if (usage?.providers && typeof usage.providers === 'object') {
+        state.providerLastUsed = Object.fromEntries(Object.entries(usage.providers)
+          .map(([id, entry]) => [id, entry?.last_success_date || '']));
+        if (state.activeTab === 'providers') renderProvidersList();
       }
-    }
-    if (cooling) return `${cooling.label} 冷却中，${formatCooldown(cooling.sec)}后恢复`;
-    return '需要处理';
+    } catch (_) {}
   }
 
-  // 正常行的次要信息：精简地址（Full 中枢托管加「中枢」标记）。
-  function providerPresetUrlText(p, pId) {
-    const host = hostOfBaseUrl(p.base_url || p.anthropic_base_url || '') || '未配置接口地址';
-    if (!isHubMode() && p.origin === 'vault') return `${eh(host)} · 中枢`;
-    return eh(host);
+  function providerPresetId(provider) {
+    return provider.preset_id && provider.preset_id !== 'custom' ? provider.preset_id : '';
   }
 
-  // Key 健康条（v2.1 §2）：14x6 横条，颜色同状态色；超过 10 把省略后由旁边的 N/M 文本承载。
-  function keyHealthDotsHtml(pId, keys, providerEnabled = true) {
-    const parts = [];
-    const shown = keys.slice(0, 10);
-    if (!shown.length) {
-      parts.push('<i class="kdots-bar" aria-hidden="true"></i>');
-    } else {
-      for (let i = 0; i < shown.length; i++) {
-        const k = shown[i];
-        let cls = 'kdots-bar';
-        if (providerEnabled && k && k.enabled !== false) {
-          if (findKeyCooldown(pId, k, i).sec > 0) cls = 'kdots-bar kdots-bar--warn';
-          else if (keyHealthFlag(k) === true) cls = 'kdots-bar kdots-bar--ok';
-          else if (keyHealthFlag(k) === false) cls = 'kdots-bar kdots-bar--err';
-          else cls = 'kdots-bar kdots-bar--warn';
-        }
-        parts.push(`<i class="${cls}" aria-hidden="true"></i>`);
-      }
-    }
-    if (keys.length > shown.length) parts.push('<span class="text-xs text-muted">…</span>');
-    return `<span class="kdots">${parts.join('')}</span>`;
+  function effectivePresetVersion(provider, meta) {
+    if (provider.preset_version) return provider.preset_version;
+    const followsBuiltIn = (isHubMode() || provider.origin !== 'vault') &&
+      (!provider.adapter_rules || (isHubMode() && !Object.keys(provider.adapter_rules).length));
+    return followsBuiltIn ? meta?.version || '' : '';
   }
 
-  // 一个供应商的列表视图数据（分组 / 状态 / 次要信息 / 健康计数）。
-  function providerView(pId, p) {
-    const keys = p.api_keys || [];
-    const okCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === true).length;
-    const failCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === false).length;
-    let cooling = null;
-    let coolingCount = 0;
-    keys.forEach((k, i) => {
-      const cd = findKeyCooldown(pId, k, i);
-      if (cd.sec > 0) {
-        coolingCount++;
-        if (!cooling || cd.sec > cooling.sec) cooling = { label: k.label || k.id || `key-${i}`, sec: cd.sec };
-      }
-    });
-    let busyCount = 0;
-    let waitCount = 0;
-    if (state.lanes) {
-      for (const [laneKey, laneVal] of Object.entries(state.lanes)) {
-        if (laneKey.startsWith(pId + ':') || laneKey === pId) {
-          busyCount += laneVal?.busy ?? laneVal?.Busy ?? 0;
-          waitCount += laneVal?.waiting ?? laneVal?.Waiting ?? 0;
-        }
-      }
-    }
-    const status = providerStatusWord(p, keys.length, okCount, failCount, coolingCount, busyCount, waitCount);
-    let group = 'normal';
-    if (p.enabled === false) group = 'disabled';
-    // Hub 没有数据面，「需要处理」无从判断（探测结论对边缘网络没意义），
-    // 所以 Hub 端只用「正常 / 已停用」两组。
-    else if (!isHubMode() && (!keys.length || failCount > 0 || coolingCount > 0)) group = 'attention';
-    const usedBy = countModelsUsingProvider(pId);
-    let sub = '';
-    let subError = false;
-    if (group === 'attention') {
-      sub = eh(providerProblemText(pId, p, keys, cooling));
-      subError = true;
-    } else {
-      sub = providerPresetUrlText(p, pId);
-    }
-    // Hub 的供应商页改用「最近使用」分组（UI v2.2 §3.1）：数据来自 Lite 节点
-    // 的日报（provider_use），没有数据时退回「启用 / 已停用」。
-    const lastUsed = isHubMode() ? lastUsedDateForProvider(pId) : '';
-    if (isHubMode() && group !== 'disabled') {
-      group = usedWithinDays(lastUsed, 7) ? 'recent' : 'idle';
-    }
-    return { pId, p, keys, okCount, failCount, cooling, coolingCount, busyCount, waitCount, status, group, usedBy, sub, subError, lastUsed };
+  function providerView(pId, p, usageAvailable) {
+    const keys = (p.api_keys || []).filter(Boolean);
+    const enabled = keys.filter((key) => key.enabled !== false);
+    const attention = !isHubMode() && (!enabled.length || keys.some((key, index) => key.enabled !== false &&
+      (keyHealthFlag(key) === false || findKeyCooldown(pId, key, index).sec !== 0)));
+    const lastUsed = isHubMode() ? lastUsedDateForProvider(pId) : state.providerLastUsed?.[pId] || '';
+    const group = p.enabled === false ? 'disabled' : attention ? 'attention'
+      : !usageAvailable ? 'normal' : usedWithinDays(lastUsed, 7) ? 'recent' : 'idle';
+    return { pId, p, keys, group, lastUsed };
   }
 
   // 使用数据：Hub 存的是 provider_use（供应商 → 最近使用日期），取各节点最大值。
@@ -1389,18 +1354,17 @@
     return `${d} 天前用过`;
   }
 
-  // 筛选分段（全部 / 需要处理 / 已停用，带数量，01-providers.png）。
-  // Hub 端没有「需要处理」：那一组由探测结论驱动，中枢不做探测。
-  function providerFilterDefs() {
-    return isHubMode()
-      ? [['all', '全部'], ['recent', '近 7 天用过'], ['idle', '未用'], ['disabled', '已停用']]
-      : [['all', '全部'], ['attention', '需要处理'], ['disabled', '已停用']];
+  function providerFilterDefs(usageAvailable) {
+    return [['all', '全部'],
+      ...(!isHubMode() ? [['attention', '需要处理']] : []),
+      ...(usageAvailable ? [['recent', '近 7 天用过'], ['idle', '7 天内无成功记录']] : []),
+      ['disabled', '已停用']];
   }
 
-  function mountProviderFilterChips(counts) {
+  function mountProviderFilterChips(counts, filters) {
     const box = $('providerFilterChips');
     if (!box) return;
-    const PROVIDER_FILTER_DEFS = providerFilterDefs();
+    const PROVIDER_FILTER_DEFS = filters;
     if (!PROVIDER_FILTER_DEFS.some(([k]) => k === state.providerFilter)) state.providerFilter = 'all';
     const sig = PROVIDER_FILTER_DEFS.map(([k]) => counts[k]).join('|') + '|' + PROVIDER_FILTER_DEFS.length;
     if (box.dataset.sig === sig && box.firstElementChild) {
@@ -1437,24 +1401,25 @@
     el.type = 'button';
     el.className = `pcard${isOff ? ' pcard--off' : ''}`;
 
-    const avatar = window.renderBrandIcon
-      ? window.renderBrandIcon(name, { off: isOff })
-      : '';
+    const presetId = providerPresetId(p);
+    const meta = presetId ? presetMetaForProvider(p, presetId) : null;
+    const version = effectivePresetVersion(p, meta);
+    const update = Boolean(state.presetUpdateFlags[v.pId]);
+    const avatar = window.renderBrandIcon ? window.renderBrandIcon(name, { off: isOff }) : '';
+    const labels = providerProtocolLabels(p, meta);
     const used = lastUsedWord(v.lastUsed);
-    const useHtml = used
-      ? `<span class="pcard-use"><span class="dot dot--ok"></span>${eh(used)} · ${v.usedBy} 个模型</span>`
-      : `<span class="pcard-use"><span class="dot"></span>${v.usedBy} 个模型</span>`;
-
+    el.dataset.provider = v.pId;
     el.innerHTML = `
       <div class="pcard-top">
         ${avatar}
-        <div class="pcard-name">
-          <b>${eh(name)}</b>
-          <span class="pcard-host">${eh(hostOfBaseUrl(p.base_url || p.anthropic_base_url || '') || '未配置接口地址')}</span>
-        </div>
+        <div class="pcard-name"><b>${eh(name)}</b></div>
+        ${presetId ? `<span class="pill pcard-adapter">${update ? '<span class="dot dot--warn" title="预设可更新"></span> ' : ''}已适配${version ? ` v${eh(version)}` : ''}</span>` : '<span class="pill">通用</span>'}
       </div>
+      <div class="fields pcard-protocols">${labels.map((label) => `<span class="pill">${eh(label)}</span>`).join('')}</div>
       <div class="pcard-foot">
-        ${useHtml}
+        <span class="pcard-use">${v.group === 'attention' ? '<span class="dot dot--warn"></span>需要处理'
+          : isOff ? '已停用' : used ? `<span class="dot dot--ok"></span>${eh(used)}`
+          : v.group === 'idle' ? '近 7 天无成功记录' : ''}</span>
         <span class="tabular">${v.keys.length} 把 Key</span>
       </div>
     `;
@@ -1464,36 +1429,6 @@
       renderProvidersList();
     });
     return el;
-  }
-
-  function buildProviderListRow(v) {
-    const updateFlag = state.presetUpdateFlags[v.pId];
-    const title = `<span>${eh(v.p.name || v.pId)}</span>${updateFlag
-      ? ` <span class="pill pill--warn">可更新${typeof updateFlag === 'string' ? ` → v${eh(updateFlag)}` : ''}</span>`
-      : ''}`;
-    const isOff = v.group === 'disabled';
-    // 健康条 + N/M 校验通过（停用 / 无 Key 显示「N 把」）。
-    // Hub 端不画健康条：那需要探测，而中枢连不到很多供应商。
-    const extra = isHubMode()
-      ? `<span class="tabular">${v.keys.length} 把</span>`
-      : (isOff || !v.keys.length
-        ? `${keyHealthDotsHtml(v.pId, v.keys, !isOff)}<span class="tabular">${v.keys.length} 把</span>`
-        : `${keyHealthDotsHtml(v.pId, v.keys, true)}<span class="tabular">${v.okCount}/${v.keys.length} 校验通过</span>`);
-    return listRow({
-      logo: { name: v.p.name || v.pId, off: isOff },
-      off: isOff,
-      title,
-      sub: v.sub,
-      subError: v.subError,
-      extra,
-      status: { dot: v.status.dot, label: v.status.word },
-      count: `${v.usedBy} 个模型`,
-      onOpen: () => {
-        state.activeEditorKey = `p_${v.pId}`;
-        state.creatingProvider = false;
-        renderProvidersList();
-      },
-    });
   }
 
   function renderProvidersList() {
@@ -1507,53 +1442,27 @@
 
     const providers = (state.config && state.config.providers) || {};
     const q = state.providerQuery || '';
-    const f = state.providerFilter || 'all';
-    const allowed = providerFilterDefs().map(([k]) => k);
-    if (!allowed.includes(f)) state.providerFilter = 'all';
-
-    // 全量视图（计数、健康条都以全量为准）+ 全局统计。
-    const allViews = [];
-    let gKeys = 0;
-    let gOk = 0;
-    let gAttention = 0;
-    let gDisabled = 0;
-    let gRecent = 0;
-    let gIdle = 0;
-    for (const pId of Object.keys(providers).sort()) {
-      const v = providerView(pId, providers[pId] || {});
-      allViews.push(v);
-      gKeys += v.keys.length;
-      gOk += v.okCount;
-      if (v.group === 'attention') gAttention++;
-      if (v.group === 'disabled') gDisabled++;
-      if (v.group === 'recent') gRecent++;
-      if (v.group === 'idle') gIdle++;
+    const usageAvailable = providerUsageAvailable();
+    const filters = providerFilterDefs(usageAvailable);
+    const f = filters.some(([value]) => value === state.providerFilter) ? state.providerFilter : 'all';
+    state.providerFilter = f;
+    const allViews = Object.keys(providers).sort().map((id) => providerView(id, providers[id] || {}, usageAvailable));
+    const counts = { all: allViews.length, attention: 0, disabled: 0, recent: 0, idle: 0, normal: 0 };
+    let keyCount = 0;
+    let adapted = 0;
+    for (const view of allViews) {
+      counts[view.group]++;
+      keyCount += view.keys.length;
+      if (providerPresetId(view.p)) adapted++;
     }
-
-    mountProviderFilterChips({
-      all: allViews.length, attention: gAttention, disabled: gDisabled, recent: gRecent, idle: gIdle,
-    });
-    const countEl = $('providersCount');
-    if (countEl) {
-      // Hub 端不报「N 把可用」：可用性是节点侧的事实，中枢猜不出来。
-      countEl.textContent = allViews.length
-        ? (isHubMode()
-          ? `${allViews.length} 个 · ${gKeys} 把 Key`
-          : `${allViews.length} 个 · ${gKeys} 把 Key · ${gOk} 把校验通过`)
-        : '';
-    }
-
-    const views = allViews.filter((v) => {
-      if (f === 'attention' && v.group !== 'attention') return false;
-      if (f === 'disabled' && v.group !== 'disabled') return false;
-      if (f === 'recent' && v.group !== 'recent') return false;
-      if (f === 'idle' && v.group !== 'idle') return false;
-      if (q) {
-        const keyLabels = v.keys.map((k) => k.label || k.id || '').join(' ');
-        const hay = `${v.pId} ${v.p.name || ''} ${v.p.base_url || ''} ${v.p.preset_id || ''} ${keyLabels}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+    mountProviderFilterChips(counts, filters);
+    $('providersCount').textContent = counts.all ? `${counts.all} 个 · ${adapted} 个已适配 · ${keyCount} 把 Key` : '';
+    const views = allViews.filter((view) => {
+      if (f !== 'all' && view.group !== f) return false;
+      if (!q) return true;
+      const { pId, p, keys } = view;
+      return [pId, p.name, p.base_url, p.anthropic_base_url, p.preset_id, ...keys.map((key) => key.label || key.id)]
+        .some((value) => String(value || '').toLowerCase().includes(q));
     });
 
     if (views.length === 0) {
@@ -1583,47 +1492,23 @@
       return;
     }
 
-    // Hub：卡片网格，按「近 7 天用过 / 7 天以上未用 / 已停用」分组，
-    // 组内按最近使用排序（UI v2.2 §3.1）。Full：仍是 listRow 行 + 问题优先分组。
-    if (isHubMode()) {
-      const HUB_GROUPS = [['recent', '近 7 天用过'], ['idle', '7 天以上未用'], ['disabled', '已停用']];
-      for (const [gkey, glabel] of HUB_GROUPS) {
-        const items = views.filter((v) => v.group === gkey);
-        if (!items.length) continue;
-        // 组内按最近使用倒序；没有记录的排在后面（同组内只有 idle 会没有）。
-        items.sort((a, b) => String(b.lastUsed || '').localeCompare(String(a.lastUsed || '')));
-        if (f === 'all') {
-          const gl = ce('div');
-          gl.className = 'glabel';
-          gl.textContent = `${glabel} · ${items.length}`;
-          container.appendChild(gl);
-        }
-        const grid = ce('div');
-        grid.className = 'pgrid';
-        for (const v of items) grid.appendChild(buildProviderCard(v));
-        container.appendChild(grid);
-      }
-      syncProviderDialogs();
-      return;
-    }
-
-    // 分组卡片（01-providers.png）：组标题在卡片外（.glabel），行在卡片内（.gcard）。
-    const GROUP_DEFS = [['attention', '需要处理'], ['normal', '正常'], ['disabled', '已停用']];
-    for (const [gkey, glabel] of GROUP_DEFS) {
-      const items = views.filter((v) => v.group === gkey);
+    const groups = [['attention', '需要处理'], ['recent', '近 7 天用过'], ['idle', '近 7 天无成功记录'],
+      ['normal', '启用'], ['disabled', '已停用']];
+    for (const [key, label] of groups) {
+      const items = views.filter((view) => view.group === key);
       if (!items.length) continue;
+      items.sort((a, b) => b.lastUsed.localeCompare(a.lastUsed) || (a.p.name || a.pId).localeCompare(b.p.name || b.pId));
       if (f === 'all') {
-        const gl = ce('div');
-        gl.className = 'glabel';
-        gl.textContent = `${glabel} · ${items.length}`;
-        container.appendChild(gl);
+        const heading = ce('div');
+        heading.className = 'glabel';
+        heading.textContent = `${label} · ${items.length}`;
+        container.appendChild(heading);
       }
-      const card = ce('div');
-      card.className = 'gcard';
-      for (const v of items) card.appendChild(buildProviderListRow(v));
-      container.appendChild(card);
+      const grid = ce('div');
+      grid.className = 'pgrid';
+      for (const view of items) grid.appendChild(buildProviderCard(view));
+      container.appendChild(grid);
     }
-
     syncProviderDialogs();
   }
 
@@ -1662,6 +1547,37 @@
     return 'OpenAI 兼容';
   }
 
+  function providerProtocolLabels(provider, meta) {
+    const type = normalizeApiType(provider.api_type || meta?.api_type);
+    const labels = new Set([protoLabel(type)]);
+    if (provider.anthropic_base_url || (provider.protocols || []).some((value) => normalizeApiType(value) === 'anthropic-messages')) {
+      labels.add('Anthropic');
+    }
+    return [...labels];
+  }
+
+  function providerAdaptationContent(provider, meta) {
+    if (!providerPresetId(provider) && !provider.adapter_rules && !provider.hide_client_name) return '';
+    const builtin = !provider.adapter_rules && (isHubMode() || provider.origin !== 'vault');
+    const rules = provider.adapter_rules || (builtin ? meta?.adapter_rules : null);
+    const notes = meta?.version && effectivePresetVersion(provider, meta) === meta.version
+      ? meta.update_notes : '';
+    const entries = [
+      ['思考', [rules?.thinking_policy, rules?.gemini_compat ? 'Gemini 思考参数适配' : '',
+        rules?.strip_reasoning_enabled ? '剥离思考参数' : '',
+        rules?.anthropic_strict_signature ? '校验 Anthropic 思考签名' : '',
+        rules?.anthropic_passback_required ? '转发 Anthropic 思考签名' : ''].filter(Boolean).join(' · ')],
+      ['工具调用', rules?.normalize_choice_to_string ? '规范工具选择参数' : ''],
+      ['客户端标识', provider.hide_client_name ? '隐藏客户端名称' : ''],
+      ['参数剥离', Array.isArray(rules?.strip_params) ? rules.strip_params.join('、') : ''],
+      ['错误识别', rules?.rescue_from_text ? '识别响应文本中的上游错误' : ''],
+      ['说明', notes],
+    ].filter(([, value]) => value);
+    if (!entries.length) return '';
+    return `<details class="adv-details" id="providerAdaptationContent"><summary>适配内容</summary>
+      <dl class="provider-adaptation">${entries.map(([label, value]) => `<dt>${label}</dt><dd>${eh(value)}</dd>`).join('')}</dl></details>`;
+  }
+
   function refreshAddProviderFormat() {
     const meta = PRESETS_META[state.addProvPresetId];
     const slot = $('newProvFormatSlot');
@@ -1690,7 +1606,7 @@
   }
 
   function providerAdvanced(prefix, provider, opts = {}) {
-    const { disabled = false, allowAuth = true, id = '', antDefault = '' } = opts;
+    const { disabled = false, allowAuth = true, id = '', antDefault = '', mainAnthropic = false } = opts;
     const lock = disabled ? ' disabled' : '';
     const rules = provider.adapter_rules || {};
     const headers = Object.entries(rules.extra_headers || {}).map(([key, value]) => `${key}: ${value}`).join('\n');
@@ -1708,10 +1624,15 @@
         <label>供应商总 RPM</label><div id="${prefix}_rpm_slot"></div>
         <label for="${prefix}_reset">每日配额重置</label><div><input class="input input--short" id="${prefix}_reset" value="${eh(provider.quota_reset_at || '')}" placeholder="00:00+08:00"${lock}></div>
         <label>客户端 UA</label><div class="fields"><input type="hidden" id="${prefix}_ua"><span class="text-xs text-muted">隐藏客户端名称</span></div>
-        <label for="${prefix}_ant">Anthropic 地址</label><div><input class="input input--code" id="${prefix}_ant" value="${eh(provider.anthropic_base_url || '')}" placeholder="${eh(antDefault || '可选，供应商的独立 Anthropic 地址')}"${lock}></div>
+        ${mainAnthropic ? '' : providerAnthropicInput(prefix, provider, antDefault, lock)}
         ${id ? `<label>供应商 ID</label><div class="tabular text-sm">${eh(id)}</div>` : ''}
       </div>
     </details>`;
+  }
+
+  function providerAnthropicInput(prefix, provider, antDefault, lock) {
+    return `<label for="${prefix}_ant">Anthropic 独立地址</label><div><input class="input input--code" id="${prefix}_ant"
+      value="${eh(provider.anthropic_base_url || '')}" placeholder="${eh(antDefault || '可选')}"${lock}></div>`;
   }
 
   function mountProviderAdvanced(prefix, provider, disabled = false) {
@@ -1966,7 +1887,7 @@
       name,
       base_url: baseUrl,
       api_type: apiType,
-      preset_id: resolvedPresetId,
+      preset_id: resolvedPresetId || 'custom',
       enabled: true,
       origin: defOrigin,
       api_keys: parsed.keys,
@@ -1980,21 +1901,22 @@
       return;
     }
     state.creatingProvider = false;
-    // 先收添加弹框（绕过 sync 的脏检查确认），再打开新供应商的详情弹框。
     closeDialog($('addProviderDialog'));
+    state.verifyingProvider = isHubMode() ? null : id;
     state.activeEditorKey = `p_${id}`;
     renderProvidersList();
-
-    if (!isHubMode()) await checkProviderKeys(id, null);
-
-    // 可选：从上游拉取模型列表，缓存给模型页挑选。
-    if (listModels) {
+    if (!isHubMode()) {
       try {
-        const probe = await window.HOST.probeModels({ provider: id });
-        if (probe && (probe.ok || probe.count)) {
-          state.probedModelsByProvider[id] = probe.models || [];
-          toast(`已拉取 ${probe.count || probe.models?.length || 0} 个上游模型，可在模型页挑选`, 'ok');
+        const models = await checkProviderKeys(id, null, listModels);
+        if (listModels) {
+          state.probedModelsByProvider[id] = models || [];
+          if (models) probeTimes[id] = Date.now();
         }
-      } catch (_) {}
+      } finally {
+        state.verifyingProvider = null;
+        const next = $(`btn_add_model_${id}`);
+        if (next) next.disabled = false;
+      }
     }
+
   }

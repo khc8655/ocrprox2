@@ -181,6 +181,9 @@
 受 `ADMIN_PASSWORD` 保护（仅 `full` 角色挂载，彻底取代 1 代割裂的 `/api/admin/stats` 与 `/api/admin/errors`）：
 
 ### 5.1 周期统计聚合 `GET /api/admin/usage?period=today|7d|30d|all&tz=Asia/Shanghai`
+
+`providers[供应商 ID].last_success_date` 是查询时段内该供应商最近一次成功响应的日历日期，按请求的 `tz` 计算。时段内没有成功请求时省略。
+
 ```json
 {
   "ok": true,
@@ -492,6 +495,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 - **供应商页**的单把校验、全部校验和添加后校验使用 `POST /api/admin/verify-key`。传入 `provider` 与 `key_id` 或 `key_label`，后端从对应供应商读取指定 Key 和接口配置。显式指定的停用 Key 也能校验。兼容旧调用方的 `api_key`、`base_url`、`api_type` 入参。
 - **凭据校验**只发送鉴权的 `GET /models`，无需模型或路由。识别到模型列表时返回 `verdict: "valid"`，上游明确拒绝凭据时返回 `"invalid"`，列表接口缺失、无访问权限、限流、网络异常或响应无法识别时返回 `"unknown"`。校验结果包含 `valid`、`status`、`latency_ms`、`models_count` 及可选 `reason`、`error`。通过列表校验确认列表接口接受凭据，推理能力由模型测试验证。
 - **校验结果**针对显式指定的已存 Key 保存到 `api_keys[].last_test`，响应附带同一对象和 `persisted` 写入结果。历史记录缺少 `verdict` 时，控制台视该 Key 为未校验。直接提供明文的旧调用方式只返回结果。
+- 请求可设 `include_models: true`。校验通过时，响应随同返回可识别的模型 ID 数组 `models`，供新增供应商后直接选模型。该数组来自同一次列表请求。
 - **模型页**的测试使用 `POST /api/admin/test-key`，传入 `{provider, key_id?, key_label?, model}`，模型页始终传明确的上游模型。兼容省略模型的调用方依次查找已配置路由、供应商预设，找不到时返回 `model_unspecified`。省略 Key 时取第一把启用 Key。
 - **推理测试**发送一句「你好」（`max_tokens: 16`、`stream: false`）。OpenAI 兼容使用 `POST /chat/completions`，Anthropic 使用 `POST /messages`。超时 20 秒，无重试。响应包括 `ok`、`valid`、`status`、`latency_ms`、`provider`、`key_id`、`key_label`、`model`、`model_source`、`api_type`、`reply_text`、`reason`、`err_type`、`error`、`rid`，结果显示在测试的模型来源旁。
 - 推理测试写入请求轨迹（`source: "probe"`、`endpoint: "/admin/test-key"`），跳过用量账本。供应商 Key 校验状态和配置版本均独立于推理结果。
@@ -706,7 +710,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ### 7.3.7 一键更新 `POST /api/admin/providers/sync`（仅 Full，v3.14 契约）
 > **只有操作者点击才执行**：无定时器、无启动钩子、无任何自动触发。Hub 主机没有该端点。
 
-- **鉴权**：`ADMIN_PASSWORD`；仅 `full` 角色注册（`FullOnlyRoutes`）。无请求体。
+- **鉴权**：`ADMIN_PASSWORD`；仅 `full` 角色注册（`FullOnlyRoutes`）。无请求体。可选查询参数 `provider` 限制本次同步的供应商 ID，指定不存在的 ID 返回 404。
 - **Response (`200 OK`，部分失败也是 200，供应商之间互不影响)**：
 ```json
 {

@@ -1687,6 +1687,7 @@ type verifyKeyResponse struct {
 	Status      int                `json:"status"`
 	LatencyMS   int64              `json:"latency_ms"`
 	ModelsCount *int               `json:"models_count,omitempty"`
+	Models      *[]string          `json:"models,omitempty"`
 	Verdict     string             `json:"verdict"`
 	Reason      string             `json:"reason,omitempty"`
 	Error       string             `json:"error,omitempty"`
@@ -1706,12 +1707,13 @@ func (s *Server) handleVerifyKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Provider string `json:"provider"`
-		BaseURL  string `json:"base_url"`
-		APIKey   string `json:"api_key"`
-		APIType  string `json:"api_type"`
-		KeyID    string `json:"key_id"`
-		KeyLabel string `json:"key_label"`
+		Provider      string `json:"provider"`
+		BaseURL       string `json:"base_url"`
+		APIKey        string `json:"api_key"`
+		APIType       string `json:"api_type"`
+		KeyID         string `json:"key_id"`
+		KeyLabel      string `json:"key_label"`
+		IncludeModels bool   `json:"include_models"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		result.Error = "invalid json"
@@ -1774,7 +1776,7 @@ func (s *Server) handleVerifyKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result = s.verifyCredential(r.Context(), upstream.JoinUpstream(baseURL, "models"), headers, req.APIKey)
+	result = s.verifyCredential(r.Context(), upstream.JoinUpstream(baseURL, "models"), headers, req.APIKey, req.IncludeModels)
 	if selected {
 		result.LastTest = &types.KeyLastTest{
 			OK:        result.Valid,
@@ -1794,7 +1796,7 @@ func (s *Server) handleVerifyKey(w http.ResponseWriter, r *http.Request) {
 	writeResult(http.StatusOK)
 }
 
-func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers map[string]string, secret string) verifyKeyResponse {
+func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers map[string]string, secret string, includeModels bool) verifyKeyResponse {
 	result := verifyKeyResponse{OK: true, Verdict: "unknown"}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -1822,10 +1824,7 @@ func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers
 	result.Status = resp.StatusCode
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		var list struct {
-			Data   []json.RawMessage `json:"data"`
-			Models []json.RawMessage `json:"models"`
-		}
+		var list upstreamModelList
 		if readErr != nil || json.Unmarshal(body, &list) != nil || (list.Data == nil && list.Models == nil) {
 			result.Reason = scheduler.ReasonBadResponse
 			result.Error = "upstream did not return a model list"
@@ -1836,6 +1835,13 @@ func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers
 			count = len(list.Models)
 		}
 		result.ModelsCount = &count
+		if includeModels {
+			models := list.ids()
+			for i, model := range models {
+				models[i] = strings.ReplaceAll(model, secret, "[REDACTED]")
+			}
+			result.Models = &models
+		}
 		result.Valid = true
 		result.Verdict = "valid"
 		return result
@@ -1861,6 +1867,35 @@ func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers
 		result.Error = fmt.Sprintf("upstream returned %d", resp.StatusCode)
 	}
 	return result
+}
+
+type upstreamModelList struct {
+	Data   []json.RawMessage `json:"data"`
+	Models []json.RawMessage `json:"models"`
+}
+
+func (list upstreamModelList) ids() []string {
+	models := make([]string, 0, len(list.Data))
+	for _, raw := range list.Data {
+		var item struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &item) == nil && item.ID != "" {
+			models = append(models, item.ID)
+		}
+	}
+	if len(models) > 0 {
+		return models
+	}
+	for _, raw := range list.Models {
+		var item struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &item) == nil && item.Name != "" {
+			models = append(models, strings.TrimPrefix(item.Name, "models/"))
+		}
+	}
+	return models
 }
 
 func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
@@ -1948,38 +1983,16 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var raw map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	var list upstreamModelList
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "failed to decode upstream json"})
 		return
 	}
 
-	models := make([]string, 0)
-	if dataArr, ok := raw["data"].([]any); ok {
-		for _, item := range dataArr {
-			if mObj, ok := item.(map[string]any); ok {
-				if id, ok := mObj["id"].(string); ok && id != "" {
-					models = append(models, id)
-				}
-			}
-		}
-	}
-	if len(models) == 0 {
-		if modelsArr, ok := raw["models"].([]any); ok {
-			for _, item := range modelsArr {
-				if mObj, ok := item.(map[string]any); ok {
-					if name, ok := mObj["name"].(string); ok && name != "" {
-						models = append(models, strings.TrimPrefix(name, "models/"))
-					}
-				}
-			}
-		}
-	}
-
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":     true,
-		"models": models,
+		"models": list.ids(),
 	})
 }
 

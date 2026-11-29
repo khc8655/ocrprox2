@@ -80,16 +80,23 @@
     applySettingsSections();
   }
 
+  function renderSettingsLegacyStrategy(value) {
+    const hint = $('cfgRoutingLegacy');
+    if (!hint) return;
+    const legacy = value && !isRoutePurpose(value);
+    toggle(hint, Boolean(legacy));
+    hint.textContent = legacy ? `当前策略：${strategyLabel(value)}。选择上方用途可迁移。` : '';
+  }
+
   function applySettingsSections() {
     const hub = isHubMode();
-    for (const id of ['settingsSectHubLite', 'settingsSectHubSelf', 'settingsGrpCatalog', 'settingsBackupTitle', 'settingsRawConfig']) {
+    for (const id of ['settingsSectHubLite', 'settingsSectHubSelf', 'settingsGrpCatalog', 'settingsBackupTitle']) {
       $(id).hidden = !hub;
     }
-    for (const id of ['settingsSectFullLocal', 'settingsGrpCooldown', 'settingsGrpGuards', 'settingsGrpHub', 'settingsSectFullSystem']) {
+    for (const id of ['settingsSectFullLocal', 'settingsGrpGuards', 'settingsGrpHub', 'settingsSectFullSystem']) {
       $(id).hidden = hub;
     }
     $('settingsContent').classList.toggle('console-narrow', !hub);
-    $('settingsRoutingTitle').textContent = hub ? '路由与冷却' : '路由与超时';
   }
 
   // Mounts the routing-policy and concurrency-guard rows once at init; the inputs
@@ -99,33 +106,27 @@
     const routingRows = $('routingPolicyRows');
     if (routingRows && !routingRows.childElementCount) {
       routingRows.innerHTML = [
-        settingRow('默认分流策略', '候选 Key 间的调度方式；会话粘性优先可保住上下文缓存。', `<div id="cfgRoutingStrategySlot"></div>`),
-        settingRow('首字超时', '5~600 秒；等上游吐出首个字片的时限，超时自动换下一候选。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
+        settingRow('路由默认用途', '粘性优先复用会话缓存，并发优先把请求交给负载较低的来源。', `<div id="cfgRoutingStrategySlot"></div><span class="text-xs text-muted" id="cfgRoutingLegacy" hidden></span>`),
       ].join('');
-      const cooldownRows = hub ? routingRows : $('cooldownRows');
+      const cooldownRows = $('cooldownRows');
       cooldownRows.insertAdjacentHTML('beforeend', [
+        settingRow('首字超时', '等待上游首个字片的时限，超时自动切换来源。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
         settingRow('429 限流', 'Key 被上游限流（HTTP 429）后暂停调度的时长。', `<div id="cfgCooldown429Slot"></div>`),
         settingRow('5xx 错误', '上游返回 5xx 服务端异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldown5xxSlot"></div>`),
         settingRow('网络超时', '网络异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldownNetSlot"></div>`),
         settingRow('401 / 403', '鉴权失败时封禁该 Key 的时长。', `<div id="cfgCooldownAuthSlot"></div>`),
       ].join(''));
       if (!hub) {
-        cooldownRows.insertAdjacentHTML('beforeend', settingRow('正在冷却', '',
+        routingRows.insertAdjacentHTML('beforeend', settingRow('正在冷却', '',
           `<span class="text-muted text-xs tabular" id="coolingKeyCount">0 把 Key</span><button class="btn" id="btnClearAllCooldowns" type="button" disabled>全部解除</button>`));
         clk($('btnClearAllCooldowns'), clearSettingsCooldowns);
       }
-      mountPillControl($('cfgRoutingStrategySlot'), {
+      mountSegControl($('cfgRoutingStrategySlot'), {
         id: 'cfgRoutingStrategy',
-        ariaLabel: '默认分流策略',
         value: 'sticky_failover',
-        options: [
-          { value: 'sticky_failover', label: '会话粘性优先' },
-          { value: 'round_robin', label: '空闲优先轮询' },
-          { value: 'weighted', label: '按权重比例分摊' },
-          { value: 'least_busy', label: '最少并发优先' },
-          { value: 'fast', label: '动态低延迟优先' },
-          { value: 'manual', label: '手动直通' },
-        ],
+        presets: ROUTE_PURPOSES,
+        custom: false,
+        onChange: renderSettingsLegacyStrategy,
       });
       mountSegControl($('cfgFirstByteTimeoutSlot'), {
         id: 'cfgFirstByteTimeout',
@@ -412,6 +413,7 @@
 
     const isZeroVersion = state.config._version === 0;
     setVal('cfgRoutingStrategy', s.agent_routing_strategy || 'sticky_failover');
+    renderSettingsLegacyStrategy($('cfgRoutingStrategy')?.value);
     setVal('cfgFirstByteTimeout', s.agent_first_byte_timeout_sec || 120);
     setVal('cfgCooldown429', isZeroVersion && !s.cooldown_rate_limit_sec ? 15 : (s.cooldown_rate_limit_sec ?? 15));
     setVal('cfgCooldown5xx', isZeroVersion && !s.cooldown_server_error_sec ? 30 : (s.cooldown_server_error_sec ?? 30));

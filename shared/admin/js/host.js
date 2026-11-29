@@ -508,8 +508,9 @@
     // Full only (约定 D): POST /api/admin/providers/sync — the one-click preset
     // update. Only ever runs on an operator's click; no timers, no startup hooks.
     // Partial failures still return 200 with per-provider errors.
-    async syncProviders() {
-      const res = await HOST.request('/api/admin/providers/sync', { method: 'POST' });
+    async syncProviders(provider = '') {
+      const scope = provider ? `?provider=${encodeURIComponent(provider)}` : '';
+      const res = await HOST.request(`/api/admin/providers/sync${scope}`, { method: 'POST' });
       try {
         return await res.json();
       } catch (_) {

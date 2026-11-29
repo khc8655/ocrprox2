@@ -128,12 +128,21 @@ func (s *Scheduler) orderRoundRobin(candidates []*CandidateKey, modelKey string)
 }
 
 // orderWeighted selects the starting candidate using Nginx-style smooth weighted
-// round-robin (Magpie "weight" strategy) and keeps free-slot candidates ahead.
+// round-robin. Cooling candidates stay out of the round and free slots go first.
 func (s *Scheduler) orderWeighted(candidates []*CandidateKey, modelKey string) []*CandidateKey {
 	n := len(candidates)
 	weights := make([]int, n)
 	totalWeight := 0
 	for i, c := range candidates {
+		if s.cooldowns != nil && c.KeyEntry != nil {
+			keyID := c.KeyEntry.ID
+			if keyID == "" {
+				keyID = c.KeyEntry.Label
+			}
+			if s.cooldowns.IsCooledDown(c.Provider.ID, c.TargetModel, keyID) {
+				continue
+			}
+		}
 		w := c.Weight
 		if w <= 0 && c.KeyEntry != nil && c.KeyEntry.Weight > 0 {
 			w = c.KeyEntry.Weight
@@ -146,6 +155,9 @@ func (s *Scheduler) orderWeighted(candidates []*CandidateKey, modelKey string) [
 		}
 		weights[i] = w
 		totalWeight += w
+	}
+	if totalWeight == 0 {
+		return candidates
 	}
 
 	s.mu.Lock()
@@ -161,6 +173,9 @@ func (s *Scheduler) orderWeighted(candidates []*CandidateKey, modelKey string) [
 	bestIdx := 0
 	bestScore := -1 << 30
 	for i, c := range candidates {
+		if weights[i] == 0 {
+			continue
+		}
 		cur := curMap[c.KeyTag] + weights[i]
 		curMap[c.KeyTag] = cur
 		if cur > bestScore {

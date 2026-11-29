@@ -1210,7 +1210,7 @@ button.row {
 
 .route-strategies {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--gap-2);
 }
 
@@ -1264,16 +1264,34 @@ button.row {
   white-space: nowrap;
 }
 
-.route-weight {
-  display: flex;
-  align-items: center;
-  gap: var(--gap-2);
+.pcard-adapter {
+  margin-inline-start: auto;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
-.route-weight progress {
-  accent-color: var(--accent);
-  inline-size: 3.5em;
-  block-size: .55em;
+.pcard-protocols {
+  margin-block: var(--gap-2);
+}
+
+.provider-adaptation {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--gap-2) var(--gap-3);
+  font-size: var(--fs-note);
+}
+
+.provider-adaptation dt {
+  color: var(--muted);
+}
+
+.provider-adaptation dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-advanced {
+  margin-block: var(--gap-4);
 }
 
 @media (max-width: 640px) {
@@ -1286,10 +1304,6 @@ button.row {
   .dialog-fields .adv-body > label {
     justify-content: flex-start;
     text-align: start;
-  }
-
-  .route-strategies {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .dialog-fields .segp {

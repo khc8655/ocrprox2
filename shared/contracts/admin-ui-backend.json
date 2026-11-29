@@ -254,6 +254,9 @@
       "params": {
         "period": "today | 7d | 30d | all",
         "tz": "string (e.g. Asia/Shanghai)"
+      },
+      "response": {
+        "providers": "provider ID → usage summary; optional last_success_date (YYYY-MM-DD in the requested timezone and period)"
       }
     },
     "traces": {
@@ -307,7 +310,8 @@
         "api_key": "string (optional legacy explicit credential)",
         "api_type": "string (optional for legacy calls)",
         "key_id": "string (optional stored key selector)",
-        "key_label": "string (optional stored key selector)"
+        "key_label": "string (optional stored key selector)",
+        "include_models": "boolean (optional; include recognized model IDs from this same response)"
       },
       "response": {
         "ok": true,
@@ -315,6 +319,7 @@
         "status": "integer",
         "latency_ms": "integer (optional)",
         "models_count": "integer (optional)",
+        "models": "array of strings (optional, present on valid verification when requested)",
         "error": "string (optional)",
         "verdict": "valid | invalid | unknown",
         "reason": "string (optional)",
@@ -490,6 +495,9 @@
         "full"
       ],
       "request": "无请求体",
+      "params": {
+        "provider": "string (optional; when provided only sync the specified existing supplier)"
+      },
       "response": {
         "ok": true,
         "updated": [

@@ -163,8 +163,6 @@
     if (fullOverviewBox) fullOverviewBox.hidden = isHub;
     // 中枢没有数据面：这两个分组的参数只是「下发给 Lite 节点的默认值」，
     // 不说明白的话没人知道改了它影响谁。
-    const hubRoutingScopeNote = $('hubRoutingScopeNote');
-    if (hubRoutingScopeNote) hubRoutingScopeNote.hidden = !isHub;
     const sysBox = $('systemUpdateBox');
     if (sysBox) sysBox.hidden = !caps.systemUpdate;
     const provSub = $('providersSubtitle');
@@ -447,7 +445,6 @@
       if (requestId !== cooldownRefreshID || !res?.ok) return;
       state.cooldownsAll = res.cooldowns || [];
       state.cooldowns = Object.fromEntries(state.cooldownsAll.map((entry) => [entry.target, entry.remaining_sec || 0]));
-      syncRouteShares();
       renderSettingsCooldown();
     } catch (_) {}
   }
@@ -603,9 +600,6 @@
     return { url, base, protocol, key, model };
   }
 
-  // Presets are no longer surfaced as a head-of-form dropdown: PRESETS_META is
-  // only the matching source for「按输入的名称/ID 自动匹配」(see
-  // applyPresetAutoMatch). Server-side extra presets still join the source.
   function mergeExtraPresets(extraPresets = []) {
     if (!Array.isArray(extraPresets)) return;
     for (const p of extraPresets) {
@@ -617,6 +611,8 @@
         // keep rendering a stale literal after the adapter file moves on.
         meta.version = p.version || '';
         meta.updated_at = p.updated_at || '';
+        if (p.update_notes !== undefined) meta.update_notes = p.update_notes;
+        if (p.adapter_rules !== undefined || p.update_notes === undefined) meta.adapter_rules = p.adapter_rules;
         continue;
       }
       PRESETS_META[p.id] = {
@@ -630,9 +626,12 @@
         // keeps the provider card version pill working for server-side presets.
         version: p.version || '',
         updated_at: p.updated_at || '',
+        update_notes: p.update_notes || '',
+        adapter_rules: p.adapter_rules,
       };
     }
   }
+  mergeExtraPresets(typeof BUILTIN_PRESET_DISPLAY === 'undefined' ? [] : BUILTIN_PRESET_DISPLAY);
 
   // Resolve the adapter (preset) meta bound to a provider: direct id hit first,
   // then preset_id match (e.g. a minimax-cn provider binds the shared 'minimax'
@@ -758,9 +757,10 @@
         if (state.config?._version !== undefined && parsed._version === undefined) {
           parsed._version = state.config._version;
         }
+        const previous = state.config;
         state.config = parsed;
-        await persistConfig('原始 JSON 配置已保存生效');
-        fillRawJson();
+        if (await persistConfig('原始 JSON 配置已保存生效')) fillRawJson();
+        else if (state.config === parsed) state.config = previous;
       } catch (e) {
         toast(`保存失败: ${e.message}`, 'err');
       }

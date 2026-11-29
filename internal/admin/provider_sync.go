@@ -405,13 +405,15 @@ func (s *Server) fetchHubProviderForSync(ctx context.Context, hubURL, nodeToken,
 // The library keeps only the CURRENT rules per preset (no version history on the node),
 // so "still equals the rules of the recorded preset_version" can only be proven against
 // the current rules; anything else is treated as a hand edit and left alone.
-func applyLocalPresetUpdates(cfg *types.ProxyConfig, lib presetLibrary) (updated []syncUpdatedRow, skipped []syncSkippedRow, changed bool) {
+func applyLocalPresetUpdates(cfg *types.ProxyConfig, lib presetLibrary, onlyProvider string) (updated []syncUpdatedRow, skipped []syncSkippedRow, changed bool) {
 	updated = make([]syncUpdatedRow, 0, 4)
 	skipped = make([]syncSkippedRow, 0, 4)
 
 	ids := make([]string, 0, len(cfg.Providers))
 	for id := range cfg.Providers {
-		ids = append(ids, id)
+		if onlyProvider == "" || id == onlyProvider {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
 
@@ -531,6 +533,13 @@ func (s *Server) handleProvidersSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	onlyProvider := strings.TrimSpace(r.URL.Query().Get("provider"))
+	if onlyProvider != "" && snap.Config.Providers[onlyProvider] == nil {
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "provider not found"})
+		return
+	}
+
 	lib := builtinPresetLibrary()
 	updated := make([]syncUpdatedRow, 0, 8)
 	skipped := make([]syncSkippedRow, 0, 8)
@@ -550,7 +559,7 @@ func (s *Server) handleProvidersSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	localUpdated, localSkipped, localChanged := applyLocalPresetUpdates(&clone, lib)
+	localUpdated, localSkipped, localChanged := applyLocalPresetUpdates(&clone, lib, onlyProvider)
 	skipped = append(skipped, localSkipped...)
 	if localChanged {
 		if _, saveErr := s.localSrc.SaveConfig(&clone); saveErr != nil {
@@ -565,7 +574,7 @@ func (s *Server) handleProvidersSync(w http.ResponseWriter, r *http.Request) {
 	// --- Hub-managed providers: wholesale re-fetch, local keys preserved --------------
 	var vaultIDs []string
 	for id, p := range snap.Config.Providers {
-		if p != nil && providerOrigin(p) == "vault" {
+		if p != nil && providerOrigin(p) == "vault" && (onlyProvider == "" || id == onlyProvider) {
 			vaultIDs = append(vaultIDs, id)
 		}
 	}

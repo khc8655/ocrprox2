@@ -409,29 +409,29 @@
         </div>
 
         <div id="settingsGrpRouting">
-          <div class="glabel"><span id="settingsRoutingTitle">路由与冷却</span></div>
-          <div class="notice-strip mb-2" id="hubRoutingScopeNote" hidden><span>中枢没有数据面：这里改的是「下发给 Lite 节点的默认值」，由 Lite 节点按它分流、冷却、超时。已装好的 Full 节点用自己的本地设置，不受这里影响。</span></div>
+          <div class="glabel"><span>路由</span></div>
           <div class="gcard" id="routingPolicyRows"></div>
         </div>
 
-        <div id="settingsGrpCooldown" hidden>
-          <div class="glabel"><span>冷却</span></div>
-          <div class="gcard" id="cooldownRows"></div>
-        </div>
+        <details class="adv-details settings-advanced">
+          <summary>高级调度设置</summary>
+          <div class="adv-body">
+            <div class="gcard" id="cooldownRows"></div>
+            <div id="settingsGrpGuards">
+              <div class="glabel"><span>并发护栏</span></div>
+              <div class="gcard" id="concurrencyGuardRows"></div>
+            </div>
+          </div>
+        </details>
 
-        <div id="settingsGrpGuards">
-          <div class="glabel"><span>并发</span></div>
-          <div class="gcard" id="concurrencyGuardRows"></div>
-        </div>
-
-        <div class="settings-section" id="settingsGrpHub" hidden>
-          <div class="sect-head"><h2>中枢连接</h2><p>从中枢拉取供应商预设与配置。</p></div>
-          <div class="gcard" id="cfgVaultLinkBox">
+        <details class="adv-details settings-advanced" id="settingsGrpHub" hidden>
+          <summary>中枢连接与预设</summary>
+          <div class="gcard adv-body" id="cfgVaultLinkBox">
             <div id="vaultLinkRows"></div>
             <div id="presetSyncRows"></div>
             <div class="srow2-stack hidden" id="presetSyncResult" hidden></div>
           </div>
-        </div>
+        </details>
 
         <div class="sect-head" id="settingsSectHubSelf" hidden>
           <h2>中枢</h2>

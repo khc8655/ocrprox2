@@ -54,7 +54,18 @@ const css = readFileSync(cssPath, 'utf8');
 const iconsJs = readFileSync(iconsJsPath, 'utf8');
 const usageJs = readFileSync(usageJsPath, 'utf8');
 const hostJs = readFileSync(hostJsPath, 'utf8');
-const appJs = `(function () {\n${appJsPaths
+const presetDir = join(projectRoot, 'shared/presets');
+const presetCatalog = JSON.parse(readFileSync(join(presetDir, 'catalog.json'), 'utf8'));
+const presetDisplay = presetCatalog.providers.map((preset) => {
+  const source = JSON.parse(readFileSync(join(presetDir, `${preset.id}.json`), 'utf8'));
+  return {
+    id: preset.id, name: preset.name, base_url: preset.base_url, anthropic_base_url: preset.anthropic_base_url,
+    protocol: preset.protocol, version: preset.version, updated_at: preset.updated_at,
+    update_notes: preset.update_notes, adapter_rules: source.adapter_rules,
+  };
+});
+const presetDisplayJs = JSON.stringify(presetDisplay).replace(/</g, '\\u003c');
+const appJs = `(function () {\nconst BUILTIN_PRESET_DISPLAY = ${presetDisplayJs};\n${appJsPaths
   .map((f) => readFileSync(join(adminDir, f), 'utf8').replace(/\s+$/, ''))
   .join('\n')}\n})();`;
 
