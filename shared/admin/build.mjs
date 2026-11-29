@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSync, unlinkSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -349,18 +349,32 @@ if (modelMapStale) {
   execFileSync('node', [join(projectRoot, 'scripts/model-catalog/build-hub-map.mjs')], { stdio: 'inherit' });
 }
 
+// Mirror a source tree into the edge bundle. Prunes destination files that no
+// longer exist in the source: a delete-only sync left the removed module in
+// `_hub/`, where it stayed deployed and kept counting against the edge size
+// budget (found 2026-11-29 after deleting api/admin/test-key.js and
+// verify-key.js — the bundle did not shrink by a single byte).
 function syncDirectory(srcDir, destDir) {
   mkdirSync(destDir, { recursive: true });
+  const srcNames = new Set();
   const entries = readdirSync(srcDir, { withFileTypes: true });
   for (const entry of entries) {
     const srcPath = join(srcDir, entry.name);
     const destPath = join(destDir, entry.name);
     if (entry.isDirectory()) {
+      srcNames.add(entry.name);
       syncDirectory(srcPath, destPath);
     } else if (entry.isFile() && entry.name.endsWith('.js')) {
+      srcNames.add(entry.name);
       const content = readFileSync(srcPath, 'utf8');
       writeFileSync(destPath, entry.name === 'generated-presets.js' ? content : cleanJs(content), 'utf8');
     }
+  }
+  for (const entry of readdirSync(destDir, { withFileTypes: true })) {
+    if (srcNames.has(entry.name)) continue;
+    const stalePath = join(destDir, entry.name);
+    rmSync(stalePath, { recursive: true, force: true });
+    console.log(`   pruned stale edge file: ${relative(projectRoot, stalePath)}`);
   }
 }
 
@@ -379,8 +393,6 @@ const apiRoutes = [
   { file: 'api/admin/nodes/[id].js', target: '../../../_hub/api/admin/nodes.js' },
   { file: 'api/admin/nodes/[id]/rotate.js', target: '../../../../_hub/api/admin/nodes.js' },
   { file: 'api/admin/nodes/[[default]].js', target: '../../../_hub/api/admin/nodes.js' },
-  { file: 'api/admin/verify-key.js', target: '../../_hub/api/admin/verify-key.js' },
-  { file: 'api/admin/test-key.js', target: '../../_hub/api/admin/test-key.js' },
   // Model catalog admin API (edgeone-hub/api/admin/model-catalog.js).
   // Base path serves GET meta; /update, /data and /lookup are a second path
   // segment, so they need their own dynamic entry file — the same split nodes.js
@@ -438,6 +450,7 @@ console.log(`   ✓ all ${registeredSources.size} handler modules have a route e
 // onRequest*`, so all seven method exports must stay and must keep that exact
 // form (`export const onRequestGet = h` would not be scanned); the bytes are won
 // back by shortening the identifiers only. hub.test.mjs asserts this shape.
+const writtenStubs = new Set();
 for (const { file, target } of apiRoutes) {
   const filePath = join(edgeFuncDir, file);
   mkdirSync(dirname(filePath), { recursive: true });
@@ -451,7 +464,22 @@ export async function onRequestDelete(c){return h(c)}
 export async function onRequestOptions(){return new Response(null,{status:204})}
 `;
   writeFileSync(filePath, content, 'utf8');
+  writtenStubs.add(resolve(filePath));
 }
+// Prune stubs for routes that no longer exist. Each stub is a deployed edge
+// function that imports its handler: leaving one behind after deleting the
+// handler ships a route whose import target is gone (and keeps paying its bytes
+// against Gate 5).
+(function pruneStaleStubs(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name);
+    if (entry.isDirectory()) { pruneStaleStubs(p); continue; }
+    if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+    if (writtenStubs.has(resolve(p))) continue;
+    rmSync(p, { force: true });
+    console.log(`   pruned stale route stub: ${relative(projectRoot, p)}`);
+  }
+})(join(edgeFuncDir, 'api'));
 console.log(`   ✓ ${apiRoutes.length} edge-functions/api/ route entry points generated successfully`);
 
 // 11. Gate 5: EdgeOne edge-functions total size.

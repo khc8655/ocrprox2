@@ -1192,12 +1192,16 @@
     // 并发上限与权重都落在来源行上：以前「高级设置」里又把同一批来源列一遍，
     // 同一个来源出现两次，没人知道该在哪一处配（2026-11-29 反馈）。
     const showWeight = (edDlg.draft.routing_strategy || 'sticky_failover') === 'weighted';
+    // Hub 不做探测（它连不到很多供应商，也没有数据面），所以「状态」列和行内
+    // 「测试」按钮在中枢上不存在；边缘侧对应端点也已删除。
+    const probeFree = isHubMode();
     const head = $('me_cand_head');
     if (head) {
-      head.innerHTML = `<tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th>${showWeight ? '<th title="仅按权重比例分流时生效">权重</th>' : ''}<th title="每个来源同时处理的请求数，0 = 不限">并发</th><th>状态</th><th></th></tr>`;
+      head.innerHTML = `<tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th>${showWeight ? '<th title="仅按权重比例分流时生效">权重</th>' : ''}<th title="每个来源同时处理的请求数，0 = 不限">并发</th>${probeFree ? '' : '<th>状态</th>'}<th></th></tr>`;
     }
+    const colCount = 6 + (showWeight ? 1 : 0) + (probeFree ? 0 : 1);
     if (cands.length === 0) {
-      body.innerHTML = `<tr><td colspan="${showWeight ? 8 : 7}" class="text-muted">还没有来源：点「添加来源」挑一个供应商与上游模型</td></tr>`;
+      body.innerHTML = `<tr><td colspan="${colCount}" class="text-muted">还没有来源：点「添加来源」挑一个供应商与上游模型</td></tr>`;
       return;
     }
     body.innerHTML = cands.map((c, i) => `<tr data-i="${i}" draggable="true">
@@ -1207,8 +1211,8 @@
         <td><span class="m-cand-key" id="me_cand_key_${i}"></span></td>
         ${showWeight ? `<td><input class="input input--compact tabular" data-w="${i}" type="number" min="1" value="${Number(c.weight) || 1}" aria-label="权重（越大分到的请求越多）"></td>` : ''}
         <td><input class="input input--compact tabular" data-x="${i}" type="number" min="0" value="${Number(c.max_concurrency) || 0}" aria-label="并发上限（0 = 不限）"></td>
-        <td id="me_cand_st_${i}">${candStatusHtml(c)}</td>
-        <td><div class="fields m-cand-ops"><button class="btn btn--sm btn--ghost" data-a="t" type="button" title="用这个来源真实发一句「你好」">测试</button></div></td>
+        ${probeFree ? '' : `<td id="me_cand_st_${i}">${candStatusHtml(c)}</td>`}
+        <td><div class="fields m-cand-ops">${probeFree ? '' : '<button class="btn btn--sm btn--ghost" data-a="t" type="button" title="用这个来源真实发一句「你好」">测试</button>'}</div></td>
       </tr>`).join('');
     cands.forEach((c, i) => {
       const keySlot = $(`me_cand_key_${i}`);
@@ -1374,7 +1378,7 @@
       <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="留空则用第一个来源的上游模型 ID"></div>
       <label id="ed_strat_label" hidden>分流</label>
       <div id="ed_strat_ctrl" hidden><div id="ed_m_strat_slot"></div></div>
-      <div class="dlg-secline"><span>来源 · 按顺序尝试</span><button class="btn btn--sm" id="me_test_all" type="button" title="逐个真实测试来源列表里的每一个来源，并刷新状态列">测试全部</button></div>
+      <div class="dlg-secline"><span>来源 · 按顺序尝试</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button" title="逐个真实测试来源列表里的每一个来源，并刷新状态列">测试全部</button>'}</div>
       <div class="col-full">
         <div class="table-wrap"><table class="data-table">
           <thead id="me_cand_head"><tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th><th>并发</th><th>状态</th><th></th></tr></thead>
@@ -1651,6 +1655,8 @@
     clk($('btnCloseAddModel'), () => requestCloseAddDialog());
     clk($('btnCancelAddModel'), () => requestCloseAddDialog());
     clk($('btnSaveAddModel'), () => saveAddModel());
+    // Hub 不做 Key/模型探测：中枢的边缘端点已删除，这里连按钮都不要出现。
+    if ($('am_test')) $('am_test').hidden = isHubMode();
     clk($('am_test'), () => testAddModel());
     clk($('btnCloseEditModel'), () => requestCloseEditDialog());
     clk($('btnCancelEditModel'), () => requestCloseEditDialog());

@@ -6,7 +6,7 @@
  *
  *   node scripts/e2e/hub-local.mjs            # 监听 127.0.0.1:19091
  *
- * 覆盖的路由与 edge-functions/api 一一对应（nodes / probe-models / verify-key /
+ * 覆盖的路由与 edge-functions/api 一一对应（nodes / probe-models /
  * config / node/config / node/heartbeat / vault/manifest / vault/fetch /
  * model-catalog），另外提供 /admin（Hub 版控制台）、/install.sh（一键安装脚本）
  * 与 /healthz。
@@ -48,7 +48,6 @@ if (SEED_CATALOG && existsSync(SEED_CATALOG)) {
 const handlers = {
   nodes: () => import('../../edgeone-hub/api/admin/nodes.js'),
   probe: () => import('../../edgeone-hub/api/admin/probe-models.js'),
-  verify: () => import('../../edgeone-hub/api/admin/verify-key.js'),
   config: () => import('../../edgeone-hub/api/config.js'),
   nodeConfig: () => import('../../edgeone-hub/api/node/config.js'),
   heartbeat: () => import('../../edgeone-hub/api/node/heartbeat.js'),
@@ -60,7 +59,6 @@ const handlers = {
 const routes = [
   [/^\/api\/admin\/nodes(?:\/.*)?$/, handlers.nodes],
   [/^\/api\/admin\/probe-models$/, handlers.probe],
-  [/^\/api\/admin\/verify-key$/, handlers.verify],
   // /api/admin/model-catalog + /update + /data + /lookup all land in one handler
   // (edge-functions/api has base + [action].js entries for the same file).
   [/^\/api\/admin\/model-catalog(?:\/.*)?$/, handlers.modelCatalog],

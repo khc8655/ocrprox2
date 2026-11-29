@@ -7211,17 +7211,21 @@ const body = $('me_cand_body');
 if (!body) return;
 const cands = edDlg.draft.candidates;
 const showWeight = (edDlg.draft.routing_strategy || 'sticky_failover') === 'weighted';
+const probeFree = isHubMode();
 const head = $('me_cand_head');
 if (head) {
-head.innerHTML = `<tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th>${showWeight ? '<th title="仅按权重比例分流时生效">权重</th>' : ''}<th title="每个来源同时处理的请求数，0 = 不限">并发</th><th>状态</th><th></th></tr>`;
+head.innerHTML = `<tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th>${showWeight ? '<th title="仅按权重比例分流时生效">权重</th>' : ''}<th title="每个来源同时处理的请求数，0 = 不限">并发</th>${probeFree ? '' : '<th>状态</th>'}<th></th></tr>`;
 }
+const colCount = 6 + (showWeight ? 1 : 0) + (probeFree ? 0 : 1);
 if (cands.length === 0) {
-body.innerHTML = `<tr><td colspan="${showWeight ? 8 : 7}" class="text-muted">还没有来源：点「添加来源」挑一个供应商与上游模型</td></tr>`;
+body.innerHTML = `<tr><td colspan="${colCount}" class="text-muted">还没有来源：点「添加来源」挑一个供应商与上游模型</td></tr>`;
 return;
 }
 body.innerHTML = cands.map((c, i) => `<tr data-i="${i}" draggable="true"><td class="text-muted" title="按住 ⋮⋮ 拖动调整顺序"><span aria-hidden="true">⋮⋮</span> ${i + 1}</td><td>${eh(providerNameOf(c.provider))}</td><td><span class="input--code">${eh(edUpstreamOf(c))}</span></td><td><span class="m-cand-key" id="me_cand_key_${i}"></span></td>
 ${showWeight ? `<td><input class="input input--compact tabular" data-w="${i}" type="number" min="1" value="${Number(c.weight) || 1}" aria-label="权重（越大分到的请求越多）"></td>` : ''}
-<td><input class="input input--compact tabular" data-x="${i}" type="number" min="0" value="${Number(c.max_concurrency) || 0}" aria-label="并发上限（0 = 不限）"></td><td id="me_cand_st_${i}">${candStatusHtml(c)}</td><td><div class="fields m-cand-ops"><button class="btn btn--sm btn--ghost" data-a="t" type="button" title="用这个来源真实发一句「你好」">测试</button></div></td></tr>`).join('');
+<td><input class="input input--compact tabular" data-x="${i}" type="number" min="0" value="${Number(c.max_concurrency) || 0}" aria-label="并发上限（0 = 不限）"></td>
+${probeFree ? '' : `<td id="me_cand_st_${i}">${candStatusHtml(c)}</td>`}
+<td><div class="fields m-cand-ops">${probeFree ? '' : '<button class="btn btn--sm btn--ghost" data-a="t" type="button" title="用这个来源真实发一句「你好」">测试</button>'}</div></td></tr>`).join('');
 cands.forEach((c, i) => {
 const keySlot = $(`me_cand_key_${i}`);
 if (keySlot) {
@@ -7370,7 +7374,7 @@ if (!box) return;
 const draft = edDlg.draft;
 const stratVal = draft.routing_strategy || 'sticky_failover';
 box.innerHTML = `
-<label>对外模型名</label><div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="留空则用第一个来源的上游模型 ID"></div><label id="ed_strat_label" hidden>分流</label><div id="ed_strat_ctrl" hidden><div id="ed_m_strat_slot"></div></div><div class="dlg-secline"><span>来源 · 按顺序尝试</span><button class="btn btn--sm" id="me_test_all" type="button" title="逐个真实测试来源列表里的每一个来源，并刷新状态列">测试全部</button></div><div class="col-full"><div class="table-wrap"><table class="data-table"><thead id="me_cand_head"><tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th><th>并发</th><th>状态</th><th></th></tr></thead><tbody id="me_cand_body"></tbody></table></div><div class="fields mt-2"><button class="btn btn--sm" id="me_add_src" type="button">+ 添加来源</button></div><div class="mt-2" id="me_add_box" hidden></div></div><details class="adv-details"><summary>高级设置</summary><div class="form-2col adv-body"><label>钉死到某把 Key</label><div><input class="input input--code" id="ed_m_act" value="${eh(draft.active_key || '')}" placeholder="供应商:Key标签（留空 = 按策略选）"></div>
+<label>对外模型名</label><div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="留空则用第一个来源的上游模型 ID"></div><label id="ed_strat_label" hidden>分流</label><div id="ed_strat_ctrl" hidden><div id="ed_m_strat_slot"></div></div><div class="dlg-secline"><span>来源 · 按顺序尝试</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button" title="逐个真实测试来源列表里的每一个来源，并刷新状态列">测试全部</button>'}</div><div class="col-full"><div class="table-wrap"><table class="data-table"><thead id="me_cand_head"><tr><th>顺序</th><th>供应商</th><th>上游模型</th><th>Key</th><th>并发</th><th>状态</th><th></th></tr></thead><tbody id="me_cand_body"></tbody></table></div><div class="fields mt-2"><button class="btn btn--sm" id="me_add_src" type="button">+ 添加来源</button></div><div class="mt-2" id="me_add_box" hidden></div></div><details class="adv-details"><summary>高级设置</summary><div class="form-2col adv-body"><label>钉死到某把 Key</label><div><input class="input input--code" id="ed_m_act" value="${eh(draft.active_key || '')}" placeholder="供应商:Key标签（留空 = 按策略选）"></div>
 ${checkRow('ed_m_keyfb', draft.allow_key_fallback, '指定的 Key 不可用时，改用同供应商其它启用的 Key')}
 ${checkRow('ed_m_noreas', draft.no_reasoning, '剥离思考 / 推理参数')}
 ${checkRow('ed_m_nonstream', draft.force_non_stream, '强制非流式（stream=false）')}
@@ -7587,6 +7591,7 @@ registerDialog('modelEditDialog', () => requestCloseEditDialog());
 clk($('btnCloseAddModel'), () => requestCloseAddDialog());
 clk($('btnCancelAddModel'), () => requestCloseAddDialog());
 clk($('btnSaveAddModel'), () => saveAddModel());
+if ($('am_test')) $('am_test').hidden = isHubMode();
 clk($('am_test'), () => testAddModel());
 clk($('btnCloseEditModel'), () => requestCloseEditDialog());
 clk($('btnCancelEditModel'), () => requestCloseEditDialog());

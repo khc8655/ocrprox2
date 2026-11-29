@@ -299,7 +299,6 @@
       "path": "/api/admin/verify-key",
       "auth": "ADMIN_PASSWORD",
       "roles": [
-        "hub",
         "full"
       ],
       "request": {
@@ -314,14 +313,14 @@
         "latency_ms": "integer (optional)",
         "models_count": "integer (optional)",
         "error": "string (optional)"
-      }
+      },
+      "$note": "中枢不做 Key 探测（2026-11-29）：hub 端实现已删除，仅 Full 节点保留。"
     },
     "test_key": {
       "method": "POST",
       "path": "/api/admin/test-key",
       "auth": "ADMIN_PASSWORD",
       "roles": [
-        "hub",
         "full"
       ],
       "request": {
@@ -352,7 +351,8 @@
         "401": "admin authentication required",
         "503": "config unavailable"
       },
-      "semantics": "Per-key real inference probe (one 你好, max_tokens 16, stream false, 20s, no retry, no scheduler, no cooldown). Full records a probe RequestTrace (source=probe, endpoint=/admin/test-key) and skips the usage ledger for it; the console stores the verdict on api_keys[].last_test and persists it with the provider save. Secrets are resolved server-side and never echoed."
+      "semantics": "Per-key real inference probe (one 你好, max_tokens 16, stream false, 20s, no retry, no scheduler, no cooldown). Full records a probe RequestTrace (source=probe, endpoint=/admin/test-key) and skips the usage ledger for it; the console stores the verdict on api_keys[].last_test and persists it with the provider save. Secrets are resolved server-side and never echoed.",
+      "$note": "中枢不做 Key 探测（2026-11-29）：hub 端实现已删除，仅 Full 节点保留。"
     },
     "vault_manifest": {
       "method": "GET | POST",
