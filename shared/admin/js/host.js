@@ -325,8 +325,8 @@
       return { status: res.status, data: await res.json() };
     },
 
-    async getNodes() {
-      const res = await HOST.request('/api/admin/nodes');
+    async getNodes(usage) {
+      const res = await HOST.request('/api/admin/nodes' + (usage ? '?usage=1' : ''));
       return res.json();
     },
 

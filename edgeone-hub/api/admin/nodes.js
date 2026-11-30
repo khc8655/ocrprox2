@@ -8,6 +8,7 @@ import {
   reissueNodeToken,
   deleteNode,
 } from '../../lib/nodes.js';
+import { deleteNodeUsage, loadNodeUsage } from '../../lib/node-usage.js';
 
 export async function handleNodesRequest(request, env, kv, params) {
   const authErr = checkAdminAuth(request, env);
@@ -53,6 +54,19 @@ export async function handleNodesRequest(request, env, kv, params) {
   // 1. GET /api/admin/nodes
   if (method === 'GET' && !targetId) {
     const nodes = await listNodes(kv);
+    if (url.searchParams.get('usage') === '1') {
+      await Promise.all(nodes.map(async (node) => {
+        const daily = await loadNodeUsage(kv, node.id);
+        if (!daily?.usage) return;
+        node.usage = daily.usage;
+        node.provider_use = Object.assign(Object.create(null), node.provider_use);
+        for (const [id, date] of Object.entries(daily.provider_use || {})) {
+          if (!Object.hasOwn(node.provider_use, id) || date > node.provider_use[id]) node.provider_use[id] = date;
+        }
+        node.key_use = daily.key_use;
+        if (daily.version) node.last_binary_version = daily.version;
+      }));
+    }
     return new Response(
       JSON.stringify({ ok: true, nodes }),
       // no-store: since v3.4 the list payload carries each Full node's plaintext
@@ -241,6 +255,7 @@ export async function handleNodesRequest(request, env, kv, params) {
         { status: 404, headers: { 'content-type': 'application/json' } }
       );
     }
+    await deleteNodeUsage(kv, targetId).catch(() => {});
     return new Response(
       JSON.stringify({ ok: true }),
       { status: 200, headers: { 'content-type': 'application/json' } }

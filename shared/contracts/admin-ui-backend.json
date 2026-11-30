@@ -2,6 +2,7 @@
   "$comment": "Backend contract for LLMProxy2 shared Admin UI and Node communication across hub, lite, and full roles.",
   "version": 3,
   "$changelog": [
+    "Full and Lite report a completed calendar day through POST /api/node/usage. Node binaries no longer send heartbeats; Hub continues accepting earlier clients.",
     "v3.14: 预设与中枢同步（约定 C，2026-11）。新增 GET /api/admin/providers/preset-status（Full only）：逐供应商给出 origin/preset_id/current_version/latest_version/has_update/note，本地供应商的latest_version 取内置预设库，中枢供应商取中枢 manifest 的 preset_version（连不上中枢时 note 写原因、has_update=false）。新增 POST /api/admin/providers/sync（Full only，仅操作者点击触发，无定时器/启动钩子）：每个中枢供应商整体重新拉取（地址/协议/规则/中枢 Key 全量替换）、每个绑定预设的本地供应商在不被手改时换成最新预设规则、未绑定的本地供应商按规则 A 补绑；返回 {ok, updated[{id,from_version,to_version,keys_added,keys_removed}], skipped[{id,reason}], errors[{id,error}]}，部分失败也 200。ProviderConfig 新增 preset_version（string，omitempty）。中枢托管供应商允许本地 Key 共存：origin=local 的 Key 完全可增删改、重新拉取与一键更新只替换中枢 Key 并保留本地 Key 及其启用开关；本地 Key 与中枢 Key 同标签时 POST /api/config 返回 400 {\"ok\":false,\"error\":\"key_label_conflict\",\"label\":\"…\"}。两个新端点登记在 internal/router/readonly.go 的 FullOnlyRoutes。前端包体硬门禁由 327,680 字节上调为 393,216 字节（384 KiB）。",
     "v3.13: local rejections are now first-class log entries. A request the gateway refuses before dialing any upstream (model not configured -> 404, config unavailable -> 503, no candidate available -> 503, every candidate cooling down or RPM-capped -> 502) writes one usage.jsonl record and one RequestTrace with a synthetic Try carrying reason but no provider/key, so recent-requests and the error analysis no longer omit client-side failures. UsageRecord gains top-level reason / err_type / err / rid (hoisted from the final failed try; try_failed stays per-key only, so keyless rejections never pollute key health stats). The reason enum gains no_candidate and config_unavailable. app.log now describes the LAST FAILURE instead of the last attempt (a successful failover used to print reason=-), appends recovered_by=provider/key when a later attempt succeeded, and appends note= when every candidate was skipped locally. POST /api/admin/test-key now persists its verdict immediately through config.LocalSource.PersistKeyTestState (provider-scoped, last_test only), so the key-row pill survives a refresh without an explicit provider save; PersistKeyEntry additionally never blanks a stored secret when the submitted entry carries none. RouteCandidate.reasoning_effort is no longer write-only: the scheduler now honours it on the wire — OpenAI-dialect providers receive body.reasoning_effort (normalized to the nearest level the model catalog says the model supports), Anthropic-dialect providers receive body.thinking={type:enabled,budget_tokens} only when the response limit leaves room for it (otherwise the body is forwarded untouched rather than risking a 400), and an empty value keeps following the client.",
     "v3.12: added POST /api/admin/test-key (hub + full) — a per-key real inference probe (provider + optional key_id/key_label/model; one 你好, max_tokens 16, stream false, 20s, no retry/scheduler/cooldown) returning {ok, valid, status, latency_ms, provider, key_id, key_label, model, model_source, api_type, reply_text, reason, err_type, error, rid}. model_source is request|route|preset|fallback. Failure reason/err_type reuse the v3.11 taxonomy (full calls scheduler.ClassifyFailure; the hub uses edgeone-hub/lib/failure_reason.js with identical enum values). Full records a probe RequestTrace (source=probe, endpoint=/admin/test-key) and skips the usage ledger for source==probe. Config KeyEntry gains an optional last_test {ok, status, latency_ms, reason, err_type, error, reply_text, at} written by the console and persisted with the provider save. The model row's 测试路由 button was removed from the UI; /api/admin/test-agent-model and /api/admin/test-candidate stay registered but are no longer called by the console.",
@@ -223,6 +224,26 @@
         "If-None-Match": "optional etag"
       }
     },
+    "node_daily_usage": {
+      "method": "POST",
+      "path": "/api/node/usage",
+      "auth": "NODE_TOKEN",
+      "roles": ["hub"],
+      "request": {
+        "date": "completed calendar day in UTC+08:00, YYYY-MM-DD",
+        "version": "node binary version",
+        "requests": "integer",
+        "successes": "integer",
+        "failed": "integer",
+        "in_tokens": "integer",
+        "out_tokens": "integer",
+        "model_stats": "map keyed by configured external model name",
+        "providers": "Hub provider ID to successful request count",
+        "keys": "array of {provider, label, successes} for Hub-managed keys"
+      },
+      "response": { "204": "accepted or duplicate", "400": "invalid report", "401": "unknown or revoked node" },
+      "semantics": "Full and Lite send completed days independently of config pulls; retries replace the same day without adding counts. Hub exposes usage.date, provider_use, and key_use only with usage=1 on the admin node listing. No credential values or inference content are shared."
+    },
     "node_heartbeat": {
       "method": "POST",
       "path": "/api/node/heartbeat",
@@ -235,14 +256,14 @@
         "X-Node-Version": "optional binary version (e.g. v20261123-03); when omitted the previously reported last_binary_version is preserved"
       },
       "response": {
-        "status": 204,
-        "body": "empty (no config, no payload, no projection, no telemetry echo)"
+        "status": 200,
+        "body": "{ ok, config_version }"
       },
       "errors": {
         "401": "node_revoked_or_invalid (invalid/unknown token, or a disabled node)",
         "405": "method_not_allowed (non-POST)"
       },
-      "semantics": "low-cost liveness + binary-version signal (EdgeOne Makers meters BOTH invocations and KV writes). Auth reuses findNodeByToken; the endpoint never loads config, never computes a projection and never returns a payload. It only updates last_seen / last_ip / last_binary_version. Server-side debounce uses the existing last_seen field: a heartbeat arriving <60s after the last one returns 204 with ZERO KV writes (no read of the full node array, no save). Both lite and full node tokens are accepted; client IP resolution follows /api/node/config header precedence (eo-connecting-ip > cf-connecting-ip > x-forwarded-for). Touch failures are swallowed so a heartbeat can never break the caller. Client side has two modes. (a) STARTUP-ONLY (the default for BOTH roles): a single beat fires 5s after the process starts, so an upgraded binary's version reaches the hub immediately at a cost of exactly one invocation per start; no ticker runs. (b) PERIODIC: enabled only when LLMPROXY_HEARTBEAT_INTERVAL env / --heartbeat-interval is set explicitly (seconds; 600 = 144 requests/node/day; values <60 are clamped to 60), in which case the startup beat is followed by one beat per interval. 0/off disables everything including the startup beat. Rationale: Full has its own admin console and does not depend on hub liveness, so periodic beats buy it little; Lite has no console and the hub node list is its only visibility surface, so install.sh writes LLMPROXY_HEARTBEAT_INTERVAL=600 into the Lite unit to keep it reporting. Failures are debug-logged only, never retried in a storm and never block startup or the data plane."
+      "semantics": "Retained for older nodes. Valid requests update liveness and version with debounced writes and receive 200 with the current config_version. Current nodes never send this request."
     },
     "usage": {
       "method": "GET",

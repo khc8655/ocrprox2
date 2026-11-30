@@ -333,8 +333,6 @@
   // 数据源不变；页头注明更新时间。
   // ================================================================
 
-  let statsUpdatedAt = 0;
-
   // Token 量的紧凑展示（1.2M / 340K）。
   function fmtCompactTokens(n) {
     const v = Number(n) || 0;
@@ -360,6 +358,7 @@
     const providers = cfg.providers || {};
     const agentModels = cfg.agent_models || {};
     const nodes = (state.nodes || []).slice();
+    const date = nodes.reduce((latest, n) => n.enabled !== false && n.usage?.date > latest ? n.usage.date : latest, '');
     let onlineCount = 0;
     let pendingCount = 0;
     let revokedCount = 0;
@@ -373,7 +372,7 @@
       totalSyncs += Number(n.sync_count) || 0;
       total304 += Number(n.hit_304_count) || 0;
       const st = nodeStatusWord(n);
-      if (st.word === '在线') onlineCount++;
+      if (st.word === '已上报' || st.word === '已同步') onlineCount++;
       else if (st.word === '待安装') pendingCount++;
       else if (st.word === '已吊销') revokedCount++;
 
@@ -382,7 +381,7 @@
       let nodeFailed = 0;
       let topModel = '';
       let topCalls = 0;
-      const u = n.usage;
+      const u = n.enabled !== false && (!date || n.usage?.date === date) ? n.usage : null;
       if (u && typeof u === 'object') {
         const statsMap = u.model_stats && typeof u.model_stats === 'object' ? u.model_stats : null;
         const fallback = !statsMap && u.models && typeof u.models === 'object' ? u.models : null;
@@ -416,6 +415,12 @@
           }
         }
       }
+      if (u?.date) {
+        nodeCalls = Number(u.requests) || 0;
+        nodeSuccess = Number(u.successes) || 0;
+        nodeFailed = Number(u.failed) || 0;
+        hasExactStats = true;
+      }
       // 节点分布只看真实参与过同步的节点：待安装与已吊销不进表（与效果图一致）。
       if (st.word !== '待安装' && st.word !== '已吊销') {
         nodeRows.push({ node: n, status: st, calls: nodeCalls, success: nodeSuccess, failed: nodeFailed, topModel });
@@ -423,16 +428,16 @@
     }
 
     const models = [...modelUsage.entries()].sort((a, b) => b[1].requests - a[1].requests);
-    const totalCalls = models.reduce((a, [, m]) => a + m.requests, 0);
-    const successCalls = models.reduce((a, [, m]) => a + m.success, 0);
-    const failedCalls = models.reduce((a, [, m]) => a + m.failed, 0);
+    const totalCalls = nodeRows.reduce((sum, row) => sum + row.calls, 0);
+    const successCalls = nodeRows.reduce((sum, row) => sum + row.success, 0);
+    const failedCalls = nodeRows.reduce((sum, row) => sum + row.failed, 0);
     nodeRows.sort((a, b) => b.calls - a.calls
       || String(a.node.name || a.node.id).localeCompare(String(b.node.name || b.node.id)));
     let totalKeys = 0;
     for (const p of Object.values(providers)) totalKeys += (p?.api_keys || []).length;
 
     return {
-      nodes,
+      nodes, date,
       onlineCount,
       pendingCount,
       revokedCount,
@@ -461,12 +466,12 @@
     const rateBase = agg.successCalls + agg.failedCalls;
     const kpis = [
       {
-        label: '在线节点',
+        label: '已联系节点',
         value: `${agg.onlineCount} <span class="text-xs text-muted">/ ${agg.nodes.length}</span>`,
         sub: `${agg.pendingCount} 个待安装 · ${agg.revokedCount} 个已吊销`,
       },
       {
-        label: '总调用（节点累计）',
+        label: agg.date ? '日报调用' : '总调用',
         value: String(agg.totalCalls),
         sub: agg.hasExactStats && rateBase > 0 ? `成功率 ${fmtPct((agg.successCalls / rateBase) * 100)}` : '暂无上报',
       },
@@ -485,7 +490,7 @@
 
     // —— 模型使用分布 ——
     if (agg.models.length === 0) {
-      modelBody.innerHTML = '<tr><td colspan="6" class="text-muted">暂无节点上报模型使用数据。节点在下一次配置同步时会自动上报。</td></tr>';
+      modelBody.innerHTML = '<tr><td colspan="6" class="text-muted">本期暂无模型使用数据。</td></tr>';
     } else {
       modelBody.innerHTML = agg.models.map(([model, m]) => {
         const pct = agg.totalCalls > 0 ? (m.requests / agg.totalCalls) * 100 : 0;
@@ -497,13 +502,12 @@
 
     // —— 节点分布 ——
     if (agg.nodeRows.length === 0) {
-      nodeBody.innerHTML = '<tr><td colspan="5" class="text-muted">暂无已同步的节点。节点完成安装并首次同步后出现在这里。</td></tr>';
+      nodeBody.innerHTML = '<tr><td colspan="5" class="text-muted">暂无已联系的节点。</td></tr>';
     } else {
-      nodeBody.innerHTML = agg.nodeRows.map((r) => `<tr><td>${lineText(r.node.name || r.node.id)}</td><td><span class="row-status"><span class="dot dot--${r.status.dot}" aria-hidden="true"></span><span>${eh(r.status.word)}</span></span></td><td class="tabular r">${r.calls > 0 ? r.calls : '—'}</td><td>${lineText(r.topModel || '未上报')}</td><td class="tabular r">${eh(fmtTime(r.node.last_seen))}</td></tr>`).join('');
+      nodeBody.innerHTML = agg.nodeRows.map((r) => `<tr><td>${lineText(r.node.name || r.node.id)}</td><td><span class="row-status"><span class="dot dot--${r.status.dot}" aria-hidden="true"></span><span>${eh(r.status.word)}</span></span></td><td class="tabular r">${r.calls > 0 ? r.calls : '—'}</td><td>${lineText(r.topModel || '未上报')}</td><td class="tabular r">${eh(fmtTime(r.node.usage?.updated_at > r.node.last_seen || !r.node.last_seen ? r.node.usage?.updated_at : r.node.last_seen))}</td></tr>`).join('');
     }
 
     // 页头注明更新时间（fmtTime 相对时间）。
-    statsUpdatedAt = Date.now();
     const tEl = $('statsUpdatedAt');
-    if (tEl) tEl.textContent = `数据来自节点同步时的上报 · 更新于 ${fmtTime(statsUpdatedAt)}`;
+    if (tEl) tEl.textContent = agg.date ? `日报 · ${agg.date}` : '暂无日报';
   }

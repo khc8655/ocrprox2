@@ -62,7 +62,7 @@ flowchart TB
 
     subgraph Lite["VM 客户端 A：Go 极简节点 (--role=lite)\n适用：NAT 小鸡 / 借用 VM / 海外出站节点"]
         direction TB
-        L_SYNC["HubSync (Lazy-Once + Lease)\n首次请求激活 · 内存 atomic.Pointer\n零轮询 · 零心跳 · 零落盘 · 401 即刻销毁"]
+        L_SYNC["HubSync (Lazy-Once + Lease)\n首次请求激活 · 内存 atomic.Pointer\n无配置轮询 · 每日用量上报 · 零落盘"]
         L_GW["Go 网关内核 (Agent Only)\n1代声明式适配 + Gemini兼容 · 300s三级冷却\nMagpie readonly 守卫 + netguard DNS Pinning"]
         L_SYNC --> L_GW
     end
@@ -97,7 +97,7 @@ flowchart TB
 | **厂商适配与 Gemini/Vertex 支持** | 仅存储规则与预设 | **✓ 全支持**（1 代声明式 `adapter_rules` + `gemini_compat` Go 移植，无 `unsupported[]`） | **✓ 全支持**（与 `lite` 共享同一套 `internal/adapters` 引擎） |
 | **配置与密钥存储位置** | EdgeOne KV | **纯内存（`atomic.Pointer[Snapshot]`），严禁落盘** | 本地 `PBKDF2 + AES-256-GCM` 加密文件（`proxy_config.enc`） |
 | **与 EdgeOne 中枢通信方式** | 被动响应 HTTP 请求 | **Lazy-Once + Lease**：首个真实客户端请求触发拉取，租约期内 0 请求，到期 `If-None-Match` 304 续租 | **仅管理员显式触发**：在本地 Web UI 点击“从中枢拉取/同步”时调用 |
-| **定时轮询 / 定时心跳** | **✗ 零轮询、零心跳、不主动连 VM** | **✗ 零定时器**（无流量时中枢请求数为 0） | **✗ 零定时器** |
+| **日常同步** | 被动处理节点上报 | 按需拉配置并独立上报用量日报 | 独立上报用量日报，按需拉取中枢配置 |
 | **中枢断网或故障时行为** | — | 租约期内继续用内存 `lastgood` 服务；租约+宽限期耗尽仍失联则**自动清空内存并停服（503）** | **100% 离线继续服务**，不受任何影响 |
 | **节点被中枢注销/吊销（401）** | 将 `relay_nodes[id].enabled=false` | 下次条件拉取（或上游 401 触发提前刷新）收到 401 **立即清空内存 Key 并停服** | 仅拒绝继续从中枢拉取新 Key，不影响本地已有服务 |
 | **本地 Web 管理端与写接口** | **✓ 中枢管理控制台**（含 Vault 与节点签发页） | **✗ 物理移除**（不挂载 `admin` 路由，叠加 Magpie `readonly.go` 守卫，仅保留脱敏 `/healthz`） | **✓ 完整本地管理控制台**（含供应商/模型/KB/时段/OAuth/错误日志） |

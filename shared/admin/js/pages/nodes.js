@@ -165,12 +165,9 @@
   // 在线 / 离线 / 宽限期内 / 待安装 / 已吊销。在线窗口与中枢概览一致（15 分钟）。
   function nodeStatusWord(node) {
     if (!node || node.enabled === false) return { word: '已吊销', dot: 'err' };
-    const snap = getNodeSyncSnapshotStatus(node);
-    const ONLINE_MS = 15 * 60 * 1000;
-    if (!snap.syncMs) return { word: '待安装', dot: 'off' };
-    if (Date.now() - snap.syncMs <= ONLINE_MS) return { word: '在线', dot: 'ok' };
-    if (snap.key === 'grace') return { word: '宽限期内', dot: 'warn' };
-    return { word: '离线', dot: 'warn' };
+    if (node.usage?.date) return { word: '已上报', dot: 'ok' };
+    if (node.last_seen) return { word: '已同步', dot: 'ok' };
+    return { word: '待安装', dot: 'off' };
   }
 
   // 行次要信息：角色 · 最近 IP · 最近同步（相对时间，全部经 fmtTime）。
@@ -184,7 +181,7 @@
     }
     if (node.last_ip) parts.push(node.last_ip);
     const t = fmtTime(node.last_seen);
-    parts.push(t ? `${t}同步` : '从未同步');
+    parts.push(node.usage?.date ? `日报 ${node.usage.date}` : t ? `${t}同步` : '从未同步');
     return parts.join(' · ');
   }
 
@@ -197,10 +194,10 @@
     // 页头灰色计数摘要（「4 个 · 2 在线」）。
     let onlineCount = 0;
     for (const n of nodes) {
-      if (nodeStatusWord(n).word === '在线') onlineCount++;
+      if (n.enabled !== false && (n.last_seen || n.usage?.date)) onlineCount++;
     }
     const countEl = $('nodesCount');
-    if (countEl) countEl.textContent = nodes.length ? `${nodes.length} 个 · ${onlineCount} 在线` : '';
+    if (countEl) countEl.textContent = nodes.length ? `${nodes.length} 个 · ${onlineCount} 已联系` : '';
 
     if (nodes.length === 0) {
       // 空状态 = 一句话 + 一个主按钮（v2 §4.4）。
@@ -208,7 +205,7 @@
       empty.className = 'card-pad';
       const msg = ce('p');
       msg.className = 'text-muted';
-      msg.textContent = '还没有节点：添加一个节点，它会从中枢拉取供应商与模型路由，并在同步时上报用量';
+      msg.textContent = '还没有节点。添加节点后可下发配置并接收用量日报。';
       empty.appendChild(msg);
       if (!state.creatingNode) {
         const btn = ce('button');
@@ -257,14 +254,7 @@
       if (!$('nodeInstallOverlay')?.hidden) return;
       // 节点弹框（详情 / 添加）开着时不动列表：改到一半的数据不能被轮询冲掉。
       if (nodeDialogState.open) return;
-      try {
-        const res = await window.HOST.getNodes();
-        if (res && res.ok) {
-          state.nodes = res.nodes || [];
-          renderNodesList();
-          if (state.activeTab === 'activity') renderStatsView();
-        }
-      } catch (_) {}
+      loadNodesData(false);
     }, 15000);
   }
 

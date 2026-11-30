@@ -429,6 +429,7 @@
     const vaultKey = !isHubMode() && keyOrigin === 'vault';
     const keyIsVault = isHubMode() || keyOrigin === 'vault';
     const refs = routesUsingKey(pId, keyLabel);
+    const lastUsed = probeFree && hubUsageWord(pId, lastUsedDateForProvider(pId, keyLabel), keyLabel);
 
     row.innerHTML = `
       <span class="k-enable-cell"></span>
@@ -441,6 +442,7 @@
         <div class="krow-s">
           ${renderKeyCell(k, vaultKey, idx)}
           ${refs.length ? `<span>· 用于 ${refs.length} 个模型</span>` : ''}
+          ${lastUsed ? lineText(lastUsed) : ''}
         </div>
       </div>
       ${probeFree ? '' : `<div class="krow-st k-status-cell">${keyStatusCellHtml(k, cdInfo.sec, cdInfo.target)}</div>`}
@@ -1277,7 +1279,10 @@
 
     if (tab === 'settings' && !isHubMode() && window.HOST.getToken()) refreshCooldowns();
 
-    if (tab === 'providers' && window.HOST.getToken()) refreshProviderUsage();
+    if (tab === 'providers' && window.HOST.getToken()) {
+      if (isHubMode()) loadNodesData();
+      else refreshProviderUsage();
+    }
     if (tab === 'providers' && !isHubMode() && window.HOST.capabilities.vaultClient) {
       loadVaultManifest().then((manifest) => {
         const srcSel = $('newProvSource');
@@ -1374,18 +1379,25 @@
     }
   }
 
-  async function loadNodesData() {
+  async function loadNodesData(usage = true) {
     try {
-      const res = await window.HOST.getNodes();
+      const res = await window.HOST.getNodes(usage);
       if (res && res.ok) {
-        state.nodes = res.nodes || [];
+        const previous = new Map(state.nodes.map((node) => [node.id, node]));
+        state.nodes = (res.nodes || []).map((node) => {
+          const prior = previous.get(node.id);
+          if (usage || !prior?.usage?.date) return node;
+          return { ...node, usage: prior.usage, provider_use: prior.provider_use, key_use: prior.key_use,
+            last_binary_version: prior.last_binary_version };
+        });
         renderNodesList();
+        if (state.activeTab === 'providers') renderProvidersList();
         if (window.HOST.kind === 'hub' && state.activeTab === 'activity') {
           renderStatsView();
         }
       }
     } catch (e) {
-      toast(`节点加载失败: ${e.message}`, 'err');
+      if (usage) toast(`节点加载失败: ${e.message}`, 'err');
     }
   }
 
@@ -1457,18 +1469,29 @@
   }
 
   // 使用数据：Hub 存的是 provider_use（供应商 → 最近使用日期），取各节点最大值。
-  function lastUsedDateForProvider(pId) {
+  function lastUsedDateForProvider(pId, keyLabel) {
     let best = '';
     for (const node of state.nodes || []) {
-      const use = node && node.provider_use;
-      if (!use || typeof use !== 'object') continue;
-      const d = String(use[pId] || '');
+      const d = keyLabel ? node.key_use?.[pId]?.[keyLabel] : node.provider_use?.[pId];
       if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d > best) best = d;
     }
     return best;
   }
 
+  function hubUsageWord(provider, date, label) {
+    const word = lastUsedWord(date);
+    if (!word) return '';
+    let calls = 0;
+    for (const { usage, enabled } of state.nodes) {
+      if (enabled === false || usage?.date !== date) continue;
+      calls += label ? usage.keys?.find((key) => key.provider === provider && key.label === label)?.successes || 0
+        : usage.providers?.[provider] || 0;
+    }
+    return calls ? `${word} · ${calls} 次` : word;
+  }
+
   function todayStr() {
+    if (isHubMode()) return new Date(Date.now() + 28800000).toISOString().slice(0, 10);
     const d = new Date();
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
@@ -1549,7 +1572,7 @@
     const badge = presetId ? `已适配${version ? ' ' + presetVersionLabel(version) : ''}` : '通用';
     const avatar = window.renderBrandIcon ? window.renderBrandIcon(name, { off: isOff }) : '';
     const protocols = providerProtocols(p);
-    const used = lastUsedWord(v.lastUsed);
+    const used = isHubMode() ? hubUsageWord(v.pId, v.lastUsed) : lastUsedWord(v.lastUsed);
     el.dataset.provider = v.pId;
     el.innerHTML = `
       <div class="pcard-top">

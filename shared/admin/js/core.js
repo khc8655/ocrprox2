@@ -313,19 +313,7 @@
     });
   }
 
-  function getNodeSyncSnapshotStatus(n) {
-    const r = n && n.last_seen;
-    const rawSyncMs = r ? (typeof r === 'number' ? (r < 1e12 ? r * 1000 : r) : new Date(r).getTime()) : 0;
-    const syncMs = rawSyncMs && !Number.isNaN(rawSyncMs) ? rawSyncMs : 0;
-    if (!n || n.enabled === false) return { key: 'revoked', pillCls: 'pill--red', label: '已吊销', leaseText: '已吊销', syncMs };
-    if (!syncMs) return { key: 'never', pillCls: 'pill', label: '从未同步', leaseText: '从未同步', syncMs: 0 };
-    const lease = Number(n.lease_ttl) || 86400;
-    const grace = (n.grace_ttl !== undefined && n.grace_ttl !== null) ? Number(n.grace_ttl) : 3600;
-    const age = Math.max(0, Math.floor((Date.now() - syncMs) / 1000));
-    if (age > lease + grace) return { key: 'expired', pillCls: 'pill--red', label: '过期 / 离线', leaseText: '租约已过期', syncMs };
-    if (age > lease) return { key: 'grace', pillCls: 'pill--amber', label: '宽限期内', leaseText: '宽限期内', syncMs };
-    return { key: 'synced', pillCls: 'pill--green', label: '已同步', leaseText: `租约剩 ${formatCooldown(Math.max(1, lease - age))}`, syncMs };
-  }
+
 
   // Never render a raw secret in the key table: saved keys arrive masked from the
   // server, but a key added in this session is still plaintext until saved.

@@ -23,7 +23,6 @@ import (
 	"github.com/khc8655/llmproxy2/internal/admin"
 	"github.com/khc8655/llmproxy2/internal/auth"
 	"github.com/khc8655/llmproxy2/internal/config"
-	"github.com/khc8655/llmproxy2/internal/hubheartbeat"
 	"github.com/khc8655/llmproxy2/internal/hubsync"
 	"github.com/khc8655/llmproxy2/internal/kb"
 	"github.com/khc8655/llmproxy2/internal/modelcatalog"
@@ -188,17 +187,10 @@ func main() {
 	hubURLFlag := flag.String("hub-url", envOr("LLMPROXY_HUB_URL", envOr("HUB_URL", envOr("EDGEONE_HUB_URL", ""))), "EdgeOne Hub URL (lite sync / full default vault)")
 	nodeTokenFlag := flag.String("node-token", envOr("LLMPROXY_NODE_TOKEN", envOr("NODE_TOKEN", "")), "Node authorization token (lite sync / full default vault)")
 	allowPrivateFlag := flag.Bool("allow-private", envBoolOr("ALLOW_PRIVATE_IPS", false), "Allow private upstream IPs")
-	// Heartbeat: env seeds the default, CLI flag overrides. Empty => 600s default.
-	// Explicit (non-off) value is required to enable heartbeats on Lite nodes.
-	heartbeatEnvRaw := envOr("LLMPROXY_HEARTBEAT_INTERVAL", "")
-	heartbeatIntervalFlag := flag.String("heartbeat-interval", heartbeatEnvRaw, "Hub heartbeat interval in seconds (default 600; min 60; 0/off disables)")
+	// Accept the retired flag so an installed service can upgrade in place.
+	flag.String("heartbeat-interval", "", "Deprecated, ignored; nodes send daily usage reports")
 	versionFlag := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
-
-	hbInterval, hbEnabled, hbExplicit, hbErr := hubheartbeat.ParseInterval(*heartbeatIntervalFlag)
-	if hbErr != nil {
-		log.Printf("warn: invalid heartbeat interval %q, using default %s", *heartbeatIntervalFlag, hbInterval)
-	}
 
 	if *versionFlag {
 		fmt.Printf("llmproxy %s (semver %s, commit %s)\n", version, AppVersion, commit)
@@ -219,6 +211,7 @@ func main() {
 
 	// Initialize Observability Sink (zero allocation & zero trace/usage RAM in Lite mode)
 	var obsMgr *obs.Manager
+	var liteUsage *usagecount.Counter
 	var obsSink types.ObservabilitySink
 	if role == types.RoleFull {
 		var err error
@@ -247,11 +240,7 @@ func main() {
 	if role == types.RoleLite {
 		hubSrc = hubsync.NewHubSource(*hubURLFlag, *nodeTokenFlag, *allowPrivateFlag)
 		hubSrc.SetNodeVersion(version)
-		// Lite keeps zero-disk / near-zero-RAM semantics, so it cannot use obs.Manager
-		// (trace ring + usage.jsonl). A tiny counter is enough to report which models
-		// this node actually serves back to the hub.
-		liteUsage := usagecount.New()
-		hubSrc.SetUsageProvider(func() any { return liteUsage.Digest() })
+		liteUsage = usagecount.New()
 		obsSink = liteUsage
 		hubSrc.OnConfigChange(updateAuthFromSettings)
 		configSrc = hubSrc
@@ -475,51 +464,37 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 	}
 
-	// Hub heartbeat, launched in the background so it never blocks startup or the
-	// data plane.
-	//
-	// Two modes, because the two roles need different things:
-	//   - startup-only (the default for BOTH roles): one beat 5s after boot, so a
-	//     freshly upgraded binary's version reaches the hub immediately. Costs one
-	//     invocation per process start.
-	//   - periodic (only when LLMPROXY_HEARTBEAT_INTERVAL is set explicitly): the
-	//     operator wants live status in the hub node list.
-	// A periodic client also sends the startup beat, so the two never double up.
-	hbCtx, hbCancel := context.WithCancel(context.Background())
-	defer hbCancel()
-	if hbEnabled {
-		hbClient := hubheartbeat.NewClient(*hubURLFlag, *nodeTokenFlag, version, hbInterval, nil)
-		// The heartbeat is the only channel that reaches the hub while a node sits
-		// on its lease (24h by default). Two things need it:
-		//   - revoke: without this a disabled node keeps serving cached keys until
-		//     the lease runs out, so revocation took up to a day to bite;
-		//   - template edits: a node that never re-checks makes an operator's
-		//     change look like it did nothing.
-		if hubSrc != nil {
-			hbClient.SetBeatHandler(func(beat hubheartbeat.Beat) {
-				if beat.Revoked {
-					log.Printf("debug: hub revoked this node — purging cached config")
-					hubSrc.MarkRevoked()
-					return
+	usageCtx, stopReporting := context.WithCancel(context.Background())
+	reportingDone := make(chan struct{})
+	defer func() {
+		stopReporting()
+		<-reportingDone
+	}()
+	fallbackVault := &types.VaultClientConfig{URL: strings.TrimSpace(*hubURLFlag), NodeToken: strings.TrimSpace(*nodeTokenFlag)}
+	go func() {
+		defer close(reportingDone)
+		if liteUsage != nil && fallbackVault.URL != "" && fallbackVault.NodeToken != "" {
+			usagecount.RunReporter(usageCtx, version, *allowPrivateFlag, func(day time.Time) (*types.VaultClientConfig, usagecount.Report) {
+				report, ok := liteUsage.DailyUsage(day)
+				if !ok {
+					return nil, report
 				}
-				if beat.ConfigVersion <= 0 || beat.ConfigVersion == hubSrc.ConfigVersion() {
-					return
+				return fallbackVault, report
+			}, hubSrc.MarkRevoked)
+		} else if obsMgr != nil {
+			usagecount.RunReporter(usageCtx, version, *allowPrivateFlag, func(day time.Time) (*types.VaultClientConfig, usagecount.Report) {
+				cfg := &types.ProxyConfig{}
+				if snap, _ := localSrc.Current(usageCtx, false); snap != nil && snap.Config != nil {
+					cfg = snap.Config
 				}
-				hbCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				if _, err := hubSrc.ForceRefreshNow(hbCtx); err != nil {
-					log.Printf("debug: config version %d -> pull failed: %v", beat.ConfigVersion, err)
-					return
+				vault := config.EffectiveVault(cfg.Vault, fallbackVault)
+				if vault == nil || vault.URL == "" || vault.NodeToken == "" {
+					return nil, usagecount.Report{}
 				}
-				log.Printf("debug: config version %d -> template refreshed", beat.ConfigVersion)
-			})
+				return vault, obsMgr.DailyUsage(day, cfg)
+			}, nil)
 		}
-		if hubheartbeat.ShouldEnable(role, hbEnabled, hbExplicit) {
-			go hbClient.RunBlock(hbCtx)
-		} else if hubheartbeat.ShouldSendStartup(hbEnabled) {
-			go hbClient.StartOnce(hbCtx)
-		}
-	}
+	}()
 
 	// Graceful shutdown handling
 	sigChan := make(chan os.Signal, 1)

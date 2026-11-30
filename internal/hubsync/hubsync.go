@@ -48,30 +48,22 @@ type HubSource struct {
 	nodeToken    string
 	allowPrivate bool
 	nodeVersion  string
-	// usageProvider supplies a compact usage digest reported with each sync so the
-	// hub can show which models a VM actually serves. Nil in tests/older wiring.
-	usageProvider func() any
-	client        *http.Client
-	snapshot      atomic.Pointer[types.RuntimeSnapshot]
-	state         atomic.Value // holds string
-	mu            sync.Mutex   // protects refresh coordination
-	refreshing    bool
-	refreshGen    uint64
-	lastResult    *types.RuntimeSnapshot
-	lastErr       error
-	refreshCond   *sync.Cond
-	lastRefresh   time.Time
+	client       *http.Client
+	snapshot     atomic.Pointer[types.RuntimeSnapshot]
+	state        atomic.Value // holds string
+	mu           sync.Mutex   // protects refresh coordination
+	refreshing   bool
+	refreshGen   uint64
+	lastResult   *types.RuntimeSnapshot
+	lastErr      error
+	refreshCond  *sync.Cond
+	lastRefresh  time.Time
 	// revokedAt is when the hub last answered 401/403. It gates re-validation so a
 	// revoked node retries slowly instead of spamming the hub, while a re-enabled
 	// node still recovers without a restart.
 	revokedAt time.Time
 	cbMu      sync.RWMutex
 	callbacks []func(*types.ProxyConfig)
-}
-
-// SetUsageProvider registers a callback returning a JSON-serializable usage digest.
-func (s *HubSource) SetUsageProvider(fn func() any) {
-	s.usageProvider = fn
 }
 
 // SetNodeVersion sets the binary version reported to the hub on every sync request.
@@ -219,34 +211,9 @@ func (s *HubSource) RefreshForAuth(ctx context.Context, forceRequested bool) (*t
 // MarkRevoked is the shortcut for "the hub says this node is disabled": drop
 // every cached secret and stop serving at once.
 //
-// The heartbeat calls it, because a node holding an unexpired lease would
-// otherwise keep serving cached keys for up to 24h after the operator revoked
-// it — the data plane only re-checks the hub when the lease runs out. It is the
-// same purge as a 401 on a config pull, just reached sooner.
+// A rejected daily report gives Lite the same revocation signal as a config pull.
 func (s *HubSource) MarkRevoked() {
 	s.purgeAndRevoke()
-}
-
-// ConfigVersion reports the version of the template this node currently holds
-// (0 when nothing is loaded). The heartbeat compares it against the hub's
-// reported version to decide whether a pull is due.
-func (s *HubSource) ConfigVersion() int64 {
-	snap := s.snapshot.Load()
-	if snap == nil || snap.Config == nil {
-		return 0
-	}
-	return snap.Config.Version
-}
-
-// ForceRefreshNow pulls a fresh template, bypassing the lease but keeping the
-// revoked-retry gate. Used when the heartbeat reports a newer config_version
-// than this node holds: the operator just changed something in the hub.
-//
-// It is cheap by construction — the hub answers 304 (empty body) when its
-// projection hash is unchanged — and it never surfaces errors to the caller's
-// call path: the heartbeat ignores the outcome and retries on the next beat.
-func (s *HubSource) ForceRefreshNow(ctx context.Context) (*types.RuntimeSnapshot, error) {
-	return s.Current(ctx, true)
 }
 
 // TriggerAllKeysFailed is invoked by scheduler when all keys for a request fail with 401/403.
@@ -325,13 +292,6 @@ func (s *HubSource) syncWithHub(_ context.Context, currentSnap *types.RuntimeSna
 		// Lets the hub record the real binary version (last_binary_version) instead
 		// of the issuance-time default.
 		req.Header.Set("X-Node-Version", s.nodeVersion)
-	}
-	if s.usageProvider != nil {
-		if digest := s.usageProvider(); digest != nil {
-			if raw, err := json.Marshal(digest); err == nil && len(raw) < 8000 {
-				req.Header.Set("X-Node-Usage", string(raw))
-			}
-		}
 	}
 	if currentSnap != nil && currentSnap.ETag != "" {
 		req.Header.Set("If-None-Match", currentSnap.ETag)

@@ -195,16 +195,6 @@ docker rm -f llmproxy-full && rm -rf ./llmproxy-data   # 卸载：含数据
 
 ---
 
-## 五、节点在线状态与版本上报（心跳）
+## 五、节点用量日报
 
-中枢节点列表的「在线」口径为 15 分钟内有活动，二进制版本取节点最近一次上报的 `last_binary_version`。过去 full 节点只在手动拉配置（`/api/vault/fetch`、`/api/vault/manifest`）时顺带上报版本，不拉配置就一直显示「离线」、升级后仍显示旧版本。为此新增轻量心跳端点 `POST /api/node/heartbeat`（`Bearer` 节点令牌，`X-Node-Version` 可选，成功恒定 `204` 无 body；只更新 `last_seen` / `last_ip` / `last_binary_version`，**不拉配置、不回传任何载荷**，`lite` 与 `full` 令牌均可用）。
-
-**频率与免费额度**：EdgeOne Makers 免费额度**同时限制调用次数（invocations）与 KV 写入数**，两者都要压到最低：
-
-- 客户端间隔由 `LLMPROXY_HEARTBEAT_INTERVAL` 环境变量（或 `--heartbeat-interval` 标志）控制，单位秒；**周期性心跳间隔 600 秒（10 分钟）→ 每节点每天约 144 次**，< 60 秒按 60 秒处理，`0` / `off` 完全关闭（连启动心跳也不发）。
-- 中枢侧再用既有 `last_seen` 做 **60 秒服务端去抖**：上次心跳后不足 60 秒的那次直接返回 204 且**零 KV 写入**，所以哪怕把间隔调到最小，KV 写也最多每 60 秒一次。
-- **默认只发一次启动心跳（两个角色一致）**：升级重启即让中枢看到新版本，每次进程启动仅 1 次调用。周期性心跳**只在显式设置 `LLMPROXY_HEARTBEAT_INTERVAL`（≥60）时才开启**——full 有本地管理台、不依赖中枢存活，周期心跳对它收益很小却要花掉同样的免费调用次数；lite 没有 Web 端、中枢是唯一可见性入口，所以 `install.sh` 给 lite 单元显式写入 `LLMPROXY_HEARTBEAT_INTERVAL=600`。
-- 需要 full 也周期性上报（例如希望中枢节点列表显示实时在线状态）时，显式设置 `LLMPROXY_HEARTBEAT_INTERVAL=600` 即可。
-- 启动后延迟 5 秒发首次心跳（不阻塞启动）；心跳失败只记 debug 日志，不重试风暴、不阻塞数据面、不影响启动。
-
-**如何关闭**：在节点环境变量（systemd 的 `.env` 或 Docker 的 `-e`）中设置 `LLMPROXY_HEARTBEAT_INTERVAL=0`（或 `off`），重启进程即可；用命令行直跑时也可加 `--heartbeat-interval=off`。关闭后该节点不再主动上报在线状态与版本，其中枢「在线」与版本将停留在最后一次心跳/拉配置时的值——如需恢复，移除该变量（回到默认 10 分钟）或设为期望的秒数并重启。
+节点在北京时间零点后上报前一日用量。Hub 概览显示最新收到的日报日期，供应商详情显示 Hub 已知 Key 的最近成功使用日期。Full 可从本地账本补报；Lite 未上报的用量只在进程内存中。节点列表里的「已上报」表示收到日报，「已同步」表示收到配置同步，均只表示历史活动。配置变化和吊销仍在 Lite 下次向 Hub 校验时生效。详见 [节点日报契约](ADMIN_UI_BACKEND_CONTRACT.md#三1-节点日报-post-apinodeusage)。

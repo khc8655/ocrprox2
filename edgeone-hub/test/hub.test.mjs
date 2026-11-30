@@ -24,6 +24,7 @@ import * as edgeHealth from '../../edge-functions/health.js';
 import * as edgeHealthz from '../../edge-functions/healthz.js';
 import * as edgeConfig from '../../edge-functions/api/config.js';
 import * as edgeAdminNodes from '../../edge-functions/api/admin/nodes.js';
+import * as edgeNodeUsage from '../../edge-functions/api/node/usage.js';
 import * as edgeNodeConfig from '../../edge-functions/api/node/config.js';
 import * as edgeModelCatalog from '../../edge-functions/api/admin/model-catalog.js';
 import * as edgeModelCatalogAction from '../../edge-functions/api/admin/model-catalog/[action].js';
@@ -3286,4 +3287,54 @@ test('Lite projects compatible protocols and excludes routes pinned to unavailab
   assert.deepEqual(Object.keys(projected.agent_models).sort(), ['fallback', 'ready']);
   assert.deepEqual(projected.providers.shared.protocols, ['vertex_openai']);
   assert.equal(projected.settings.ocr_max_inflight, undefined);
+});
+
+test('daily usage accepts completed days for both roles, scopes Key metadata, and is idempotent', async () => {
+  const kv = new MockKV();
+  const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
+  const day = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  const key = {label: 'zz_named_key', key: 'sk-synthetic-example', enabled: true};
+  const provider = {base_url: 'https://example.invalid/v1', enabled: true, api_keys: [key]};
+  const seeded = await handleConfigRequest(makeAdminReq('POST', '/api/config', {
+    _version: 1, providers: { known: provider, outside: provider },
+  }), TEST_ENV, kv);
+  assert.equal(seeded.status, 200);
+  const send = (token, body) => edgeNodeUsage.onRequestPost({
+    request: makeNodeReq('POST', '/api/node/usage', token, null, body), KV: kv,
+  });
+  const data = {
+    date: day, version: 'v20261130-04', requests: 3, successes: 2, failed: 1, in_tokens: 24, out_tokens: 8,
+    model_stats: { public: {calls: 3, successes: 2, failed: 1} },
+    providers: {known: 2, outside: 1},
+    keys: [{provider: 'known', label: 'zz_named_key', successes: 2, secret: 'must_be_ignored'},
+      {provider: 'known', label: 'zz_not_managed', successes: 1},
+      {provider: 'outside', label: 'zz_named_key', successes: 1}],
+  };
+  assert.equal((await send('stk_node_0000', data)).status, 401);
+  const issued = [];
+  for (const role of ['lite', 'full']) {
+    const res = await handleNodesRequest(makeAdminReq('POST', '/api/admin/nodes', {
+      name: 'zz_usage_' + role, role, scope: { providers: ['known'], models: ['*'] },
+    }), TEST_ENV, kv);
+    assert.equal(res.status, 200);
+    issued.push(await res.json());
+  }
+  const before = kv.store.get(NODES_KV_KEY);
+  const writes = await Promise.all(issued.map((node) => send(node.node_token, data)));
+  assert.deepEqual(writes.map((res) => res.status), [204, 204]);
+  assert.equal(kv.store.get(NODES_KV_KEY), before, 'concurrent reports leave node records and sync counters unchanged');
+  assert.equal((await send(issued[0].node_token, data)).status, 204);
+  assert.equal((await send(issued[0].node_token, {...data, date: today})).status, 400);
+  const raw = await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes'), TEST_ENV, kv).then(r => r.json());
+  assert.ok(raw.nodes.every(node => !node.usage?.date));
+  const merged = await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes?usage=1'), TEST_ENV, kv).then(r => r.json());
+  assert.equal(merged.nodes.length, 2);
+  for (const node of merged.nodes) {
+    assert.equal(node.usage.date, day);
+    assert.equal(node.usage.requests, 3);
+    assert.equal(node.usage.model_stats.public.calls, 3);
+    assert.deepEqual(node.provider_use, { known: day });
+    assert.deepEqual(node.key_use, { known: { zz_named_key: day } });
+    assert.deepEqual(node.usage.keys, [{provider: 'known', label: 'zz_named_key', successes: 2}]);
+  }
 });

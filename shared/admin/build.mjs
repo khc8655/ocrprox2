@@ -450,6 +450,7 @@ console.log('\n9. Generating edge-functions/api/ route entry points with explici
 const apiRoutes = [
   { file: 'api/config.js', target: '../_hub/api/config.js' },
   { file: 'api/node/config.js', target: '../../_hub/api/node/config.js' },
+  { file: 'api/node/usage.js', target: '../../_hub/api/node/usage.js' },
   { file: 'api/node/heartbeat.js', target: '../../_hub/api/node/heartbeat.js' },
   { file: 'api/admin/nodes.js', target: '../../_hub/api/admin/nodes.js' },
   { file: 'api/admin/nodes/[id].js', target: '../../../_hub/api/admin/nodes.js' },

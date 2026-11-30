@@ -8,8 +8,8 @@
 | 角色 | 代码 | 只做 | 绝不做 |
 |---|---|---|---|
 | 中枢 `hub` | `edgeone-hub/`（`edge-functions/` 是构建生成的，别手改） | 供应商与 Key、预设、节点签发/吊销、被动响应节点拉配置、托管控制台 | `/v1/*` 推理、主动连节点、`node:*` 引用与 `Buffer` |
-| 轻节点 `lite` | `internal/`，`--role=lite` | `/v1/*` 代理、按需拉配置 + 租约续期、周期心跳 | 落盘任何配置或 Key、挂 `/api/admin/*` |
-| 完整节点 `full` | `internal/`，`--role=full` | 本地加密配置、完整控制台、从中枢按需拉取、OAuth | 把本地 Key 回传中枢 |
+| 轻节点 `lite` | `internal/`，`--role=lite` | `/v1/*` 代理、按需拉配置 + 租约续期、用量日报 | 落盘任何配置或 Key、挂 `/api/admin/*` |
+| 完整节点 `full` | `internal/`，`--role=full` | 本地加密配置、完整控制台、从中枢按需拉取、OAuth、用量日报 | 把本地 Key 回传中枢 |
 
 控制台只有一份源码：`shared/admin/`，同时服务 hub 与 full。
 

@@ -133,29 +133,7 @@ func (s *Server) SetDefaultClientKey(clientKey string) {
 }
 
 func (s *Server) effectiveVault(cfgVault *types.VaultClientConfig) *types.VaultClientConfig {
-	var url, tok string
-	if cfgVault != nil {
-		url = strings.TrimSpace(cfgVault.URL)
-		tok = strings.TrimSpace(cfgVault.NodeToken)
-		if config.IsMaskedSecret(tok) {
-			tok = ""
-		}
-	}
-	if s.defaultVault != nil {
-		if url == "" {
-			url = s.defaultVault.URL
-			if tok == "" {
-				tok = s.defaultVault.NodeToken
-			}
-		} else if tok == "" && s.defaultVault.URL != "" &&
-			strings.TrimRight(url, "/") == strings.TrimRight(s.defaultVault.URL, "/") {
-			tok = s.defaultVault.NodeToken
-		}
-	}
-	if url == "" && tok == "" {
-		return nil
-	}
-	return &types.VaultClientConfig{URL: url, NodeToken: tok}
+	return config.EffectiveVault(cfgVault, s.defaultVault)
 }
 
 func (s *Server) resolveVaultCredentials(snap *types.RuntimeSnapshot, explicitURL, explicitToken string) (string, string) {

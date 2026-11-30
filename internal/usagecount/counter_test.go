@@ -3,7 +3,6 @@ package usagecount
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,10 +10,10 @@ import (
 	"github.com/khc8655/llmproxy2/internal/types"
 )
 
-func TestCounter_Cap64AndConcurrentRaceFree(t *testing.T) {
+func TestCounter_ModelCapAndConcurrentSnapshot(t *testing.T) {
 	c := New()
 
-	// Pre-populate 64 distinct models
+	// Fill the model table
 	for i := 0; i < maxTrackedModels; i++ {
 		c.RecordRequest(types.RequestTrace{
 			ServedModel: fmt.Sprintf("model-%02d", i),
@@ -23,11 +22,7 @@ func TestCounter_Cap64AndConcurrentRaceFree(t *testing.T) {
 			OutTokens:   5,
 		})
 	}
-	if got := c.DroppedModels(); got != 0 {
-		t.Fatalf("expected 0 dropped models at cap=%d, got %d", maxTrackedModels, got)
-	}
-
-	// Concurrent overflow + reads of DroppedModels() and Digest() under -race
+	// Concurrent recording and snapshots under -race.
 	var wg sync.WaitGroup
 	for g := 0; g < 16; g++ {
 		wg.Add(1)
@@ -40,19 +35,15 @@ func TestCounter_Cap64AndConcurrentRaceFree(t *testing.T) {
 					InTokens:    1,
 					OutTokens:   1,
 				})
-				_ = c.DroppedModels()
-				_ = c.Digest()
+				_, _ = c.DailyUsage(c.now())
 			}
 		}(g)
 	}
 	wg.Wait()
 
-	d := c.Digest()
-	if len(d.Models) != maxTrackedModels || len(d.ModelStats) != maxTrackedModels {
-		t.Fatalf("expected tracked models capped at %d, got models=%d stats=%d", maxTrackedModels, len(d.Models), len(d.ModelStats))
-	}
-	if got := c.DroppedModels(); got != 16*20 {
-		t.Fatalf("expected %d dropped overflow recordings, got %d", 16*20, got)
+	d, _ := c.DailyUsage(c.now())
+	if len(d.ModelStats) != maxTrackedModels {
+		t.Fatalf("expected tracked models capped at %d, got %d", maxTrackedModels, len(d.ModelStats))
 	}
 	if d.Requests != int64(maxTrackedModels+16*20) {
 		t.Fatalf("expected total requests %d, got %d", maxTrackedModels+16*20, d.Requests)
@@ -80,8 +71,8 @@ func TestCounter_PerModelSuccessFailAndTokens(t *testing.T) {
 
 	// 100% failing model (HTTP 400): must record 0 successes, 1 failed, 0 tokens (never prorated from gpt-4o!)
 	c.RecordUsage(types.RequestTrace{
-		ReqModel: "broken-model",
-		Status:   400,
+		ReqModel: "broken-model", WinnerProvider: "fixture",
+		Status: 400,
 	})
 
 	// Partially failing model: 1 success, 1 HTTP 502 failure
@@ -92,21 +83,16 @@ func TestCounter_PerModelSuccessFailAndTokens(t *testing.T) {
 		OutTokens:   150,
 	})
 	c.RecordUsage(types.RequestTrace{
-		ReqModel: "claude-sonnet-4",
-		Status:   502,
+		ReqModel: "claude-sonnet-4", WinnerProvider: "fixture",
+		Status: 502,
 	})
 
-	d := c.Digest()
+	d, _ := c.DailyUsage(c.now())
 	if d.Requests != 5 || d.Successes != 3 || d.Failed != 2 {
 		t.Fatalf("unexpected node totals: %+v", d)
 	}
 	if d.InTokens != 500 || d.OutTokens != 250 {
 		t.Fatalf("unexpected node tokens: in=%d out=%d", d.InTokens, d.OutTokens)
-	}
-
-	// Backward-compatible Models call map
-	if d.Models["gpt-4o"] != 2 || d.Models["broken-model"] != 1 || d.Models["claude-sonnet-4"] != 2 {
-		t.Fatalf("unexpected legacy Models map: %+v", d.Models)
 	}
 
 	// Exact per-model ModelStats assertions
@@ -140,48 +126,31 @@ func TestCounter_PerModelSuccessFailAndTokens(t *testing.T) {
 	}
 }
 
-// Providers 只记「当天成功过的供应商」，跨日清零。
-// Hub 用这张表在供应商页显示「今天 / 昨天 / N 天前用过」，所以「昨天用过、
-// 今天没用」必须报成空（否则 Hub 会把昨天的使用算到今天）。
-func TestCounter_ProvidersAreDailyAndSuccessOnly(t *testing.T) {
-	day1 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.Local)
-	cur := day1
+func TestCounter_PreviousDateKeepsOnlySuccessfulAttribution(t *testing.T) {
+	day := DayStart(time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC))
+	now := day.Add(12 * time.Hour)
 	c := New()
-	c.now = func() time.Time { return cur }
+	c.now = func() time.Time { return now }
+	c.start = day
 
-	ok := func(provider, model string) types.RequestTrace {
-		return types.RequestTrace{ReqModel: model, ServedModel: model, Status: 200, WinnerProvider: provider}
+	c.RecordRequest(types.RequestTrace{ReqModel: "public-alias", ServedModel: "upstream-model",
+		Status: 200, WinnerProvider: "provider", WinnerKey: "primary"})
+	c.RecordRequest(types.RequestTrace{ReqModel: "public-alias",
+		Status: 502, WinnerProvider: "provider", WinnerKey: "backup"})
+	c.RecordRequest(types.RequestTrace{ReqModel: "untrusted-unresolved-model", Status: 400})
+	now = day.AddDate(0, 0, 1).Add(time.Minute)
+	previous, ok := c.DailyUsage(day)
+	if !ok || previous.Date != "2026-11-29" || previous.Requests != 3 ||
+		previous.Providers["provider"] != 1 || len(previous.Keys) != 1 ||
+		previous.Keys[0].Label != "primary" || previous.ModelStats["public-alias"].Calls != 2 ||
+		len(previous.ModelStats) != 1 {
+		t.Fatalf("unexpected previous day report: %+v", previous)
 	}
-
-	c.RecordRequest(ok("sensenova", "m1"))
-	c.RecordRequest(ok("amd", "m2"))
-	// 失败请求不算「用过」：它没有真的产出结果。
-	c.RecordRequest(types.RequestTrace{ReqModel: "m3", ServedModel: "m3", Status: 502, WinnerProvider: "nvidia"})
-	// 没有供应商的拒绝（本地 503）也不该出现在表里。
-	c.RecordRequest(types.RequestTrace{ReqModel: "m4", Status: 503})
-
-	d := c.Digest()
-	if d.UsageDate != "2026-11-29" {
-		t.Fatalf("usage_date = %q, want 2026-11-29", d.UsageDate)
+	today, ok := c.DailyUsage(now)
+	if !ok || today.Requests != 0 || today.Date != "2026-11-30" {
+		t.Fatalf("new day must start at zero: %+v", today)
 	}
-	if got, want := strings.Join(d.Providers, ","), "amd,sensenova"; got != want {
-		t.Fatalf("providers = %q, want %q (sorted, success only)", got, want)
-	}
-
-	// 跨日：昨天的使用不再上报，但模型计数（进程级累计）保留。
-	cur = day1.AddDate(0, 0, 1)
-	d2 := c.Digest()
-	if d2.UsageDate != "" || len(d2.Providers) != 0 {
-		t.Fatalf("after the day rolled over providers must be empty, got date=%q providers=%v", d2.UsageDate, d2.Providers)
-	}
-	if d2.Models["m1"] != 1 {
-		t.Fatalf("model counters are process-lifetime and must survive midnight, got %v", d2.Models)
-	}
-
-	// 新的一天重新开始记。
-	c.RecordRequest(ok("minimax", "m1"))
-	d3 := c.Digest()
-	if d3.UsageDate != "2026-11-30" || strings.Join(d3.Providers, ",") != "minimax" {
-		t.Fatalf("new day should only carry today's providers, got date=%q providers=%v", d3.UsageDate, d3.Providers)
+	if _, ok := c.DailyUsage(day.AddDate(0, 0, -1)); ok {
+		t.Fatal("reporter must not fabricate a day before node start")
 	}
 }

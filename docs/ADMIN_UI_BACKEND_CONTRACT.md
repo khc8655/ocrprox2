@@ -106,14 +106,14 @@
 
 ## 三、 节点按需配置投影契约（`POST /api/node/config`）
 
-受 `NODE_TOKEN`（`Authorization: Bearer <NODE_TOKEN>`）保护，遵循零轮询、零心跳、严格单向被动响应原则：
+受 `NODE_TOKEN`（`Authorization: Bearer <NODE_TOKEN>`）保护，按需拉取，保持 Hub 被动响应：
 
 | 场景 | 请求头 / 参数 | HTTP 状态码 | 响应头 | 响应体 | 节点侧标准动作 |
 |---|---|---:|---|---|---|
 | **首次激活拉取** | 无 `If-None-Match` | `200 OK` | `ETag`, `X-Config-Version`, `X-Lease-Until`, `X-Grace-Until` | `{ ok: true, config_version, lease_ttl, grace_ttl, lease_until, payload: { providers, agent_models, settings, adapter_rules } }` | 原子构建内存 `RuntimeSnapshot` 并开始服务 |
 | **租约到期续租（配置未变）** | `If-None-Match: "<etag>"` 与当前版本一致 | `304 Not Modified` | `ETag`, `X-Config-Version`, `X-Lease-Until`, `X-Grace-Until` | **空（0 字节）** | 零反序列化开销，直接更新内存 `lease_until` 与 `grace_until` |
 | **租约到期续租（配置已变）** | `If-None-Match: "<old_etag>"` | `200 OK` | 新 `ETag`, `X-Config-Version`, `X-Lease-Until` | 最新投影 JSON | 原子替换 `RuntimeSnapshot`，旧快照由 GC 回收 |
-| **节点已注销 / Token 无效** | 任意 | `401 Unauthorized` | — | `{ ok: false, error: "node_revoked_or_invalid" }` | **立即调用 `PurgeMemory()` 清空内存 Key**，置为 `revoked`，对客户端回 `503`。**v3.9 补**：心跳同样返回 401，节点据此在租约到期前就停服；且 `nodeToken` **不再被清除**——Hub 侧恢复 `enabled: true` 后节点在 60s 重试窗口内自行复验并恢复，无需重启进程 |
+| **节点已注销 / Token 无效** | 任意 | `401 Unauthorized` | — | `{ ok: false, error: "node_revoked_or_invalid" }` | **立即调用 `PurgeMemory()` 清空内存 Key**，置为 `revoked`，对客户端回 `503`。日报收到 401 也会清空 Lite 缓存。`nodeToken` **不再被清除**——Hub 侧恢复 `enabled: true` 后节点在 60s 重试窗口内自行复验并恢复，无需重启进程 |
 
 **中枢侧投影缓存契约**：
 - 中枢按 `(node_id, config._version, node.scope_hash)` 缓存投影结果与对应的 `ETag`；
@@ -121,40 +121,13 @@
 
 ---
 
-## 三·补 节点心跳契约（`POST /api/node/heartbeat`，v3.5）
+### 三.1 节点日报 `POST /api/node/usage`
 
-> **动机**：full 节点原本只在手动 `/api/vault/fetch`、`/api/vault/manifest` 时上报 `X-Node-Version`，不拉配置就一直显示「离线」（15 分钟口径），升级后中枢仍显示旧版本。心跳以极低成本补上在线与版本信号——EdgeOne Makers 免费额度**同时限制调用次数与 KV 写入数**，故端点与客户端都按「压到最低」设计。
+Full 与 Lite 使用节点 Bearer Token，在北京时间零点后上报前一个自然日的用量摘要。日报独立于配置租约和转发请求。Full 启动后能从本机保留的用量账本补报前一天。Lite 的计数只保存在内存，进程重启会丢失未上报数据。失败在当天内退避重试。
 
-- **鉴权**：`Authorization: Bearer stk_node_<48hex>`（`NODE_TOKEN`，复用 `findNodeByToken`）；**`lite` 与 `full` 令牌均可调用**。未知/吊销/禁用令牌返回 `401 { ok:false, error:"node_revoked_or_invalid" }`；非 POST 返回 `405 method_not_allowed`。
-- **请求头**：`X-Node-Version` 可选（如 `v20261123-03`）；缺省时保留节点既有的 `last_binary_version`，不清空。客户端 IP 解析：`eo-connecting-ip` > `cf-connecting-ip` > `x-forwarded-for`（取逗号前第一个），三者都没有时回退到 `request.eo.clientIp`（EdgeOne 运行时解析好的客户端 IP）；仍为空则记 `null`，控制台显示「未上报」。`/api/node/config` 的同步路径使用完全相同的回退链——只同步配置、不发心跳的节点（如关闭心跳的 lite）同样能记录 IP。
-- **响应（v3.9 变更）**：`200 OK` + `{"ok": true, "config_version": <N>}`。不拉配置、不做投影、不返回 payload、不回显遥测——只带一个版本号。
-  - **为什么改**：节点只有在租约到期（默认 24h）才复验 Hub，所以此前「运营者改了模板」和「运营者吊销了节点」都要等一天才生效。心跳是唯一周期性触达 Hub 的通道，一个整数就能解决两件事。
-  - **节点的两个动作**：版本号与本地不一致 → 拉取模板（一次 304/200）；`401/403` → 立即清空内存配置并停服（吊销语义）。
-  - **代价**：每次非去抖心跳恰好一次 config 读取（KV 的 `get`，不是写入）。去抖路径（<60s）仍然零读取、零写入。
-  - **兼容**：老节点收到 200 会忽略 body；老 Hub 返回 204 时新节点安全跳过版本解析。
-- **服务端去抖**：用节点既有 `last_seen` 自身做依据（不新增 KV 字段）；距上次心跳 **< 60 秒** 直接返回 204 且**不写 KV**（不读整个节点数组、不 `saveNodes`）——KV 写入是免费额度里更贵的一项。只有去抖窗口外才更新 `last_seen` / `last_ip` / `last_binary_version`。touch 失败静默吞掉，绝不影响调用方。
-- **客户端间隔**：`LLMPROXY_HEARTBEAT_INTERVAL` 环境变量 / `--heartbeat-interval` CLI 标志（秒）：**默认 600 秒**（每节点每天 144 次），**最小 60 秒**（小于 60 按 60 处理），`0` / `off` 关闭。**full 角色默认启用**，**lite 角色默认关闭**（保持零轮询）；lite 显式配置非 off 值时按该间隔发送（lite 节点令牌同样有效）。启动后延迟 5 秒发首次心跳、不阻塞启动——升级重启即自动上报新二进制版本，无需用户操作；失败只记 debug 日志，绝不重试风暴、绝不阻塞数据面、绝不影响启动。
+请求是 JSON，提交 `date`（YYYY-MM-DD）、`version`、总请求 / 成败 / Token 计数、`model_stats`（对外模型名 → 计数）、`providers`（供应商 ID → 成功次数）和 `keys`（`{provider,label,successes}`）。Full 只为 Hub 同步的供应商和 Key 提交归属信息。日报不含 Key 值、请求内容、响应内容、请求头或本地 Key 标签。Hub 按令牌定位节点，并将供应商和 Key 归属限制在节点授权范围及 Hub 当前配置。
 
-### 三.1 节点使用数据上报（`X-Node-Usage` 请求头）
-
-`POST /api/node/config` 与 `/api/vault/manifest` 可以携带一个 JSON 请求头 `X-Node-Usage`，**不新增请求、不新增端点**：节点本来就要来拉配置，顺手把计数带上。超过 8 KB 的头会被 Hub 忽略。
-
-```jsonc
-{
-  "usage_date": "2026-11-29",        // 统计日期（节点本地时区，YYYY-MM-DD）
-  "providers": ["sensenova", "amd"], // 当天有成功请求的供应商 id，最多 32 个
-  "models":  { "glm-5.3-flash": 12 },
-  "model_stats": { "glm-5.3-flash": { "calls": 12, "successes": 12, "failed": 0, "in_tokens": 0, "out_tokens": 0 } },
-  "requests": 20, "successes": 18, "failed": 2, "in_tokens": 0, "out_tokens": 0
-}
-```
-
-- **`providers` 的语义**：`usage_date` 当天**至少有一条请求成功**的供应商 id。Hub 只把它记成「供应商 → 最近使用日期」这一张小表，供供应商页显示「今天 / 昨天 / N 天前用过」。多来源模型计入它实际用到的那个供应商。
-- **为什么一天一次就够**：`providers` 由节点按本地日期累计、跨日清零；每次拉配置重发当天截至当时的列表，Hub 取并集按 `usage_date` 记录，**重复上报幂等**。
-- **只有 Lite 上报**：Full 的计数本来就在本地（控制台直接读自己的 usage 与统计页），不需要也不应该推到中枢。
-- **兼容**：没有 `usage_date` / `providers` 的头按旧行为处理（只记 `models`）；Hub 收到未知字段直接忽略。
-
----
+Hub 独立存储各节点最近一天的快照，同一节点同一日期的重试不会累加次数。节点详情和 Hub 概览使用 `usage.date` 标记统计日期。供应商和 Key 的最近成功使用日期分别由 `provider_use` 和 `key_use` 提供。读取节点时带 `?usage=1` 才加载日报记录。响应成功为 204，吊销或无效 Token 返回 401。旧节点的心跳和配置同步附带用量仍可被 Hub 接收。
 
 ## 四、 数据面与健康检查契约（Go Lite & Full 节点）
 
