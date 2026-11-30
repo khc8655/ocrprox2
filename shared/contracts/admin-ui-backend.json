@@ -109,7 +109,7 @@
       ],
       "response": {
         "ok": true,
-        "nodes": "array of node objects (each full-role node carries admin_password in plaintext — operator-accepted Plan A; lite nodes carry no admin_password field)"
+        "nodes": "node records with last_config_at for configuration access, last_seen for older clients, and latest usage when usage=1 (Full includes its admin_password as before)"
       }
     },
     "nodes_issue": {
@@ -238,8 +238,8 @@
         "in_tokens": "integer",
         "out_tokens": "integer",
         "model_stats": "map keyed by configured external model name",
-        "providers": "Hub provider ID to successful request count",
-        "keys": "array of {provider, label, successes} for Hub-managed keys"
+        "providers": "Hub provider ID to {successes, failed, rate_limited}",
+        "keys": "array of {provider, label, successes, failed, rate_limited} for Hub-managed keys"
       },
       "response": { "204": "accepted or duplicate", "400": "invalid report", "401": "unknown or revoked node" },
       "semantics": "Full and Lite send completed days independently of config pulls; retries replace the same day without adding counts. Hub exposes usage.date, provider_use, and key_use only with usage=1 on the admin node listing. No credential values or inference content are shared."

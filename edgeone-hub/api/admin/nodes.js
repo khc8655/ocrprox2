@@ -64,7 +64,7 @@ export async function handleNodesRequest(request, env, kv, params) {
           if (!Object.hasOwn(node.provider_use, id) || date > node.provider_use[id]) node.provider_use[id] = date;
         }
         node.key_use = daily.key_use;
-        if (daily.version) node.last_binary_version = daily.version;
+        if (daily.version && (!node.last_seen || daily.usage.updated_at >= node.last_seen)) node.last_binary_version = daily.version;
       }));
     }
     return new Response(

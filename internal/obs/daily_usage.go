@@ -8,7 +8,7 @@ import (
 )
 
 // DailyUsage aggregates a finished calendar day from the local Full ledger.
-// Attribute successful requests to Hub-managed credentials only.
+// Attribute attempts to Hub-managed credentials only.
 func (m *Manager) DailyUsage(day time.Time, cfg *types.ProxyConfig) usagecount.Report {
 	day = usagecount.DayStart(day)
 	end := day.AddDate(0, 0, 1).Unix()
@@ -24,22 +24,30 @@ func (m *Manager) DailyUsage(day time.Time, cfg *types.ProxyConfig) usagecount.R
 			}
 		}
 	}
+	attribution := func(provider, label string) (string, string) {
+		if vaultKeys[[2]string{provider, label}] {
+			return provider, label
+		}
+		if p := cfg.Providers[provider]; p != nil && p.Origin == "vault" {
+			return provider, ""
+		}
+		return "", ""
+	}
 	m.forEachRecordSince(day.Unix(), func(r UsageRecord) {
 		if r.Timestamp >= end {
 			return
 		}
-		model, provider, label := r.ReqModel, r.Provider, r.KeyID
+		model := r.ReqModel
 		if cfg.AgentModels[model] == nil && len(cfg.KBModels[model]) == 0 {
 			model = ""
 		}
-		if p := cfg.Providers[provider]; p == nil || p.Origin != "vault" {
-			provider = ""
+		for _, attempt := range r.FailedTries {
+			if attempt.Status >= 400 {
+				provider, label := attribution(attempt.Provider, attempt.KeyID)
+				b.RecordAttempt(provider, label, attempt.Status)
+			}
 		}
-		if !vaultKeys[[2]string{r.Provider, label}] {
-			label = ""
-		} else {
-			provider = r.Provider
-		}
+		provider, label := attribution(r.Provider, r.KeyID)
 		b.Record(model, provider, label, r.Status, r.InTokens, r.OutTokens)
 	})
 	return b.Report()

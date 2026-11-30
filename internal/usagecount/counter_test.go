@@ -126,7 +126,7 @@ func TestCounter_PerModelSuccessFailAndTokens(t *testing.T) {
 	}
 }
 
-func TestCounter_PreviousDateKeepsOnlySuccessfulAttribution(t *testing.T) {
+func TestCounter_PreviousDateCountsFailuresWithoutInflatingRequests(t *testing.T) {
 	day := DayStart(time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC))
 	now := day.Add(12 * time.Hour)
 	c := New()
@@ -134,17 +134,25 @@ func TestCounter_PreviousDateKeepsOnlySuccessfulAttribution(t *testing.T) {
 	c.start = day
 
 	c.RecordRequest(types.RequestTrace{ReqModel: "public-alias", ServedModel: "upstream-model",
-		Status: 200, WinnerProvider: "provider", WinnerKey: "primary"})
+		Status: 200, WinnerProvider: "provider", WinnerKey: "primary",
+		Tries: []types.Try{{Provider: "provider", KeyID: "backup", Status: 429}}})
 	c.RecordRequest(types.RequestTrace{ReqModel: "public-alias",
-		Status: 502, WinnerProvider: "provider", WinnerKey: "backup"})
+		Status: 502, Tries: []types.Try{{Provider: "provider", KeyID: "backup", Status: 502}}})
 	c.RecordRequest(types.RequestTrace{ReqModel: "untrusted-unresolved-model", Status: 400})
 	now = day.AddDate(0, 0, 1).Add(time.Minute)
 	previous, ok := c.DailyUsage(day)
 	if !ok || previous.Date != "2026-11-29" || previous.Requests != 3 ||
-		previous.Providers["provider"] != 1 || len(previous.Keys) != 1 ||
-		previous.Keys[0].Label != "primary" || previous.ModelStats["public-alias"].Calls != 2 ||
+		previous.Providers["provider"] != (AttemptStat{Successes: 1, Failed: 2, RateLimited: 1}) ||
+		len(previous.Keys) != 2 || previous.ModelStats["public-alias"].Calls != 2 ||
 		len(previous.ModelStats) != 1 {
 		t.Fatalf("unexpected previous day report: %+v", previous)
+	}
+	keyStats := make(map[string]AttemptStat)
+	for _, key := range previous.Keys {
+		keyStats[key.Label] = key.AttemptStat
+	}
+	if keyStats["primary"] != (AttemptStat{Successes: 1}) || keyStats["backup"] != (AttemptStat{Failed: 2, RateLimited: 1}) {
+		t.Fatalf("unexpected split between winning and failed keys: %+v", keyStats)
 	}
 	today, ok := c.DailyUsage(now)
 	if !ok || today.Requests != 0 || today.Date != "2026-11-30" {

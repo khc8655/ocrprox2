@@ -1650,6 +1650,7 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     const allNodes = await (await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes'), TEST_ENV, kv)).json();
     const fullRecord = allNodes.nodes.find((n) => n.id === fullNode.node.id);
     assert.ok(fullRecord.last_seen, 'Vault manifest pull must update Full node last_seen');
+    assert.equal(fullRecord.last_config_at, fullRecord.last_seen, 'configuration access has its own timestamp');
     assert.equal(fullRecord.last_binary_version, 'v20261118-full');
 
     // 5. （已删除）verify-key 的 _version 断言：该端点在 2026-11-29 随「中枢不做
@@ -2371,6 +2372,7 @@ describe('13. Node heartbeat (low-cost liveness & binary version)', () => {
 
     const after = await findRawNode(kv, issue.node.id);
     assert.ok(after.last_seen, 'last_seen is now set');
+    assert.equal(after.last_config_at, null, 'a legacy contact does not imply a configuration access');
     assert.ok(new Date(after.last_seen).getTime() > 0);
     assert.equal(after.last_binary_version, 'v20261123-heartbeat', 'reported binary version is stored');
     assert.equal(after.last_ip, '198.51.100.42', 'client IP from x-forwarded-for is stored');
@@ -3294,7 +3296,7 @@ test('daily usage accepts completed days for both roles, scopes Key metadata, an
   const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
   const day = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
   const key = {label: 'zz_named_key', key: 'sk-synthetic-example', enabled: true};
-  const provider = {base_url: 'https://example.invalid/v1', enabled: true, api_keys: [key]};
+  const provider = {base_url: 'https://example.invalid/v1', enabled: true, api_keys: [key, {...key, label: 'zz_failed_only'}]};
   const seeded = await handleConfigRequest(makeAdminReq('POST', '/api/config', {
     _version: 1, providers: { known: provider, outside: provider },
   }), TEST_ENV, kv);
@@ -3305,8 +3307,9 @@ test('daily usage accepts completed days for both roles, scopes Key metadata, an
   const data = {
     date: day, version: 'v20261130-04', requests: 3, successes: 2, failed: 1, in_tokens: 24, out_tokens: 8,
     model_stats: { public: {calls: 3, successes: 2, failed: 1} },
-    providers: {known: 2, outside: 1},
-    keys: [{provider: 'known', label: 'zz_named_key', successes: 2, secret: 'must_be_ignored'},
+    providers: {known: {successes: 2, failed: 3, rate_limited: 2}, outside: 1},
+    keys: [{provider: 'known', label: 'zz_named_key', successes: 2, failed: 1, rate_limited: 1, secret: 'must_be_ignored'},
+      {provider: 'known', label: 'zz_failed_only', failed: 2, rate_limited: 1},
       {provider: 'known', label: 'zz_not_managed', successes: 1},
       {provider: 'outside', label: 'zz_named_key', successes: 1}],
   };
@@ -3335,6 +3338,10 @@ test('daily usage accepts completed days for both roles, scopes Key metadata, an
     assert.equal(node.usage.model_stats.public.calls, 3);
     assert.deepEqual(node.provider_use, { known: day });
     assert.deepEqual(node.key_use, { known: { zz_named_key: day } });
-    assert.deepEqual(node.usage.keys, [{provider: 'known', label: 'zz_named_key', successes: 2}]);
+    assert.deepEqual(node.usage.providers, {known: {successes: 2, failed: 3, rate_limited: 2}});
+    assert.deepEqual(node.usage.keys, [
+      {provider: 'known', label: 'zz_named_key', successes: 2, failed: 1, rate_limited: 1},
+      {provider: 'known', label: 'zz_failed_only', successes: 0, failed: 2, rate_limited: 1},
+    ]);
   }
 });

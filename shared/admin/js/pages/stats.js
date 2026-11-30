@@ -326,12 +326,9 @@
 
   // ================================================================
   // 中枢概览（#statsView）使用节点上报的数据。
-  // 顶部一条指标带（在线节点 / 节点累计调用与成功率 / 下发规模 / 配置同步）+
-  // 「模型使用分布」「节点分布」两张表；数据只来自节点上报（node.usage），
-  // 聚合口径与原 renderHubOverview 一致（15 分钟在线窗口、model_stats 优先、
-  // models 计数回退）。原函数随 #hubKpiGrid / #hubModelUsageBody 一并退役，
-  // 数据源不变；页头注明更新时间。
-  // ================================================================
+  function hubReportDay() {
+    return state.nodes.reduce((day, n) => n.enabled !== false && n.usage?.date > day ? n.usage.date : day, '');
+  }
 
   // Token 量的紧凑展示（1.2M / 340K）。
   function fmtCompactTokens(n) {
@@ -352,106 +349,58 @@
     return `<svg viewBox="0 0 100 8" preserveAspectRatio="none" width="100%" height="8" role="img" aria-label="占比 ${fmtPct(pct)}"><rect x="0" y="1" width="100" height="6" rx="3" class="chart-rect--out"></rect><rect x="0" y="1" width="${fillW}" height="6" rx="3" class="chart-rect--in"></rect></svg>`;
   }
 
-  // 聚合：口径与原 renderHubOverview 相同，另加每节点的调用合计与最常用模型。
   function computeHubStats() {
     const cfg = state.config || {};
-    const providers = cfg.providers || {};
-    const agentModels = cfg.agent_models || {};
-    const nodes = (state.nodes || []).slice();
-    const date = nodes.reduce((latest, n) => n.enabled !== false && n.usage?.date > latest ? n.usage.date : latest, '');
-    let onlineCount = 0;
-    let pendingCount = 0;
-    let revokedCount = 0;
-    let totalSyncs = 0;
-    let total304 = 0;
-    let hasExactStats = false;
-    const modelUsage = new Map(); // model -> { nodes:Set, requests, success, failed, inTok, outTok, exact }
+    const providers = Object.values(cfg.providers || {});
+    const date = hubReportDay();
+    const totals = { calls: 0, success: 0, failed: 0, input: 0, output: 0, syncs: 0, hits: 0, reports: 0 };
+    const modelUsage = new Map();
     const nodeRows = [];
 
-    for (const n of nodes) {
-      totalSyncs += Number(n.sync_count) || 0;
-      total304 += Number(n.hit_304_count) || 0;
-      const st = nodeStatusWord(n);
-      if (st.word === '已上报' || st.word === '已同步') onlineCount++;
-      else if (st.word === '待安装') pendingCount++;
-      else if (st.word === '已吊销') revokedCount++;
-
-      let nodeCalls = 0;
-      let nodeSuccess = 0;
-      let nodeFailed = 0;
-      let topModel = '';
-      let topCalls = 0;
-      const u = n.enabled !== false && (!date || n.usage?.date === date) ? n.usage : null;
-      if (u && typeof u === 'object') {
-        const statsMap = u.model_stats && typeof u.model_stats === 'object' ? u.model_stats : null;
-        const fallback = !statsMap && u.models && typeof u.models === 'object' ? u.models : null;
-        const entries = statsMap ? Object.entries(statsMap) : Object.entries(fallback || {});
-        for (const [model, raw] of entries) {
-          const calls = statsMap ? Number(raw?.calls ?? raw?.requests) || 0 : Number(raw) || 0;
-          if (calls <= 0) continue;
-          let agg = modelUsage.get(model);
-          if (!agg) {
-            agg = { nodes: new Set(), requests: 0, success: 0, failed: 0, inTok: 0, outTok: 0, exact: false };
-            modelUsage.set(model, agg);
-          }
-          agg.nodes.add(n.name || n.id);
-          agg.requests += calls;
-          nodeCalls += calls;
-          if (statsMap) {
-            const s = Number(raw?.successes ?? raw?.success) || 0;
-            const f = Number(raw?.failed) || 0;
-            agg.success += s;
-            agg.failed += f;
-            agg.inTok += Number(raw?.in_tokens ?? raw?.input_tokens) || 0;
-            agg.outTok += Number(raw?.out_tokens ?? raw?.output_tokens) || 0;
-            agg.exact = true;
-            hasExactStats = true;
-            nodeSuccess += s;
-            nodeFailed += f;
-          }
-          if (calls > topCalls) {
-            topCalls = calls;
-            topModel = model;
-          }
+    for (const node of state.nodes) {
+      totals.syncs += Number(node.sync_count) || 0;
+      totals.hits += Number(node.hit_304_count) || 0;
+      if (node.enabled === false) continue;
+      const usage = node.usage?.date === date || !date ? node.usage : null;
+      const row = { node, calls: null, top: '', max: 0 };
+      nodeRows.push(row);
+      if (!usage) continue;
+      if (usage.date) totals.reports++;
+      totals.input += Number(usage.in_tokens) || 0;
+      totals.output += Number(usage.out_tokens) || 0;
+      let callsFromModels = 0;
+      for (const [name, model] of Object.entries(usage.model_stats || usage.models || {})) {
+        const calls = Number(model?.calls ?? model?.requests ?? model) || 0;
+        if (calls <= 0) continue;
+        callsFromModels += calls;
+        const agg = modelUsage.get(name) || { nodes: 0, requests: 0, success: 0, failed: 0, inTok: 0, outTok: 0, exact: false };
+        agg.nodes++;
+        agg.requests += calls;
+        if (model && typeof model === 'object') {
+          agg.success += Number(model.successes ?? model.success) || 0;
+          agg.failed += Number(model.failed) || 0;
+          agg.inTok += Number(model.in_tokens ?? model.input_tokens) || 0;
+          agg.outTok += Number(model.out_tokens ?? model.output_tokens) || 0;
+          agg.exact = true;
+        }
+        modelUsage.set(name, agg);
+        if (calls > row.max) {
+          row.max = calls;
+          row.top = name;
         }
       }
-      if (u?.date) {
-        nodeCalls = Number(u.requests) || 0;
-        nodeSuccess = Number(u.successes) || 0;
-        nodeFailed = Number(u.failed) || 0;
-        hasExactStats = true;
-      }
-      // 节点分布只看真实参与过同步的节点：待安装与已吊销不进表（与效果图一致）。
-      if (st.word !== '待安装' && st.word !== '已吊销') {
-        nodeRows.push({ node: n, status: st, calls: nodeCalls, success: nodeSuccess, failed: nodeFailed, topModel });
-      }
+      row.calls = Number(usage.date ? usage.requests : usage.requests || callsFromModels) || 0;
+      totals.calls += row.calls;
+      totals.success += Number(usage.successes) || 0;
+      totals.failed += Number(usage.failed) || 0;
     }
-
-    const models = [...modelUsage.entries()].sort((a, b) => b[1].requests - a[1].requests);
-    const totalCalls = nodeRows.reduce((sum, row) => sum + row.calls, 0);
-    const successCalls = nodeRows.reduce((sum, row) => sum + row.success, 0);
-    const failedCalls = nodeRows.reduce((sum, row) => sum + row.failed, 0);
-    nodeRows.sort((a, b) => b.calls - a.calls
-      || String(a.node.name || a.node.id).localeCompare(String(b.node.name || b.node.id)));
-    let totalKeys = 0;
-    for (const p of Object.values(providers)) totalKeys += (p?.api_keys || []).length;
-
     return {
-      nodes, date,
-      onlineCount,
-      pendingCount,
-      revokedCount,
-      totalSyncs,
-      total304,
-      totalCalls,
-      successCalls,
-      failedCalls,
-      hasExactStats,
-      providers: Object.keys(providers).length,
-      totalKeys,
-      modelsCount: Object.keys(agentModels).length,
-      models,
-      nodeRows,
+      date, totals,
+      models: [...modelUsage.entries()].sort((a, b) => b[1].requests - a[1].requests),
+      nodeRows: nodeRows.sort((a, b) => (b.calls ?? -1) - (a.calls ?? -1)),
+      providers: providers.length,
+      keys: providers.reduce((sum, p) => sum + (p?.api_keys || []).length, 0),
+      configured: Object.keys(cfg.agent_models || {}).length,
     };
   }
 
@@ -462,30 +411,16 @@
     if (!kpiGrid || !modelBody || !nodeBody) return;
     const agg = computeHubStats();
 
-    // —— 指标带 ——
-    const rateBase = agg.successCalls + agg.failedCalls;
+    const { totals, date } = agg;
     const kpis = [
-      {
-        label: '已联系节点',
-        value: `${agg.onlineCount} <span class="text-xs text-muted">/ ${agg.nodes.length}</span>`,
-        sub: `${agg.pendingCount} 个待安装 · ${agg.revokedCount} 个已吊销`,
-      },
-      {
-        label: agg.date ? '日报调用' : '总调用',
-        value: String(agg.totalCalls),
-        sub: agg.hasExactStats && rateBase > 0 ? `成功率 ${fmtPct((agg.successCalls / rateBase) * 100)}` : '暂无上报',
-      },
-      {
-        label: '下发规模',
-        value: String(agg.providers),
-        sub: `${agg.totalKeys} 把 Key · ${agg.modelsCount} 个模型`,
-      },
-      {
-        label: '配置同步',
-        value: String(agg.totalSyncs),
-        sub: `304 命中 ${agg.total304} 次`,
-      },
+      { label: '日报覆盖', value: `${totals.reports} / ${agg.nodeRows.length}`,
+        sub: `${agg.nodeRows.length - totals.reports} 台未报本期` },
+      { label: date ? '日报调用' : '历史调用', value: date || totals.calls ? totals.calls : '—',
+        sub: date ? `成功 ${totals.success} · 失败 ${totals.failed}${totals.calls ? ` · ${fmtPct(totals.success / totals.calls * 100)}` : ''}` : '暂无日报' },
+      { label: '下发规模', value: agg.providers, sub: `${agg.keys} 把 Key · ${agg.configured} 个模型` },
+      { label: '配置访问', value: totals.syncs, sub: `304 命中 ${totals.hits} 次` },
     ];
+    $('statsTokensTotal').textContent = date ? `总 Token（输入 / 输出） ${fmtCompactTokens(totals.input)} / ${fmtCompactTokens(totals.output)}` : '';
     kpiGrid.innerHTML = kpis.map((k) => `<div class="kpi-card"><span class="kpi-label">${eh(k.label)}</span><span class="kpi-value">${k.value}</span><span class="kpi-sub">${eh(k.sub)}</span></div>`).join('');
 
     // —— 模型使用分布 ——
@@ -493,21 +428,14 @@
       modelBody.innerHTML = '<tr><td colspan="6" class="text-muted">本期暂无模型使用数据。</td></tr>';
     } else {
       modelBody.innerHTML = agg.models.map(([model, m]) => {
-        const pct = agg.totalCalls > 0 ? (m.requests / agg.totalCalls) * 100 : 0;
+        const pct = totals.calls > 0 ? (m.requests / totals.calls) * 100 : 0;
         const rateTxt = m.exact && (m.success + m.failed) > 0 ? fmtPct((m.success / (m.success + m.failed)) * 100) : '—';
         const tokTxt = m.exact ? `${fmtCompactTokens(m.inTok)} / ${fmtCompactTokens(m.outTok)}` : '—';
-        return `<tr><td>${lineText(model)}</td><td class="tabular r">${m.nodes.size}</td><td class="tabular r">${m.requests}</td><td class="tabular r">${rateTxt}</td><td class="tabular r">${tokTxt}</td><td>${statsShareBarHtml(pct)}</td></tr>`;
+        return `<tr><td>${lineText(model)}</td><td class="tabular r">${m.nodes}</td><td class="tabular r">${m.requests}</td><td class="tabular r">${rateTxt}</td><td class="tabular r">${tokTxt}</td><td>${statsShareBarHtml(pct)}</td></tr>`;
       }).join('');
     }
 
-    // —— 节点分布 ——
-    if (agg.nodeRows.length === 0) {
-      nodeBody.innerHTML = '<tr><td colspan="5" class="text-muted">暂无已联系的节点。</td></tr>';
-    } else {
-      nodeBody.innerHTML = agg.nodeRows.map((r) => `<tr><td>${lineText(r.node.name || r.node.id)}</td><td><span class="row-status"><span class="dot dot--${r.status.dot}" aria-hidden="true"></span><span>${eh(r.status.word)}</span></span></td><td class="tabular r">${r.calls > 0 ? r.calls : '—'}</td><td>${lineText(r.topModel || '未上报')}</td><td class="tabular r">${eh(fmtTime(r.node.usage?.updated_at > r.node.last_seen || !r.node.last_seen ? r.node.usage?.updated_at : r.node.last_seen))}</td></tr>`).join('');
-    }
-
-    // 页头注明更新时间（fmtTime 相对时间）。
-    const tEl = $('statsUpdatedAt');
-    if (tEl) tEl.textContent = agg.date ? `日报 · ${agg.date}` : '暂无日报';
+    nodeBody.innerHTML = agg.nodeRows.map(({ node, calls, top }) => `<tr><td>${lineText(node.name || node.id)}</td><td>${eh(node.usage?.date || '—')}</td><td class="tabular r">${calls ?? '—'}</td><td>${lineText(top || '—')}</td><td class="tabular r">${eh(fmtTime(node.usage?.date ? node.usage.updated_at : '') || '—')}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="text-muted">暂无启用的节点。</td></tr>';
+    $('statsUpdatedAt').textContent = date ? `最新日报 · ${date}` : '暂无日报';
   }

@@ -108,7 +108,7 @@
 
           <div class="block">
             <div class="block-head block-head--clean">
-              <h2 class="block-title">模型使用分布</h2>
+              <h2 class="block-title">模型使用分布</h2><span class="text-xs text-muted" id="statsTokensTotal"></span>
             </div>
             <div class="table-wrap">
               <table class="data-table data-table--compact">
@@ -136,10 +136,10 @@
                 <thead>
                   <tr>
                     <th class="cell-flex">节点</th>
-                    <th>状态</th>
+                    <th>最近日报</th>
                     <th class="r">调用</th>
                     <th class="cell-flex">最常用模型</th>
-                    <th class="r">最近联系</th>
+                    <th class="r">收到日报</th>
                   </tr>
                 </thead>
                 <tbody id="statsNodeDistBody"></tbody>
@@ -366,7 +366,7 @@
               <span>本次重新获取已<b>轮换</b>了节点 Token（原 Token 已失效）。请在目标机器上使用下方最新命令完成安装。</span>
             </div>
             <div class="notice-strip mb-2" id="nodeInstallStaleHint" hidden>
-              <span>以下命令来自本页签缓存。若在目标机器执行后节点迟迟不在线，可能是命令已被其它页签轮换失效——请点击「重新获取」。</span>
+              <span>以下命令来自本页签缓存。若节点报 Token 无效，安装命令可能已被其他页签轮换，请点击「重新获取」。</span>
             </div>
             <div id="nodeInstallOnceMaterial" class="mb-2" hidden></div>
             <div id="nodeInstallPanel"></div>

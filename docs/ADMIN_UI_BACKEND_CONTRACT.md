@@ -43,6 +43,7 @@
       },
       "created_at": "2026-11-08T08:00:00Z",
       "last_seen": "2026-11-08T08:30:12Z",
+      "last_config_at": "2026-11-08T08:30:12Z",
       "last_ip": "203.0.113.77",
       "last_config_version": 137,
       "last_binary_version": "v20261108-01"
@@ -125,9 +126,9 @@
 
 Full 与 Lite 使用节点 Bearer Token，在北京时间零点后上报前一个自然日的用量摘要。日报独立于配置租约和转发请求。Full 启动后能从本机保留的用量账本补报前一天。Lite 的计数只保存在内存，进程重启会丢失未上报数据。失败在当天内退避重试。
 
-请求是 JSON，提交 `date`（YYYY-MM-DD）、`version`、总请求 / 成败 / Token 计数、`model_stats`（对外模型名 → 计数）、`providers`（供应商 ID → 成功次数）和 `keys`（`{provider,label,successes}`）。Full 只为 Hub 同步的供应商和 Key 提交归属信息。日报不含 Key 值、请求内容、响应内容、请求头或本地 Key 标签。Hub 按令牌定位节点，并将供应商和 Key 归属限制在节点授权范围及 Hub 当前配置。
+请求是 JSON，提交 `date`（YYYY-MM-DD）、`version`、总请求 / 成败 / Token 计数、`model_stats`（对外模型名 → 计数）、`providers`（供应商 ID → `{successes,failed,rate_limited}`）和 `keys`（`{provider,label,successes,failed,rate_limited}`）。总量与模型按客户端请求结果计数，供应商与 Key 的失败按可归属的尝试计数，429 是失败的子集。Full 只为 Hub 同步的供应商和 Key 提交归属信息。日报不含 Key 值、请求内容、响应内容、请求头或本地 Key 标签。Hub 按令牌定位节点，并将供应商和 Key 归属限制在节点授权范围及 Hub 当前配置。
 
-Hub 独立存储各节点最近一天的快照，同一节点同一日期的重试不会累加次数。节点详情和 Hub 概览使用 `usage.date` 标记统计日期。供应商和 Key 的最近成功使用日期分别由 `provider_use` 和 `key_use` 提供。读取节点时带 `?usage=1` 才加载日报记录。响应成功为 204，吊销或无效 Token 返回 401。旧节点的心跳和配置同步附带用量仍可被 Hub 接收。
+`last_config_at` 记录最近的配置访问，`usage.updated_at` 记录收到日报的时间。`last_seen` 保留为旧节点的联系时间，不能作为实时在线状态。Hub 独立存储各节点最近一天的快照，同一节点同一日期的重试不会累加次数。节点详情和 Hub 概览使用 `usage.date` 标记统计日期。供应商和 Key 的最近成功使用日期分别由 `provider_use` 和 `key_use` 提供。读取节点时带 `?usage=1` 才加载日报记录。响应成功为 204，吊销或无效 Token 返回 401。旧节点的心跳和配置同步附带用量仍可被 Hub 接收。
 
 ## 四、 数据面与健康检查契约（Go Lite & Full 节点）
 

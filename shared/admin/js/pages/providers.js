@@ -1388,7 +1388,7 @@
           const prior = previous.get(node.id);
           if (usage || !prior?.usage?.date) return node;
           return { ...node, usage: prior.usage, provider_use: prior.provider_use, key_use: prior.key_use,
-            last_binary_version: prior.last_binary_version };
+            last_binary_version: !node.last_seen || prior.usage.updated_at >= node.last_seen ? prior.last_binary_version : node.last_binary_version };
         });
         renderNodesList();
         if (state.activeTab === 'providers') renderProvidersList();
@@ -1480,14 +1480,20 @@
 
   function hubUsageWord(provider, date, label) {
     const word = lastUsedWord(date);
-    if (!word) return '';
-    let calls = 0;
+    const reportDay = hubReportDay();
+    let success = 0;
+    let failed = 0;
+    let limited = 0;
     for (const { usage, enabled } of state.nodes) {
-      if (enabled === false || usage?.date !== date) continue;
-      calls += label ? usage.keys?.find((key) => key.provider === provider && key.label === label)?.successes || 0
-        : usage.providers?.[provider] || 0;
+      if (!reportDay || enabled === false || usage?.date !== reportDay) continue;
+      const stats = label ? usage.keys?.find((key) => key.provider === provider && key.label === label) : usage.providers?.[provider];
+      success += Number(stats?.successes ?? stats) || 0;
+      failed += Number(stats?.failed) || 0;
+      limited += Number(stats?.rate_limited) || 0;
     }
-    return calls ? `${word} · ${calls} 次` : word;
+    if (!success && !failed) return word;
+    const counts = `${reportDay.slice(5)} 成功 ${success} · 失败 ${failed}${limited ? ` · 429 ${limited}` : ''}`;
+    return word ? `${word} · ${counts}` : counts;
   }
 
   function todayStr() {
@@ -1584,7 +1590,7 @@
         <div class="fields protocol-pills">${protocolPills(protocols)}${providerOriginPill(p)}</div>
         <span class="pcard-keys tabular">${v.keys.length} 把 Key</span>
       </div>
-      ${used && v.group === 'recent' ? `<span class="pcard-use text-xs text-muted">${eh(used)}</span>` : ''}
+      ${used ? `<span class="pcard-use text-xs text-muted clip-text" title="${eh(used)}">${eh(used)}</span>` : ''}
     `;
     clk(el, () => {
       state.activeEditorKey = `p_${v.pId}`;

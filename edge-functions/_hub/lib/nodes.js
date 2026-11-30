@@ -125,9 +125,10 @@ providers: Array.isArray(params.scope?.providers) ? params.scope.providers : ['*
 },
 created_at: nowIso,
 last_seen: null,
+last_config_at: null,
 last_ip: null,
 last_config_version: 0,
-last_binary_version: 'v2.1.3',
+last_binary_version: null,
 sync_count: 0,
 hit_304_count: 0,
 };
@@ -339,6 +340,7 @@ pGuard += 1;
 const nowIso = new Date(now).toISOString();
 if (lastTime > 0 && meta?.is304 && !hasUsage && !hasBinVerChange && now - lastTime < 60_000) return;
 node.last_seen = nowIso;
+node.last_config_at = nowIso;
 if (configVer) node.last_config_version = configVer;
 await saveNodes(nodes, kv);
 }

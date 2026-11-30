@@ -38,6 +38,15 @@ function stat(raw) {
   };
 }
 
+function attemptStat(value) {
+  const failed = count(value?.failed);
+  return {
+    successes: count(value?.successes ?? value),
+    failed,
+    rate_limited: Math.min(failed, count(value?.rate_limited)),
+  };
+}
+
 function safeName(value, limit) {
   return typeof value === 'string' && value.length > 0 && value.length <= limit &&
     !/[\x00-\x1f\x7f]/.test(value);
@@ -65,10 +74,11 @@ export async function saveNodeUsage(node, config, kv, report) {
   const providerUse = Object.assign(Object.create(null), Object.fromEntries(
     Object.entries(old?.provider_use || {}).filter(([id, last]) => last >= cutoff && getProvider(id))));
   const providerStats = Object.create(null);
-  for (const [id, successes] of Object.entries(report.providers || {}).slice(0, 32)) {
-    if (!count(successes) || !getProvider(id)) continue;
-    providerUse[id] = date;
-    providerStats[id] = successes;
+  for (const [id, raw] of Object.entries(report.providers || {}).slice(0, 32)) {
+    if (!getProvider(id)) continue;
+    const stats = attemptStat(raw);
+    if (stats.successes) providerUse[id] = date;
+    if (stats.successes || stats.failed) providerStats[id] = stats;
   }
 
   const keyUse = Object.create(null);
@@ -83,13 +93,15 @@ export async function saveNodeUsage(node, config, kv, report) {
   for (const entry of Array.isArray(report.keys) ? report.keys.slice(0, 128) : []) {
     const id = entry?.provider;
     const label = entry?.label;
-    const successes = count(entry?.successes);
+    const stats = attemptStat(entry);
     const provider = getProvider(id);
-    if (!provider || !successes || !safeName(label, 96) ||
+    if (!provider || (!stats.successes && !stats.failed) || !safeName(label, 96) ||
       !(provider.api_keys || []).some((key) => (key?.label || key?.id) === label)) continue;
-    keyUse[id] ||= Object.create(null);
-    keyUse[id][label] = date;
-    keyStats.push({ provider: id, label, successes });
+    if (stats.successes) {
+      keyUse[id] ||= Object.create(null);
+      keyUse[id][label] = date;
+    }
+    keyStats.push({ provider: id, label, ...stats });
   }
 
   const usage = {

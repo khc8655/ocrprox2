@@ -60,7 +60,7 @@
     const rotNotice = $('nodeInstallRotateNotice');
     const staleHint = $('nodeInstallStaleHint');
     if (titleEl) titleEl.textContent = `一次性安装命令 — ${node?.name || nodeId}`;
-    if (subEl) subEl.textContent = '在目标服务器上以 root 执行以下命令完成安装；安装成功后本列表将显示为在线';
+    if (subEl) subEl.textContent = '在目标服务器上以 root 执行以下命令。Hub 会在收到配置访问或日报后更新记录。';
     if (rotNotice) rotNotice.hidden = !opts.rotated;
     // A cache-hit open (same tab, no rotation) may still hold a token another
     // tab has rotated away since; tell the operator what to do when the
@@ -161,27 +161,22 @@
   }
 
   // --- 节点列表 ---
-  // 状态词与圆点（v2 列表行：状态 = .dot + 一个词）：
-  // 在线 / 离线 / 宽限期内 / 待安装 / 已吊销。在线窗口与中枢概览一致（15 分钟）。
   function nodeStatusWord(node) {
     if (!node || node.enabled === false) return { word: '已吊销', dot: 'err' };
     if (node.usage?.date) return { word: '已上报', dot: 'ok' };
-    if (node.last_seen) return { word: '已同步', dot: 'ok' };
-    return { word: '待安装', dot: 'off' };
+    if (node.last_config_at) return { word: '已访问配置', dot: 'ok' };
+    if (node.last_seen) return { word: '曾联系', dot: 'off' };
+    return { word: '暂无记录', dot: 'off' };
   }
 
-  // 行次要信息：角色 · 最近 IP · 最近同步（相对时间，全部经 fmtTime）。
-  // 已吊销行以「<日期> 已吊销」收尾，不再堆 IP。
+  // 行次要信息：角色、最近 IP 和最近的日报或访问记录。
   function nodeSubText(node) {
     const parts = [node.role === 'lite' ? 'Lite' : 'Full'];
-    if (node.enabled === false) {
-      const t = fmtTime(node.last_seen);
-      parts.push(t ? `${t} 已吊销` : '已吊销');
-      return parts.join(' · ');
-    }
+    if (node.enabled === false) return parts.join(' · ');
     if (node.last_ip) parts.push(node.last_ip);
-    const t = fmtTime(node.last_seen);
-    parts.push(node.usage?.date ? `日报 ${node.usage.date}` : t ? `${t}同步` : '从未同步');
+    if (node.usage?.date) parts.push(`日报 ${node.usage.date}`);
+    else if (node.last_config_at) parts.push(`${fmtTime(node.last_config_at)}访问配置`);
+    else if (node.last_seen) parts.push(`${fmtTime(node.last_seen)}联系`);
     return parts.join(' · ');
   }
 
@@ -191,13 +186,13 @@
     container.innerHTML = '';
     const nodes = state.nodes || [];
 
-    // 页头灰色计数摘要（「4 个 · 2 在线」）。
-    let onlineCount = 0;
+    // 历史联系包括配置访问、日报和兼容旧节点的联系时间。
+    let contactedCount = 0;
     for (const n of nodes) {
-      if (n.enabled !== false && (n.last_seen || n.usage?.date)) onlineCount++;
+      if (n.enabled !== false && (n.last_seen || n.usage?.date)) contactedCount++;
     }
     const countEl = $('nodesCount');
-    if (countEl) countEl.textContent = nodes.length ? `${nodes.length} 个 · ${onlineCount} 已联系` : '';
+    if (countEl) countEl.textContent = nodes.length ? `${nodes.length} 个 · ${contactedCount} 已联系` : '';
 
     if (nodes.length === 0) {
       // 空状态 = 一句话 + 一个主按钮（v2 §4.4）。
@@ -228,7 +223,7 @@
           title: eh(node.name || node.id),
           sub: eh(nodeSubText(node)),
           status: { dot: st.dot, label: st.word },
-          count: syncCount > 0 ? `${syncCount} 次同步` : '—',
+          count: syncCount > 0 ? `${syncCount} 次访问` : '—',
           onOpen: () => openNodeDetail(node.id),
         }));
       }
@@ -239,10 +234,7 @@
     syncNodeCreateDialog();
   }
 
-  // Node list auto-refresh: the promised UX is "install succeeds → the row turns
-  // online", and a node's only signal is its periodic config sync (last_seen).
-  // 15s mirrors the hub overview's online threshold granularity. 概览
-  // 与节点列表共用这一路轮询：节点上报变了，两处一起刷新。
+  // Passive refresh reads node records without loading the separate reports.
   function startNodesPolling() {
     if (state.nodesTimer) clearInterval(state.nodesTimer);
     if (!window.HOST.capabilities.nodeManager) return;
@@ -658,17 +650,12 @@
     } else {
       // 凭据行：掩码默认，显示 / 复制走只读凭据接口的内存缓存。
       const secretRow = (key, label, emptyNote) => `<label>${label}</label><div class="fields secret-line"><span class="text-sm tabular clip-text" data-detail-secret="${key}" data-detail-empty="${eh(emptyNote)}">${CRED_PASS_MASK}</span><button class="btn btn--sm btn--ghost" type="button" data-detail-eye="${key}" aria-pressed="false">显示</button><button class="btn btn--sm btn--ghost" type="button" data-detail-copy="${key}">复制</button></div>`;
-      const syncAgo = node.last_seen ? fmtTime(node.last_seen) : '';
-      const syncWord = syncAgo ? `${syncAgo}同步` : '从未同步';
-      const syncDetail = [
-        `${Number(node.sync_count || 0)} 次`,
-        `配置 ${nodeConfigVersionText(node)}`,
-        node.last_ip ? `最近 IP ${node.last_ip}` : '',
-      ].filter(Boolean).join(' · ');
+      const accessed = node.last_config_at ? fmtTime(node.last_config_at) : '暂无记录';
       rows.push(
-        `<div class="dlg-secline"><span>运行状态</span><span class="text-xs text-muted">${eh(syncWord)}</span></div>`,
+        `<div class="dlg-secline">节点记录</div>`,
         `<label>节点 ID</label><div class="text-sm tabular">${lineText(node.id)}</div>`,
-        `<label>同步</label><div class="text-sm tabular">${lineText(syncDetail)}</div>`,
+        `<label>配置访问</label><div class="text-sm tabular">${lineText(`${accessed} · ${Number(node.sync_count) || 0} 次 · ${nodeConfigVersionText(node)}`)}</div>`,
+        `<label>日报 / 版本</label><div class="text-sm tabular">${lineText([node.usage?.date || '暂无日报', node.last_binary_version].filter(Boolean).join(' · '))}</div>`,
         secretRow('node_token', '节点 Token', '未保存明文（旧版本节点，轮换后可回看）'),
         secretRow('client_key', '客户端密钥', 'Hub 未配置主客户端密钥'),
       );
@@ -938,8 +925,8 @@
   async function toggleNodeEnabled(node) {
     const enable = node.enabled === false;
     const ask = enable
-      ? `恢复 ${node.name || node.id}？恢复后节点在下一次心跳 / 同步时重新校验 Token 并继续工作。`
-      : `吊销 ${node.name || node.id}？吊销后该节点立即无法同步配置，节点侧会在鉴权失败后停服。`;
+      ? `恢复 ${node.name || node.id}？恢复后允许节点访问配置和提交日报。`
+      : `吊销 ${node.name || node.id}？吊销后 Hub 拒绝该节点的配置访问和日报。Lite 在下次校验失败时停服。`;
     const ok = await confirmDialog({
       title: enable ? '恢复节点' : '吊销节点',
       message: ask,
@@ -1078,7 +1065,7 @@
       }
     }
     if (rows.length === 0) {
-      container.innerHTML = '<span class="text-muted text-xs">暂无上报</span>';
+      container.textContent = u?.date ? '本期无模型明细' : '暂无日报';
       return;
     }
     rows.sort((a, b) => b.calls - a.calls);

@@ -197,4 +197,4 @@ docker rm -f llmproxy-full && rm -rf ./llmproxy-data   # 卸载：含数据
 
 ## 五、节点用量日报
 
-节点在北京时间零点后上报前一日用量。Hub 概览显示最新收到的日报日期，供应商详情显示 Hub 已知 Key 的最近成功使用日期。Full 可从本地账本补报；Lite 未上报的用量只在进程内存中。节点列表里的「已上报」表示收到日报，「已同步」表示收到配置同步，均只表示历史活动。配置变化和吊销仍在 Lite 下次向 Hub 校验时生效。详见 [节点日报契约](ADMIN_UI_BACKEND_CONTRACT.md#三1-节点日报-post-apinodeusage)。
+节点在北京时间零点后上报前一日用量。Hub 概览显示最新收到的日报日期，供应商详情显示 Hub 已知 Key 的最近成功使用日期和日报的成败、限流次数。Full 可从本地账本补报；Lite 未上报的用量只在进程内存中。节点列表里的「已上报」表示收到日报，「已访问配置」表示节点访问过配置，「曾联系」是旧节点的联系记录。配置变化和吊销仍在 Lite 下次向 Hub 校验时生效。详见 [节点日报契约](ADMIN_UI_BACKEND_CONTRACT.md#三1-节点日报-post-apinodeusage)。
