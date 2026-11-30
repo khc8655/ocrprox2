@@ -634,7 +634,12 @@
       };
     }
   }
-  mergeExtraPresets(typeof BUILTIN_PRESET_DISPLAY === 'undefined' ? [] : BUILTIN_PRESET_DISPLAY);
+  if (typeof BUILTIN_PRESET_DISPLAY !== 'undefined') {
+    mergeExtraPresets(BUILTIN_PRESET_DISPLAY.map(
+      ([id, name, base_url, anthropic_base_url, protocol, version, updated_at, update_notes, adapter_rules]) =>
+        ({ id, name, base_url, anthropic_base_url, protocol, version, updated_at, update_notes, adapter_rules }),
+    ));
+  }
 
   // Resolve the adapter (preset) meta bound to a provider: direct id hit first,
   // then preset_id match (e.g. a minimax-cn provider binds the shared 'minimax'

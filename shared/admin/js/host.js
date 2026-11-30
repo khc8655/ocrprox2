@@ -650,6 +650,14 @@
       }
     },
 
+    async importVaultRoute(template, name) {
+      const res = await HOST.request('/api/admin/routes/import', {
+        method: 'POST',
+        body: JSON.stringify({ template, name }),
+      });
+      return res.json();
+    },
+
     async fetchVaultManifest(customHubUrl, customToken) {
       if (hostKind === 'full') {
         // POST body: the node token must not ride in the URL, where access/CDN logs

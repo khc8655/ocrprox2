@@ -85,6 +85,8 @@ var FullOnlyRoutes = map[string]bool{
 	"POST /api/vault/manifest":         true,
 	"/api/vault/fetch":                 true,
 	"POST /api/vault/fetch":            true,
+	"/api/admin/routes/import":         true,
+	"POST /api/admin/routes/import":    true,
 	// 约定 C（2026-11）：预设状态查询 + 操作者点击的一键更新（Full only）。
 	"/api/admin/providers/preset-status":     true,
 	"GET /api/admin/providers/preset-status": true,

@@ -413,6 +413,7 @@
         "providers": {
           "<provider_id>": {
             "name": "string",
+            "enabled": "boolean (provider's activation state for route templates)",
             "preset_id": "string",
             "preset_version": "string (预设库该预设的 version；未绑定为空串。节点拉取时记录到 ProviderConfig.preset_version)",
             "base_url": "string",
@@ -450,7 +451,17 @@
           }
         }
       },
-      "semantics": "hub-managed manifest, metadata only (key labels, never plaintext). providers lists vault providers (origin=local excluded) with enabled key labels that carry key material (mirrors the routing projection); node tokens additionally see only their provider scope. rule_hash is computed hub-side from the same resolved adapter_rules that /api/vault/fetch returns, so a node can detect rule drift. agent_models are on-demand route templates: enabled routes only, filtered by the caller's model scope, and every candidate must reference a provider that survived into this manifest's providers section (dead candidates culled, a route with none left is dropped). Candidates carry key labels (key_label) and the per-candidate max_concurrency cap, not key material."
+      "semantics": "Hub metadata only. A route candidate is listed only if enabled and backed by an enabled in-scope provider and a usable Key. If a pinned label is unavailable, keep the candidate only when the route allows other Keys on the same provider. Routes without usable candidates are omitted. The independent provider list and existing provider-fetch behavior remain available."
+    },
+    "vault_route_import": {
+      "method": "POST",
+      "path": "/api/admin/routes/import",
+      "auth": "ADMIN_PASSWORD",
+      "roles": ["full"],
+      "request": { "template": "Hub template name", "name": "optional local route name" },
+      "response": { "ok": true, "name": "local route name", "_version": "integer" },
+      "errors": { "400": "invalid_request | hub_not_configured", "404": "template_unavailable", "409": "route_exists | version_conflict | source_unavailable (includes provider and key_label)", "500": "save_failed", "502": "hub_manifest_failed | hub_provider_failed", "503": "config_unavailable" },
+      "semantics": "Reads the template from the configured Hub using the node Token, fetches missing eligible dependencies, and atomically saves a new local route without replacing existing routes, providers or Keys. Does not return credentials."
     },
     "vault_fetch": {
       "method": "POST",
@@ -473,8 +484,10 @@
           "preset_id": "string",
           "preset_version": "string (预设库该预设的 version；未绑定为空串。整体替换时写入节点的 ProviderConfig.preset_version)",
           "api_type": "string",
+          "protocols": "optional array of protocol declarations",
           "base_url": "string",
           "anthropic_base_url": "string",
+          "model_aliases": "optional map of requested model name to upstream name",
           "hide_client_name": "boolean",
           "adapter_rules": "object",
           "rule_hash": "string (same hub-computed hash the manifest publishes)",

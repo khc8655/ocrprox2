@@ -203,9 +203,17 @@ func labelSetDiff(prev, next []string) (added, removed int) {
 	return added, removed
 }
 
-// hubPresetVersions fetches the hub manifest and returns provider -> preset_version.
-// A connectivity/HTTP failure is returned so callers can put the reason into `note`.
-func (s *Server) hubPresetVersions(ctx context.Context, hubURL, nodeToken string) (map[string]string, error) {
+type vaultManifest struct {
+	OK        bool `json:"ok"`
+	Providers map[string]struct {
+		PresetVersion string   `json:"preset_version"`
+		Enabled       bool     `json:"enabled"`
+		Keys          []string `json:"keys"`
+	} `json:"providers"`
+	AgentModels map[string]*types.AgentModelRoute `json:"agent_models"`
+}
+
+func (s *Server) fetchHubVaultManifest(ctx context.Context, hubURL, nodeToken string) (*vaultManifest, error) {
 	target := strings.TrimRight(hubURL, "/") + "/api/vault/manifest"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -219,22 +227,20 @@ func (s *Server) hubPresetVersions(ctx context.Context, hubURL, nodeToken string
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("hub manifest returned HTTP %d", resp.StatusCode)
 	}
-	var parsed struct {
-		OK        bool `json:"ok"`
-		Providers map[string]struct {
-			PresetID      string `json:"preset_id"`
-			PresetVersion string `json:"preset_version"`
-		} `json:"providers"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
+	var parsed vaultManifest
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("hub manifest is not valid JSON: %w", err)
+	}
+	return &parsed, nil
+}
+
+func (s *Server) hubPresetVersions(ctx context.Context, hubURL, nodeToken string) (map[string]string, error) {
+	parsed, err := s.fetchHubVaultManifest(ctx, hubURL, nodeToken)
+	if err != nil {
+		return nil, err
 	}
 	versions := make(map[string]string, len(parsed.Providers))
 	for id, p := range parsed.Providers {
@@ -384,11 +390,14 @@ func (s *Server) handleProvidersPresetStatus(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// fetchHubProviderForSync asks the hub for one provider's full payload (rules + hub
-// keys). Mirrors handleVaultFetch's request shape but keeps failures per provider.
-func (s *Server) fetchHubProviderForSync(ctx context.Context, hubURL, nodeToken, providerID string) (*types.ProviderConfig, error) {
+// fetchHubProvider requests a provider and either all or a subset of its Hub Keys.
+func (s *Server) fetchHubProvider(ctx context.Context, hubURL, nodeToken, providerID string, keys ...string) (*types.ProviderConfig, error) {
 	target := strings.TrimRight(hubURL, "/") + "/api/vault/fetch"
-	payload, _ := json.Marshal(map[string]any{"provider": providerID})
+	bodyFields := map[string]any{"provider": providerID}
+	if len(keys) > 0 {
+		bodyFields["keys"] = keys
+	}
+	payload, _ := json.Marshal(bodyFields)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
@@ -647,7 +656,7 @@ func (s *Server) handleProvidersSync(w http.ResponseWriter, r *http.Request) {
 			// batch it receives, so batching would let one provider's failure fail the
 			// others. Contract C requires per-provider isolation ("供应商之间互不影响").
 			for _, id := range vaultIDs {
-				pc, fetchErr := s.fetchHubProviderForSync(r.Context(), hubURL, nodeToken, id)
+				pc, fetchErr := s.fetchHubProvider(r.Context(), hubURL, nodeToken, id)
 				if fetchErr != nil {
 					failed = append(failed, syncErrorRow{ID: id, Error: fetchErr.Error()})
 					continue

@@ -66,11 +66,8 @@ const displayedRuleFields = [
 const presetDisplay = presetCatalog.providers.map((preset) => {
   const rules = PRESET_MAP[preset.id]?.adapter_rules || {};
   const adapter_rules = Object.fromEntries(displayedRuleFields.filter((key) => rules[key]).map((key) => [key, rules[key]]));
-  return {
-    id: preset.id, name: preset.name, base_url: preset.base_url, anthropic_base_url: preset.anthropic_base_url,
-    protocol: preset.protocol, version: preset.version, updated_at: preset.updated_at,
-    update_notes: preset.update_notes, adapter_rules,
-  };
+  return [preset.id, preset.name, preset.base_url, preset.anthropic_base_url, preset.protocol,
+    preset.version, preset.updated_at, preset.update_notes, adapter_rules];
 });
 const presetDisplayJs = JSON.stringify(presetDisplay).replace(/</g, '\\u003c');
 const settingsSchema = JSON.parse(readFileSync(join(projectRoot, 'shared/config/settings.schema.json'), 'utf8'));

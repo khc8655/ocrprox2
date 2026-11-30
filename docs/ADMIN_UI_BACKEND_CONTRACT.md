@@ -607,6 +607,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
   "providers": {
     "minimax": {
       "name": "MiniMax",
+      "enabled": true,
       "preset_id": "minimax",
       "preset_version": "1.4.0",
       "base_url": "https://api.minimax.chat/v1",
@@ -633,8 +634,9 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 - `providers` 只收录 vault 供应商（`origin="local"` 物理阻断），`keys` 为启用且有 Key 材料（与运行时投影同口径）的**标签**数组；节点 Token 额外受 `scope.providers` 过滤。
 - `preset_id` / `preset_version` 与 `rule_hash` 同为中枢托管元数据：`preset_version` 是预设库里该预设的 `version`（未绑定为空串），节点拉取时记录到 `ProviderConfig.preset_version`，供 `GET /api/admin/providers/preset-status` 判断是否落后于中枢（见 §7.3.6）。
 - `rule_hash` 由中枢按解析后的 `adapter_rules` 内容实时计算（与 `/api/vault/fetch` 下发的同一哈希）：节点存储拉取时的哈希，清单哈希与之不一致即规则漂移，控制台出现「中枢规则已更新」提示。
-- `agent_models` 为**按需路由模板**：仅收录 `enabled` 的路由；按调用方模型 scope（节点 Token 的 `scope.models`，管理员视为 `["*"]`）过滤；候选必须引用在本清单 `providers` 段**存活**的供应商——已禁用或已死亡的候选被剔除，候选清零的路由整条丢弃。
+- `agent_models` 为按需路由模板，按节点 Token 的供应商和模型范围过滤。只有供应商与候选已启用且有可用 Key 时，候选才进入模板。指定 Key 不可用时须显式允许同供应商回退。没有有效候选的路由不下发。供应商清单包含 `enabled`，原有供应商拉取行为照常。
 - 候选携带 Key 标签（`key_label`）与单候选并发上限 `max_concurrency`（与运行时投影、节点 `RouteCandidate` 字段名一致），绝不携带明文 Key 材料。
+- 未单独指定策略的模板携带 Hub 的有效默认策略，导入后保留该策略。
 - full 节点支持 `POST`（`hub_url`/`node_token` 走请求体，token 不进 URL 日志）；`GET` + 查询串为兼容形态。
 
 #### 7.3.1.2 单供应商按需拉取 `POST /api/vault/fetch`
@@ -642,7 +644,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ```json
 { "provider": "minimax", "key_label": "hk-pool-01" }
 ```
-- **Response (`200 OK`)**：`provider_config` 携带中枢托管字段（`name`/`preset_id`/`preset_version`/`api_type`/`base_url`/`anthropic_base_url`/`hide_client_name`/`adapter_rules`/`rule_hash`）与 `keys`（标签→Key材料 映射；hub 本体返回明文供中枢控制台管理，full 节点自动导入并在回显前掩码）；`imported_keys` 为本次落地的 vault Key 标签数组（full 节点附加）。**不下发 `enabled`**——供应商与 Key 的启停是节点本地运维开关。
+- **Response (`200 OK`)**：`provider_config` 携带中枢托管字段（`name`/`preset_id`/`preset_version`/`api_type`/`protocols`/`base_url`/`anthropic_base_url`/`model_aliases`/`hide_client_name`/`adapter_rules`/`rule_hash`）与 `keys`（标签→Key 材料映射，Full 节点入库并在回显前掩码）。`imported_keys` 为本次落地的 Vault Key 标签数组（Full 节点附加）。供应商与 Key 的启停由节点独立管理。
 - **`409 Conflict`（仅 full 节点）**：目标供应商本地已存在且 `origin=local`（或历史空 origin）—— 本地新建的供应商不可再从中枢拉取，须先删除/改名：
 ```json
 { "ok": false, "error": "provider_exists_local", "provider": "minimax" }
@@ -650,6 +652,12 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 该冲突在导入时于配置锁内复核（合并前快照与落地之间同 ID 被并发改为本地供应商也会失败，不会把 vault Key 静默并入本地供应商）。
 - **替换语义**：整体拉取（不带 `key_label`/`keys`）时，full 节点对已存在的 vault 供应商**整体替换中枢托管字段**（`name`/`base_url`/`anthropic_base_url`/`adapter_rules`/`preset_id`/`preset_version`/`api_type`/`hide_client_name`/`rule_hash`）与 vault Key 列表——本地删过的 Key 重新拉取即恢复，中枢删掉的 Key 本地随之消失；本地仍存在的 Key 保留其启用开关。**本地 Key（`origin="local"`）与它们的启用开关原样保留**（约定 C：本地 Key 与中枢 Key 共存于同一供应商，见 §7.3.7）。按 Key 标签补拉则为增量合并，不影响其它 vault Key，也不改动已存 Key 的启用开关。`origin="local"`（及历史空 origin）的供应商与本地 Key 永不被覆盖。
 - **其它错误**：`400 invalid_json` / `400 provider_required` / `400 vault hub url not configured`、`403 provider_out_of_node_scope`（hub、节点越权）、`404 provider_not_found_or_local`（hub）、`502`（中枢不可达，或 200 响应体非 JSON 对象——该形态绝不原样回显给管理端）。
+
+#### 7.3.1.3 Full 导入路由 `POST /api/admin/routes/import`
+
+请求为 `{"template":"hub-name","name":"local-name"}`，`name` 省略时沿用模板名。Full 使用已配置的中枢与节点 Token 重新读取模板，按需获取缺失供应商或 Key，再原子保存为可编辑的本地路由。预览清单须包含供应商启用状态。导入保留候选顺序、策略、路由选项和 Key 回退，不更改已有供应商字段或已有 Key 的启停。模板改名时，未显式指定的上游模型仍按原名称及供应商模型别名解析。
+
+成功返回 `{"ok":true,"name":"local-name","_version":138}`。本地已有同名模型、路由或固定通道返回 `409 route_exists`，并发改变配置返回 `409 version_conflict`。模板不可用或依赖无法满足返回错误，Full 本地配置整笔不写入。该端点仅 Full 管理员可用，响应不包含凭据。
 
 ### 7.3.2 `GET /healthz`（Hub）版本可观测
 - 返回 `version` / `semver` / `release_date`，用于判断线上 Hub 部署是否落后于仓库/节点版本。

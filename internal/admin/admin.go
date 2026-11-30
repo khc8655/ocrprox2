@@ -241,6 +241,7 @@ func (s *Server) RegisterRoutes(r any) {
 	register("GET /api/vault/manifest", s.handleVaultManifest)
 	register("POST /api/vault/manifest", s.handleVaultManifest)
 	register("POST /api/vault/fetch", s.handleVaultFetch)
+	register("POST /api/admin/routes/import", s.handleVaultRouteImport)
 	register("GET /api/admin/providers/preset-status", s.handleProvidersPresetStatus)
 	register("POST /api/admin/providers/sync", s.handleProvidersSync)
 	register("POST /api/admin/oauth/start", s.handleOAuthStart)

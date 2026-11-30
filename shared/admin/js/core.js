@@ -1038,6 +1038,7 @@
       disabled = false,
       ariaLabel = '',
       searchable = false,
+      searchPlaceholder = '搜索预设',
       onChange = null,
     } = opts;
 
@@ -1071,7 +1072,7 @@
     if (query) {
       query.className = 'input pillsel-search';
       query.type = 'search';
-      query.placeholder = '搜索预设';
+      query.placeholder = searchPlaceholder;
       query.setAttribute('aria-label', query.placeholder);
       query.addEventListener('input', buildMenuItems);
     }

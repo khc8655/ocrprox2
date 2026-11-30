@@ -217,6 +217,8 @@
           <span class="view-count" id="modelsCount"></span>
         </div>
         <div class="view-actions">
+          <button class="btn" id="btnImportHubRoute" type="button" hidden>从 Hub 导入</button>
+          <button class="btn" id="btnNewRoute" type="button" hidden>新建路由</button>
           <button class="btn btn--primary" id="btnAddModel">添加模型</button>
         </div>
       </div>
@@ -229,6 +231,29 @@
       </div>
 
       <div id="modelsList"></div>
+
+      <div class="dialog hidden" id="hubRouteDialog" role="dialog" aria-modal="true" aria-labelledby="hubRouteTitle" hidden>
+        <div class="dialog-panel dialog-panel--wide">
+          <div class="dialog-head">
+            <h2 class="dialog-title" id="hubRouteTitle">从 Hub 导入路由</h2>
+            <button class="dialog-close" id="btnCloseHubRoute" type="button" aria-label="关闭">✕</button>
+          </div>
+          <div class="dialog-scroll">
+            <p class="text-muted text-sm" id="hubRouteMessage" role="status"></p>
+            <div class="form-2col dialog-fields" id="hubRouteFields" hidden>
+              <label>Hub 模板</label><div id="hubRoutePicker"></div>
+              <label for="hubRouteName">对外模型名</label><div><input class="input" id="hubRouteName" aria-describedby="hubRouteMessage" autocomplete="off"></div>
+              <div class="col-full" id="hubRoutePreview"></div>
+            </div>
+          </div>
+          <div class="dialog-foot">
+            <div class="dialog-foot-right">
+              <button class="btn btn--ghost" id="btnCancelHubRoute" type="button">取消</button>
+              <button class="btn btn--primary" id="btnSaveHubRoute" type="button" disabled>导入</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- 添加模型弹框（宽弹框，一个窗口不分步） -->
       <div class="dialog hidden" id="addModelDialog" hidden>

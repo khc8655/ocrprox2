@@ -426,6 +426,10 @@ func (s *LocalSource) PersistKeyTestState(providerID, keyID, keyLabel, checkedSe
 // api_type/rule_hash move only when the payload actually carries them (older hubs omit
 // both, so a re-fetch must not wipe them to "").
 func (s *LocalSource) MergeVaultConfig(vaultProviders map[string]*types.ProviderConfig, replace bool) (*types.RuntimeSnapshot, error) {
+	return s.mergeVaultConfig(vaultProviders, replace, nil)
+}
+
+func (s *LocalSource) mergeVaultConfig(vaultProviders map[string]*types.ProviderConfig, replace bool, route *vaultRouteImport) (*types.RuntimeSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -433,6 +437,11 @@ func (s *LocalSource) MergeVaultConfig(vaultProviders map[string]*types.Provider
 	var currentCfg *types.ProxyConfig
 	if currentSnap != nil {
 		currentCfg = currentSnap.Config
+	}
+	if route != nil {
+		if err := route.checkConflict(currentCfg); err != nil {
+			return nil, err
+		}
 	}
 
 	var clonedCfg types.ProxyConfig
@@ -500,6 +509,10 @@ func (s *LocalSource) MergeVaultConfig(vaultProviders map[string]*types.Provider
 		// instead of silently merging vault keys into a local provider.
 		if existingP.Origin != "vault" {
 			return nil, &LocalProviderConflictError{Provider: vpID}
+		}
+		if route != nil {
+			addMissingVaultKeys(existingP, incomingKeys)
+			continue
 		}
 		if replace {
 			// Origin is vault + on-demand re-fetch: hub-managed fields and the vault key
@@ -579,6 +592,11 @@ func (s *LocalSource) MergeVaultConfig(vaultProviders map[string]*types.Provider
 		}
 	}
 
+	if route != nil {
+		if err := route.apply(&clonedCfg); err != nil {
+			return nil, err
+		}
+	}
 	return s.saveConfigLocked(&clonedCfg, true)
 }
 

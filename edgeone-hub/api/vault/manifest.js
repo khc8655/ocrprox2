@@ -68,6 +68,7 @@ export async function handleVaultManifestRequest(request, env, kv) {
 
     manifest[pId] = {
       name: pData.name || pId,
+      enabled: Boolean(pData.enabled),
       preset_id: pData.preset_id || '',
       ...(presetVersion ? { preset_version: presetVersion } : {}),
       base_url: pData.base_url || '',
@@ -92,7 +93,11 @@ export async function handleVaultManifestRequest(request, env, kv) {
     if (!allowAllModels && !scopeModels.includes(mName)) continue;
 
     const candidates = (mRoute.candidates || [])
-      .filter((c) => c && c.enabled && Boolean(manifest[c.provider]))
+      .filter((c) => {
+        if (!c?.enabled || !Object.hasOwn(manifest, c.provider)) return false;
+        const provider = manifest[c.provider];
+        return provider.enabled && (!c.key_label || mRoute.allow_key_fallback || provider.keys.includes(c.key_label));
+      })
       .map((c) => ({
         provider: c.provider,
         key_label: c.key_label || '',
@@ -102,12 +107,13 @@ export async function handleVaultManifestRequest(request, env, kv) {
         // Same field name as the runtime projection passthrough and the node's
         // RouteCandidate JSON tag, so template import keeps the per-candidate cap.
         max_concurrency: Number(c.max_concurrency) || 0,
+        ...(typeof c.reasoning_effort === 'string' && c.reasoning_effort ? { reasoning_effort: c.reasoning_effort } : {}),
       }));
 
     if (candidates.length === 0) continue;
 
     agentModels[mName] = {
-      routing_strategy: mRoute.routing_strategy || '',
+      routing_strategy: mRoute.routing_strategy || config.settings?.agent_routing_strategy || 'sticky_failover',
       active_key: mRoute.active_key || '',
       no_reasoning: Boolean(mRoute.no_reasoning),
       force_non_stream: Boolean(mRoute.force_non_stream),

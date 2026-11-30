@@ -109,6 +109,7 @@
   }
 
   function hasDispatchChoice(route) {
+    if (edDlg.creating && route === edDlg.draft) return true;
     const candidates = route.candidates || [];
     if (candidates.length > 1) return true;
     const source = candidates[0];
@@ -1193,7 +1194,7 @@
     if (isEdDirty()) {
       const ok = await confirmDialog({
         title: '放弃修改？',
-        message: `${edDlg.orig} 的修改还没有保存，放弃后这些改动会丢失。`,
+        message: edDlg.creating ? '这条新路由尚未保存。' : `${edDlg.orig} 的修改还没有保存，放弃后这些改动会丢失。`,
         danger: true,
         confirmText: '放弃修改',
       });
@@ -1204,11 +1205,11 @@
 
   function drawEdHeader() {
     const t = $('me_title');
-    if (t) t.title = t.textContent = edDlg.orig;
+    if (t) t.title = t.textContent = edDlg.creating ? '新建路由' : edDlg.orig;
     const st = routeStatusOf(edDlg.draft);
     const stEl = $('me_status');
     if (stEl) {
-      stEl.hidden = false;
+      stEl.hidden = Boolean(edDlg.creating);
       stEl.innerHTML = `<span class="dot dot--${st.dot}" aria-hidden="true"></span><span>${eh(st.word)}</span>`;
     }
     $('me_protocols').innerHTML = isHubMode() ? '' : modelProtocolStatus(modelProtocols(edDlg.draft));
@@ -1217,16 +1218,30 @@
     const origin = isHubMode() ? '中枢配置' : '本地配置';
     $('me_route_meta').textContent = multi ? `路由 · ${draft.candidates.length} 个来源 · ${origin}` : '';
     $('btnDelModel').textContent = multi ? '删除路由' : '删除模型';
+    toggle('btnDelModel', !edDlg.creating);
+    $('btnSaveEditModel').textContent = edDlg.creating ? '创建路由' : '保存';
+    syncRouteSave();
     const canChoose = hasDispatchChoice(draft);
     toggle('ed_route_label', canChoose);
     toggle('ed_route_strategies', canChoose);
     toggle('ed_route_options', canChoose && Boolean(routePurpose(routeStrategy(draft))));
   }
 
+  function syncRouteSave() {
+    const enoughSources = edDlg.draft.candidates.filter((source) => source.enabled !== false).length >= 2;
+    $('btnSaveEditModel').disabled = Boolean(edDlg.testing || edDlg.saving ||
+      (edDlg.creating && (!enoughSources || !$('ed_m_name').value.trim())));
+  }
+
   function syncRouteConcurrency() {
     const note = $('me_route_hint');
     if (!note) return;
     const draft = edDlg.draft;
+    const enabled = draft.candidates.filter((candidate) => candidate.enabled !== false);
+    if (edDlg.creating && enabled.length < 2) {
+      note.textContent = '至少添加两个启用的来源';
+      return;
+    }
     const strategy = routeStrategy(draft);
     if (!hasDispatchChoice(draft) || !routePurpose(strategy)) {
       note.textContent = '';
@@ -1237,7 +1252,6 @@
         : draft.candidates.length === 1 ? '顺序以供应商的 Key 池为准' : '拖动调整顺序';
       return;
     }
-    const enabled = draft.candidates.filter((candidate) => candidate.enabled !== false);
     const total = enabled.reduce((sum, candidate) => sum + (Number(candidate.max_concurrency) || 0), 0);
     const hasUnlimited = enabled.some((candidate) => !(Number(candidate.max_concurrency) > 0));
     const capacity = hasUnlimited ? total ? `${total} + 不限` : '不限' : total;
@@ -1507,6 +1521,7 @@
       }
     } finally {
       edDlg.testing = false;
+      syncRouteSave();
     }
   }
 
@@ -1555,7 +1570,7 @@
       edDlg.testing = false;
       btn.disabled = false;
       btn.textContent = label;
-      if (saveBtn) saveBtn.disabled = false;
+      syncRouteSave();
     }
   }
 
@@ -1565,7 +1580,7 @@
     const draft = edDlg.draft;
     box.innerHTML = `
       <label for="ed_m_name">对外模型名</label>
-      <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="留空则用第一个来源的上游模型 ID"></div>
+      <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="${edDlg.creating ? '填写对外模型名' : '留空则用第一个来源的上游模型 ID'}"></div>
       <label id="ed_route_label" hidden>路由策略</label>
       <div id="ed_route_strategies" hidden>
         <div class="route-strategies" role="group" aria-labelledby="ed_route_label">
@@ -1620,18 +1635,21 @@
     edDlg.reasoningControl = $('ed_m_noreas_control');
     renderEditRouteStrategy();
     wireEdCandBody($('me_cand_body'));
-    $('ed_m_name').addEventListener('input', syncRouteConcurrency);
+    $('ed_m_name').addEventListener('input', () => {
+      syncRouteConcurrency();
+      syncRouteSave();
+    });
     clk($('me_add_src'), () => openEdAddSourcePanel());
     clk($('me_test_all'), () => testAllEdCandidates());
   }
 
-  function openModelEditDialog(mName) {
-    const m = state.config?.agent_models?.[mName];
+  function openModelEditDialog(mName, creating = false) {
+    const m = creating ? { enabled: true, origin: 'local', candidates: [] } : state.config?.agent_models?.[mName];
     if (!m) return;
     // 草稿是深拷贝：取消 / 放弃不碰 state.config，保存时才整体落回去。
     const clone = JSON.parse(JSON.stringify(m));
     clone.candidates = Array.isArray(clone.candidates) ? clone.candidates : [];
-    edDlg = { orig: mName, draft: clone, snapshot: '' };
+    edDlg = { orig: mName, draft: clone, snapshot: '', creating };
     resetTestOut('me_test_out');
     buildEditForm();
     edDlg.snapshot = JSON.stringify({ name: mName, draft: edDlg.draft });
@@ -1760,6 +1778,26 @@
       timeout.reportValidity();
       return;
     }
+    if (edDlg.creating) {
+      syncRouteSave();
+      if ($('btnSaveEditModel').disabled) return;
+      if (typedName === '__proto__') return toast('请换一个对外模型名', 'warn');
+      if (routeNameTaken(typedName)) return toast('已存在同名模型或路由，请换个名称', 'warn');
+      normCands(draft.candidates);
+      const current = state.config;
+      const next = { ...current, agent_models: { ...current?.agent_models, [typedName]: draft } };
+      state.config = next;
+      edDlg.saving = true;
+      syncRouteSave();
+      const ok = await persistConfig('已创建路由');
+      edDlg.saving = false;
+      syncRouteSave();
+      if (ok) {
+        closeDialog('modelEditDialog');
+        flashModelRow(typedName);
+      } else if (state.config === next) state.config = current;
+      return;
+    }
 
     state.config = state.config || { providers: {}, agent_models: {} };
     state.config.agent_models = state.config.agent_models || {};
@@ -1849,7 +1887,112 @@
 
   // ============ 页面接线 ============
 
+  let hubRouteBusy = false;
+  let hubRouteLoad = 0;
+  let pickedHubRoute = '';
+
+  function routeNameTaken(name) {
+    return Object.hasOwn(state.config?.agent_models || {}, name) || Boolean(state.config?.kb_models?.[name]?.length);
+  }
+
+  function syncHubRouteSave(message = '') {
+    const input = $('hubRouteName');
+    const name = input.value.trim();
+    const conflict = name && routeNameTaken(name);
+    input.disabled = hubRouteBusy;
+    input.setAttribute('aria-invalid', String(Boolean(conflict)));
+    const picker = $('hubRoutePicker').querySelector('button.pillsel');
+    if (picker) picker.disabled = hubRouteBusy;
+    $('hubRouteMessage').textContent = message || (conflict ? '本地已有同名配置，请换个名称。' : '');
+    $('btnSaveHubRoute').disabled = Boolean(hubRouteBusy || !pickedHubRoute || !name || conflict);
+  }
+
+  async function openHubRouteDialog() {
+    const request = ++hubRouteLoad;
+    pickedHubRoute = '';
+    $('hubRouteName').value = '';
+    $('hubRoutePicker').replaceChildren();
+    $('hubRoutePreview').replaceChildren();
+    toggle('hubRouteFields', false);
+    syncHubRouteSave('正在读取 Hub 路由模板…');
+    openDialog('hubRouteDialog', { focus: 'btnCloseHubRoute' });
+    const manifest = await loadVaultManifest({ force: true });
+    if (request !== hubRouteLoad || $('hubRouteDialog').hidden) return;
+    if (!manifest) return syncHubRouteSave('无法读取 Hub。请检查设置中的中枢连接。');
+    const templates = Object.entries(manifest.agent_models || {});
+    if (!templates.length) return syncHubRouteSave('当前节点范围内暂无可用路由模板。');
+    const eligible = templates.filter(([, route]) => route?.candidates?.length &&
+      route.candidates.every((source) => manifest.providers[source?.provider]?.enabled === true));
+    if (!eligible.length) return syncHubRouteSave('Hub 暂未提供可用的供应商状态，请检查 Hub 版本。');
+    const routes = new Map(eligible);
+    const picker = makePillSelect({
+      ariaLabel: 'Hub 模板', placeholder: '选择路由模板', searchable: true, searchPlaceholder: '搜索路由模板',
+      options: [...routes.keys()].sort().map((value) => ({ value, label: value })),
+      onChange(name) {
+        pickedHubRoute = name;
+        $('hubRouteName').value = name;
+        const route = routes.get(name);
+        const preview = $('hubRoutePreview');
+        const sources = ce('div');
+        sources.className = 'gcard';
+        for (const source of route.candidates) {
+          sources.append(listRow({ title: eh(source.target_model || name), sub: eh(
+            [manifest.providers[source.provider]?.name || source.provider, source.key_label || '任一可用 Key'].join(' · ')) }));
+        }
+        const caption = ce('p');
+        caption.className = 'text-xs text-muted';
+        caption.textContent = `${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'} · ${route.candidates.length} 个来源`;
+        preview.replaceChildren(caption, sources);
+        syncHubRouteSave();
+      },
+    });
+    $('hubRoutePicker').replaceChildren(picker.el);
+    toggle('hubRouteFields', true);
+    syncHubRouteSave();
+  }
+
+  async function saveHubRoute() {
+    if ($('btnSaveHubRoute').disabled) return;
+    hubRouteBusy = true;
+    syncHubRouteSave('正在导入路由并检查来源…');
+    let message = '';
+    try {
+      const result = await window.HOST.importVaultRoute(pickedHubRoute, $('hubRouteName').value.trim());
+      if (result?.ok) {
+        closeDialog('hubRouteDialog');
+        await loadData();
+        toast('已从 Hub 导入路由', 'ok');
+        flashModelRow(result.name);
+      } else {
+        message = ({
+          route_exists: '本地已有同名配置，请换个名称。',
+          version_conflict: '本地配置刚刚更新，请重试。',
+          template_unavailable: '模板已不可用，请关闭后重新读取。',
+          source_unavailable: `来源不可用：${[result.provider, result.key_label].filter(Boolean).join(' / ')}`,
+        })[result?.error] || '导入失败，请检查 Hub 连接后重试。';
+        if (result?.error === 'route_exists' || result?.error === 'version_conflict') await loadData();
+      }
+    } catch (_) {
+      message = '导入失败，请检查 Hub 连接后重试。';
+    } finally {
+      hubRouteBusy = false;
+      syncHubRouteSave(message);
+    }
+  }
+
   function setupModelsPage() {
+    if (!isHubMode()) {
+      toggle('btnNewRoute', true);
+      toggle('btnImportHubRoute', true);
+      clk($('btnNewRoute'), () => openModelEditDialog('', true));
+      clk($('btnImportHubRoute'), openHubRouteDialog);
+      const closeImport = () => { if (!hubRouteBusy) closeDialog('hubRouteDialog'); };
+      registerDialog('hubRouteDialog', closeImport);
+      clk($('btnCloseHubRoute'), closeImport);
+      clk($('btnCancelHubRoute'), closeImport);
+      clk($('btnSaveHubRoute'), saveHubRoute);
+      $('hubRouteName').addEventListener('input', () => syncHubRouteSave());
+    }
     // 有副作用的弹框统一注册关闭动作：Esc / 遮罩 / ✕ 都走同一入口，
     // 有改动先确认。
     registerDialog('addModelDialog', () => requestCloseAddDialog());

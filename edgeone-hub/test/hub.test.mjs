@@ -2229,6 +2229,26 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
       }
     }
   });
+
+  test('templates follow provider activation, Key eligibility, and Hub defaults', async () => {
+    const kv = new MockKV();
+    const candidate = (provider, key_label) => ({ provider, key_label, enabled: true, reasoning_effort: 'low' });
+    const config = vaultConfig({
+      'zz-disabled': { enabled: true, candidates: [candidate('prov_beta', 'beta-k1')] },
+      'zz-missing': { enabled: true, candidates: [candidate('prov_alpha', 'alpha-deleted')] },
+      'zz-fallback': { enabled: true, allow_key_fallback: true, candidates: [candidate('prov_alpha', 'alpha-deleted')] },
+    });
+    config.settings = { agent_routing_strategy: 'batch' };
+    config.providers.prov_beta.enabled = false;
+    await handleConfigRequest(makeAdminReq('POST', '/api/config', config), TEST_ENV, kv);
+    const manifest = await (await handleVaultManifestRequest(makeAdminReq('GET', '/api/vault/manifest'), TEST_ENV, kv)).json();
+    const projection = projectConfigForNode({ role: 'lite' }, config);
+    assert.deepEqual(Object.keys(manifest.agent_models), Object.keys(projection.agent_models));
+    assert.deepEqual(Object.keys(manifest.agent_models), ['zz-fallback']);
+    assert.equal(manifest.providers.prov_beta.enabled, false, 'provider list still exposes disabled suppliers');
+    assert.equal(manifest.agent_models['zz-fallback'].routing_strategy, 'batch');
+    assert.equal(manifest.agent_models['zz-fallback'].candidates[0].reasoning_effort, 'low');
+  });
 });
 
 // ---------------------------------------------------------------------------
