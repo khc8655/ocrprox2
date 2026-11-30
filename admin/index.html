@@ -84,6 +84,7 @@ systemUpdate: true,
 };
 const SESSION_MARKER = '__cookie_session__';
 let memoryToken = ''; // fallback when storage is blocked (private browsing)
+let authEpoch = 0;
 function isMaskedVaultToken(val) {
 if (!val || typeof val !== 'string') return false;
 return val.includes('●') || val.includes('•') || val.includes('***') || val.includes('...');
@@ -170,15 +171,15 @@ return memoryToken;
 }
 },
 setToken(token) {
+authEpoch++;
+memoryToken = token || '';
 try {
 if (token) {
 sessionStorage.setItem('llmproxy_admin_token', token);
 } else {
 sessionStorage.removeItem('llmproxy_admin_token');
 }
-} catch (_) {
-memoryToken = token || '';
-}
+} catch (_) {}
 try {
 localStorage.removeItem('llmproxy_admin_token');
 } catch (_) {}
@@ -241,7 +242,6 @@ return { ok: false, error: errMsg };
 return { ok: false, error: err.message || '网络连接失败' };
 }
 }
-HOST.setToken(password);
 try {
 const testRes = await fetch('/api/config', {
 credentials: 'same-origin',
@@ -262,6 +262,8 @@ if (body && body.error) errMsg = body.error;
 HOST.setToken('');
 return { ok: false, error: errMsg };
 }
+if (!testRes.ok) return { ok: false, error: `登录失败（HTTP ${testRes.status}）` };
+HOST.setToken(password);
 HOST.hideLogin();
 return { ok: true };
 } catch (err) {
@@ -270,6 +272,7 @@ return { ok: false, error: err.message || '网络连接失败' };
 },
 async request(path, options = {}) {
 const { allowUpstream401 = false, ...reqOpts } = options || {};
+const requestEpoch = authEpoch;
 const headers = {
 'content-type': 'application/json',
 ...(reqOpts.headers || {}),
@@ -300,10 +303,10 @@ let isUpstream = false;
 if (allowUpstream401) {
 try {
 const b = await res.clone().json();
-isUpstream = Boolean(b && b.error !== 'unauthorized' && b.status === 401);
+isUpstream = typeof b?.error === 'string' && b.error !== 'unauthorized';
 } catch (_) {}
 }
-if (!isUpstream) {
+if (!isUpstream && requestEpoch === authEpoch) {
 HOST.setToken('');
 HOST.showLogin();
 }
@@ -657,12 +660,12 @@ return { ok: res.ok, status: res.status };
 }
 },
 async logout() {
+HOST.setToken('');
 if (hostKind === 'full') {
 try {
 await fetch('/api/admin/auth/logout', { method: 'POST', credentials: 'same-origin' });
 } catch (_) {}
 }
-HOST.setToken('');
 },
 async getSystemVersion() {
 const res = await HOST.request('/api/admin/system/version');
@@ -1771,11 +1774,11 @@ setupToolbars();
 mountSettingRows();
 setupConfigBackup();
 setupSettingsChrome();
-if (window.HOST.getToken()) {
-await loadData();
-}
+if (window.HOST.getToken()) await loadData();
 startLanesPolling();
 startNodesPolling();
+if (window.HOST.kind === 'full') setInterval(refreshModelsConfig, 15000);
+document.addEventListener('visibilitychange', refreshModelsConfig);
 }
 function readUrlAdminCredential() {
 try {
@@ -1806,8 +1809,10 @@ if (badge) {
 badge.textContent = window.HOST.kind === 'hub' ? 'Hub' : 'Full';
 }
 if (loginForm) {
+const submit = loginForm.querySelector('[type="submit"]');
 loginForm.addEventListener('submit', async (e) => {
 e.preventDefault();
+if (submit.disabled) return;
 const pwd = (pwdInput?.value || '').trim();
 if (!pwd) {
 if (errEl) {
@@ -1817,7 +1822,8 @@ errEl.classList.remove('hidden');
 }
 return;
 }
-const res = await window.HOST.login(pwd);
+submit.disabled = true;
+const res = await window.HOST.login(pwd).finally(() => { submit.disabled = false; });
 if (res.ok) {
 toast('登录成功', 'ok');
 if (errEl) {
@@ -2111,7 +2117,7 @@ clk($('btnShowMoreErrors'), () => {
 const after = overviewErrorLimit;
 overviewErrorLimit += errorPageSize;
 renderRecentRequests();
-q('#recentReqList tbody')?.rows[after]?.querySelector('button')?.focus();
+$('recentReqList')?.querySelector('tbody')?.rows[after]?.querySelector('button')?.focus();
 });
 for (const id of ['btnCloseRequestError', 'btnDoneRequestError']) {
 clk($(id), () => closeDialogById('requestErrorDialog'));
@@ -2748,16 +2754,6 @@ state.activeEditorKey = null;
 renderProvidersList();
 await loadVaultManifest({ force: true });
 if (($('newProvSource')?.value || '') === 'vault') renderVaultProviderPicks();
-});
-clk($('btnAddModel'), () => {
-if (state.creatingModel) {
-closeCreateEditor('models');
-return;
-}
-closeOtherCreateEditors('models');
-state.creatingModel = true;
-state.activeEditorKey = null;
-renderModelsList();
 });
 clk($('btnCloseProviderDialog'), () => { requestCloseProviderDialog(); });
 registerDialog('providerDialog', () => { requestCloseProviderDialog(); });
@@ -3819,7 +3815,10 @@ loadNodesData();
 if (tab === 'access') {
 renderAccessView();
 }
-if (tab === 'models' && window.HOST.capabilities.usageAndTraces) refreshModelActivity();
+if (tab === 'models') {
+if (window.HOST.capabilities.usageAndTraces) refreshModelActivity();
+refreshModelsConfig();
+}
 if (tab === 'settings' && !isHubMode() && window.HOST.getToken()) refreshCooldowns();
 if (tab === 'providers' && window.HOST.getToken()) refreshProviderUsage();
 if (tab === 'providers' && !isHubMode() && window.HOST.capabilities.vaultClient) {
@@ -3831,17 +3830,40 @@ renderVaultProviderPicks();
 });
 }
 }
-async function loadData() {
-try {
-const cfgResp = await window.HOST.getConfig();
-if (cfgResp && (cfgResp.ok || cfgResp.providers || cfgResp._version !== undefined)) {
-state.config = cfgResp;
-const verEl = $('configVersionDisplay');
-if (verEl) verEl.textContent = `配置 v${cfgResp._version || 1}`;
+function displayConfig(cfg) {
+state.config = cfg;
+$('configVersionDisplay').textContent = `配置 v${cfg._version || 1}`;
 renderProvidersList();
 renderModelsList();
 renderSettingsView();
 }
+let refreshingModelsConfig = false;
+function canRefreshModelsConfig() {
+return state.activeTab === 'models' && !document.hidden && window.HOST.getToken() &&
+!document.querySelector('.dialog:not([hidden])') && !settingsDirtyCount();
+}
+async function refreshModelsConfig() {
+const current = state.config;
+if (!current || refreshingModelsConfig || !canRefreshModelsConfig()) return;
+refreshingModelsConfig = true;
+try {
+if (!isHubMode()) {
+const health = await fetch('/healthz', { cache: 'no-store' });
+if (!health.ok || (await health.json()).config_version === current._version) return;
+}
+if (state.config !== current || !canRefreshModelsConfig()) return;
+const cfg = await window.HOST.getConfig();
+if (cfg?._version !== undefined && cfg._version !== current._version &&
+state.config === current && canRefreshModelsConfig()) displayConfig(cfg);
+} catch (_) {
+} finally {
+refreshingModelsConfig = false;
+}
+}
+async function loadData() {
+try {
+const cfg = await window.HOST.getConfig();
+if (cfg && (cfg.ok || cfg.providers || cfg._version !== undefined)) displayConfig(cfg);
 if (window.HOST.capabilities.nodeManager) {
 await loadNodesData();
 }
@@ -4791,8 +4813,8 @@ const h = n > 0 ? n : defHours;
 return Math.max(1, Math.round(h * 3600));
 }
 function scopeToDraft(list) {
-const arr = Array.isArray(list) ? list.filter(Boolean) : [];
-if (!arr.length || arr.includes('*')) return { all: true, items: [] };
+const arr = Array.isArray(list) ? list.filter(Boolean) : ['*'];
+if (arr.includes('*')) return { all: true, items: [] };
 return { all: false, items: arr.slice() };
 }
 function initNodeScopeDraft(node, mode) {
@@ -4822,11 +4844,11 @@ host.appendChild(buildChip({
 label: '全部',
 on: allOn,
 title: `允许全部${isProv ? '供应商' : '模型'}（* 全量下发）`,
-onClick: (next) => {
-if (isProv) nodeScopeDraft.provAll = next;
-else nodeScopeDraft.modelAll = next;
+onClick: () => {
+if (isProv) nodeScopeDraft.provAll = true;
+else nodeScopeDraft.modelAll = true;
 mountNodeScopeChips(hostId, kind);
-markNodeDialogDirty();
+if (!allOn) markNodeDialogDirty();
 },
 }));
 const options = isProv ? templateScopeOptions().providers : templateScopeOptions().models;
@@ -5117,6 +5139,16 @@ const scope = {
 providers: collectNodeScope('providers'),
 models: collectNodeScope('models'),
 };
+const node = currentNodeFromDialog();
+if (!isCreate && node) {
+const options = templateScopeOptions();
+for (const kind of ['providers', 'models']) {
+if (!scope[kind].includes('*')) {
+scope[kind] = [...new Set([...scope[kind], ...staleScopeEntries(node.scope?.[kind], options[kind])])];
+}
+}
+}
+if (!scope.providers.length || !scope.models.length) return toast('请为供应商和模型各选至少一项，或选择「全部」', 'warn');
 const leaseTtl = nodeHoursToSeconds($('nodeEditLease')?.value, 24);
 const graceTtl = nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true);
 if (isCreate) {
@@ -5141,16 +5173,6 @@ toast(scrubUiText(e.message), 'err');
 return;
 }
 const id = nodeDialogState.nodeId;
-const node = currentNodeFromDialog();
-const tmplOpts = templateScopeOptions();
-if (node) {
-if (!nodeScopeDraft.provAll) {
-scope.providers = [...new Set([...staleScopeEntries(node.scope?.providers, tmplOpts.providers), ...scope.providers])];
-}
-if (!nodeScopeDraft.modelAll) {
-scope.models = [...new Set([...staleScopeEntries(node.scope?.models, tmplOpts.models), ...scope.models])];
-}
-}
 try {
 const res = await window.HOST.patchNode(id, { name, role: nodeScopeDraft.role, lease_ttl: leaseTtl, grace_ttl: graceTtl, scope });
 if (res && res.ok) {
@@ -5600,10 +5622,8 @@ btn.textContent = old;
 if (saveBtn) saveBtn.disabled = saveBtnId === 'btnSaveAddModel' && amState.pickedModels.size === 0;
 }
 }
-async function probeUpstream(provId, noteEl) {
-const setNote = (t) => { if (noteEl) noteEl.textContent = t; };
+async function probeUpstream(provId) {
 const p = state.config?.providers?.[provId] || {};
-setNote('正在拉取上游模型…');
 try {
 const res = await window.HOST.probeModels({
 provider: provId,
@@ -5614,16 +5634,12 @@ const models = Array.isArray(res?.models) ? res.models : [];
 if (models.length > 0) {
 state.probedModelsByProvider[provId] = models;
 state.modelProbeTimes[provId] = Date.now();
-setNote('');
 return { ok: true, count: models.length };
 }
 const reason = res?.error ? scrubUiText(String(res.error)) : '上游没有返回任何模型';
-setNote(`拉取失败：${reason}。可用「手动填写」直接填模型 ID`);
 return { ok: false, reason };
 } catch (e) {
-const reason = scrubUiText(e?.message || String(e));
-setNote(`拉取失败：${reason}。可用「手动填写」直接填模型 ID`);
-return { ok: false, reason };
+return { ok: false, reason: scrubUiText(e?.message || String(e)) };
 }
 }
 function mountUsableProviderPill(slot, id, curVal, onChange) {
@@ -5786,11 +5802,11 @@ if (st.manualOpen) $(`${prefix}_manual_text`)?.focus();
 clk($(`${prefix}_manual_ok`), () => {
 const lines = String($(`${prefix}_manual_text`)?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
 if (!lines.length) return toast('请先填写至少一个模型 ID', 'warn');
-const existing = existingTargets(st.provId);
+const existing = hooks.existing?.();
 let added = 0;
 let skipped = 0;
 for (const m of lines) {
-if (existing.has(m)) { skipped++; continue; }
+if (existing?.has(m)) { skipped++; continue; }
 st.pickedModels.add(m);
 added++;
 }
@@ -5808,24 +5824,26 @@ const mo = cb.getAttribute('data-mo') || '';
 if (mo) togglePickerModel(st, mo, cb.checked, hooks);
 });
 }
-async function probePicker(st, noteId, draw, opts = {}) {
+async function probePicker(st, draw) {
 const provId = st.provId;
 if (!provId || st.probingFor === provId) return;
+const picked = st.pickedModels;
 st.probingFor = provId;
-if ('probeError' in st) st.probeError = '';
+st.probeError = '';
 draw();
-const r = await probeUpstream(provId, $(noteId));
-if (st.probingFor === provId) st.probingFor = '';
-if ('probeError' in st) st.probeError = r.ok ? '' : (r.reason || '拉取失败');
-if (opts.toast && r.ok) toast(`拉取到 ${r.count} 个上游模型`, 'ok');
-if (st.provId === provId) draw();
+const r = await probeUpstream(provId);
+if (st.pickedModels !== picked) return;
+st.probingFor = '';
+st.probeError = r.reason || '';
+if (st === amState && r.ok) toast(`拉取到 ${r.count} 个上游模型`, 'ok');
+draw();
 }
-function drawPickerModels(prefix, st, hooks, existing) {
+function drawPickerModels(prefix, st, hooks) {
 drawModelRows($(`${prefix}_models`), {
 provId: st.provId,
 filter: $(`${prefix}_filter`)?.value || '',
 picked: st.pickedModels,
-existing,
+existing: hooks.existing?.() || new Set(),
 onCap: hooks.onCap || null,
 onToggle: (mo, next) => togglePickerModel(st, mo, next, hooks),
 });
@@ -5841,25 +5859,16 @@ if (manualBox) {
 manualBox.hidden = !st.manualOpen;
 manualBox.classList.toggle('hidden', !st.manualOpen);
 }
-if ('probeError' in st) {
 const note = $(`${prefix}_probe_note`);
-if (note) {
-if (st.probingFor && st.probingFor === st.provId) {
-note.textContent = '正在拉取上游模型…';
-} else if (st.probeError) {
-note.textContent = st.probeError;
-} else {
+if (!note) return;
 const ts = state.modelProbeTimes[st.provId];
-const models = state.probedModelsByProvider[st.provId];
-note.textContent = ts && models?.length
-? `${fmtTime(ts)}拉取 · ${models.length} 个上游模型`
-: models ? '暂无上游模型，可重新拉取或手动填写' : '';
-}
+const n = state.probedModelsByProvider[st.provId]?.length;
+if (st.probingFor) note.textContent = '正在拉取上游模型…';
+else if (st.probeError) note.textContent = `拉取失败：${st.probeError}。可手动填写模型 ID`;
+else note.textContent = ts && n ? `${fmtTime(ts)}拉取 · ${n} 个上游模型` : '';
 note.title = note.textContent;
 }
-}
-}
-async function changePickerProv(st, nextId, hooks, noteId) {
+async function changePickerProv(st, nextId, hooks) {
 if (st.pickedModels.size > 0) {
 const ok = await confirmDialog({
 title: '更换供应商？',
@@ -5877,14 +5886,10 @@ resetPickerState(st);
 st.provId = nextId;
 if (hooks.afterChange) hooks.afterChange();
 if (nextId && !Object.hasOwn(state.probedModelsByProvider, nextId)) {
-await probePicker(st, noteId, hooks.draw, { toast: Boolean(optsToastOf(st)) });
+await probePicker(st, hooks.draw);
 } else {
 hooks.draw();
-if (hooks.afterDraw) hooks.afterDraw();
 }
-}
-function optsToastOf(st) {
-return st === amState;
 }
 function resetPickerState(st) {
 st.provId = '';
@@ -5893,7 +5898,7 @@ st.pickedKeys = [];
 st.pickedModels = new Set();
 st.manualOpen = false;
 st.probingFor = '';
-if ('probeError' in st) st.probeError = '';
+st.probeError = '';
 }
 let modelLastRequests = null;
 let modelActivityPending = false;
@@ -6015,7 +6020,8 @@ probeError: '',
 function amPickerHooks() {
 return {
 draw: drawAddModels,
-probe: () => probePicker(amState, 'am_probe_note', drawAddModels, { toast: true }),
+probe: () => probePicker(amState, drawAddModels),
+existing: () => existingTargets(amState.provId),
 onDirty: () => { amState.dirty = true; },
 onPicked: () => {
 drawAddNames();
@@ -6041,8 +6047,7 @@ return changePickerProv(amState, nextId, {
 provSlotId: 'am_prov_slot',
 draw: drawAddModels,
 afterChange: () => amProvChanged(),
-afterDraw: () => amProvChanged(),
-}, 'am_probe_note');
+});
 }
 function drawAddKeySection() {
 const explicit = !amState.anyKey;
@@ -6068,7 +6073,7 @@ $('am_key_help').textContent = multiple
 drawAddSummary();
 }
 function drawAddModels() {
-drawPickerModels('am', amState, amPickerHooks(), existingTargets(amState.provId));
+drawPickerModels('am', amState, amPickerHooks());
 }
 function addNameOf(model) {
 return String(amState.names[model] || '').trim() || String(model || '').trim();
@@ -6208,7 +6213,7 @@ resetTestOut('am_test_out');
 buildAddForm();
 openDialog('addModelDialog', { focus: amState.provId ? 'am_filter' : 'am_prov' });
 if (amState.provId && !Object.hasOwn(state.probedModelsByProvider, amState.provId)) {
-probePicker(amState, 'am_probe_note', drawAddModels);
+probePicker(amState, drawAddModels);
 }
 }
 async function requestCloseAddDialog() {
@@ -6329,13 +6334,12 @@ pickedKeys: [],
 pickedModels: new Set(),
 manualOpen: false,
 probingFor: '',
+probeError: '',
 };
 function edPickerHooks() {
 return {
 draw: drawEdAddModels,
-probe: () => probePicker(edAdd, 'me_ac_probe_note', drawEdAddModels),
-onDirty: () => {},
-onPicked: () => {},
+probe: () => probePicker(edAdd, drawEdAddModels),
 };
 }
 function edUpstreamOf(c) {
@@ -6762,14 +6766,14 @@ help.textContent = edAdd.anyKey
 }
 }
 function drawEdAddModels() {
-drawPickerModels('me_ac', edAdd, edPickerHooks(), existingTargets(edAdd.provId));
+drawPickerModels('me_ac', edAdd, edPickerHooks());
 }
 function onEdAddProvChange(nextId) {
 return changePickerProv(edAdd, nextId, {
 provSlotId: 'me_ac_prov_slot',
 draw: drawEdAddModels,
 afterChange: drawEdAddKeys,
-}, 'me_ac_probe_note');
+});
 }
 function buildEdAddSourcePanel() {
 const boxEl = $('me_add_box');
@@ -6785,9 +6789,6 @@ clk($('me_ac_cancel'), closeEdAddSourcePanel);
 clk($('me_ac_ok'), confirmEdAddSource);
 drawEdAddKeys();
 drawEdAddModels();
-if (edAdd.provId && !(state.probedModelsByProvider[edAdd.provId] || []).length) {
-probePicker(edAdd, 'me_ac_note', drawEdAddModels);
-}
 }
 function openEdAddSourcePanel() {
 resetPickerState(edAdd);
@@ -6799,6 +6800,7 @@ boxEl.classList.remove('hidden');
 buildEdAddSourcePanel();
 }
 function closeEdAddSourcePanel() {
+resetPickerState(edAdd);
 const boxEl = $('me_add_box');
 if (boxEl) {
 boxEl.hidden = true;
@@ -7055,14 +7057,7 @@ clk($('btnCloseEditModel'), () => requestCloseEditDialog());
 clk($('btnCancelEditModel'), () => requestCloseEditDialog());
 clk($('btnSaveEditModel'), () => saveEditModel());
 clk($('btnDelModel'), () => deleteEditModel());
-document.addEventListener('click', (ev) => {
-const btn = ev.target instanceof Element ? ev.target.closest('#btnAddModel') : null;
-if (!btn) return;
-ev.stopPropagation();
-state.creatingModel = false;
-state.activeEditorKey = null;
-openAddModelDialog();
-}, true);
+clk($('btnAddModel'), () => openAddModelDialog());
 document.addEventListener('keydown', (e) => {
 if (e.key !== 'Escape') return;
 const confirmDlg = $('confirmDialog');

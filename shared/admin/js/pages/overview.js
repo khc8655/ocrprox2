@@ -21,11 +21,11 @@
     // Only fetch data when a credential is already present. An unauthenticated
     // page load must not issue /api/* requests: every one of those is a 401 and
     // would otherwise burn the anti-bruteforce budget (5 hits = 10 min lockout).
-      if (window.HOST.getToken()) {
-        await loadData();
-      }
+    if (window.HOST.getToken()) await loadData();
     startLanesPolling();
     startNodesPolling();
+    if (window.HOST.kind === 'full') setInterval(refreshModelsConfig, 15000);
+    document.addEventListener('visibilitychange', refreshModelsConfig);
   }
 
   // --- URL direct-login helpers (?key= / ?token= / ?password=) ---
@@ -71,8 +71,10 @@
     }
 
     if (loginForm) {
+      const submit = loginForm.querySelector('[type="submit"]');
       loginForm.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (submit.disabled) return;
         const pwd = (pwdInput?.value || '').trim();
         if (!pwd) {
           if (errEl) {
@@ -83,7 +85,8 @@
           return;
         }
 
-        const res = await window.HOST.login(pwd);
+        submit.disabled = true;
+        const res = await window.HOST.login(pwd).finally(() => { submit.disabled = false; });
         if (res.ok) {
           toast('登录成功', 'ok');
           if (errEl) {
@@ -434,7 +437,7 @@
       const after = overviewErrorLimit;
       overviewErrorLimit += errorPageSize;
       renderRecentRequests();
-      q('#recentReqList tbody')?.rows[after]?.querySelector('button')?.focus();
+      $('recentReqList')?.querySelector('tbody')?.rows[after]?.querySelector('button')?.focus();
     });
     for (const id of ['btnCloseRequestError', 'btnDoneRequestError']) {
       clk($(id), () => closeDialogById('requestErrorDialog'));

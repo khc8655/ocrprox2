@@ -323,10 +323,8 @@
     }
   }
 
-  async function probeUpstream(provId, noteEl) {
-    const setNote = (t) => { if (noteEl) noteEl.textContent = t; };
+  async function probeUpstream(provId) {
     const p = state.config?.providers?.[provId] || {};
-    setNote('正在拉取上游模型…');
     try {
       const res = await window.HOST.probeModels({
         provider: provId,
@@ -337,17 +335,13 @@
       if (models.length > 0) {
         state.probedModelsByProvider[provId] = models;
         state.modelProbeTimes[provId] = Date.now();
-        setNote('');
         return { ok: true, count: models.length };
       }
       // 拉取失败只显示一句原因，引导「手动填写」。
       const reason = res?.error ? scrubUiText(String(res.error)) : '上游没有返回任何模型';
-      setNote(`拉取失败：${reason}。可用「手动填写」直接填模型 ID`);
       return { ok: false, reason };
     } catch (e) {
-      const reason = scrubUiText(e?.message || String(e));
-      setNote(`拉取失败：${reason}。可用「手动填写」直接填模型 ID`);
-      return { ok: false, reason };
+      return { ok: false, reason: scrubUiText(e?.message || String(e)) };
     }
   }
 
@@ -552,11 +546,11 @@
     clk($(`${prefix}_manual_ok`), () => {
       const lines = String($(`${prefix}_manual_text`)?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
       if (!lines.length) return toast('请先填写至少一个模型 ID', 'warn');
-      const existing = existingTargets(st.provId);
+      const existing = hooks.existing?.();
       let added = 0;
       let skipped = 0;
       for (const m of lines) {
-        if (existing.has(m)) { skipped++; continue; }
+        if (existing?.has(m)) { skipped++; continue; }
         st.pickedModels.add(m);
         added++;
       }
@@ -576,26 +570,28 @@
     });
   }
 
-  async function probePicker(st, noteId, draw, opts = {}) {
+  async function probePicker(st, draw) {
     const provId = st.provId;
     if (!provId || st.probingFor === provId) return;
+    const picked = st.pickedModels;
     st.probingFor = provId;
-    if ('probeError' in st) st.probeError = '';
+    st.probeError = '';
     draw();
-    const r = await probeUpstream(provId, $(noteId));
-    if (st.probingFor === provId) st.probingFor = '';
-    if ('probeError' in st) st.probeError = r.ok ? '' : (r.reason || '拉取失败');
-    if (opts.toast && r.ok) toast(`拉取到 ${r.count} 个上游模型`, 'ok');
-    if (st.provId === provId) draw();
+    const r = await probeUpstream(provId);
+    if (st.pickedModels !== picked) return;
+    st.probingFor = '';
+    st.probeError = r.reason || '';
+    if (st === amState && r.ok) toast(`拉取到 ${r.count} 个上游模型`, 'ok');
+    draw();
   }
 
-  // 「模型」段重绘：列表 + 筛选框占位 + 手填框显隐 +（添加弹框独有）拉取说明。
-  function drawPickerModels(prefix, st, hooks, existing) {
+  // 「模型」段重绘：列表 + 筛选框占位 + 手填框显隐 + 拉取说明。
+  function drawPickerModels(prefix, st, hooks) {
     drawModelRows($(`${prefix}_models`), {
       provId: st.provId,
       filter: $(`${prefix}_filter`)?.value || '',
       picked: st.pickedModels,
-      existing,
+      existing: hooks.existing?.() || new Set(),
       onCap: hooks.onCap || null,
       onToggle: (mo, next) => togglePickerModel(st, mo, next, hooks),
     });
@@ -611,28 +607,19 @@
       manualBox.hidden = !st.manualOpen;
       manualBox.classList.toggle('hidden', !st.manualOpen);
     }
-    if ('probeError' in st) {
-      const note = $(`${prefix}_probe_note`);
-      if (note) {
-        if (st.probingFor && st.probingFor === st.provId) {
-          note.textContent = '正在拉取上游模型…';
-        } else if (st.probeError) {
-          note.textContent = st.probeError;
-        } else {
-          const ts = state.modelProbeTimes[st.provId];
-          const models = state.probedModelsByProvider[st.provId];
-          note.textContent = ts && models?.length
-            ? `${fmtTime(ts)}拉取 · ${models.length} 个上游模型`
-            : models ? '暂无上游模型，可重新拉取或手动填写' : '';
-        }
-        note.title = note.textContent;
-      }
-    }
+    const note = $(`${prefix}_probe_note`);
+    if (!note) return;
+    const ts = state.modelProbeTimes[st.provId];
+    const n = state.probedModelsByProvider[st.provId]?.length;
+    if (st.probingFor) note.textContent = '正在拉取上游模型…';
+    else if (st.probeError) note.textContent = `拉取失败：${st.probeError}。可手动填写模型 ID`;
+    else note.textContent = ts && n ? `${fmtTime(ts)}拉取 · ${n} 个上游模型` : '';
+    note.title = note.textContent;
   }
 
   // 换供应商：已选了模型先确认；确认后清空 Key 与模型并重画（有缓存直接用，
   // 没有就自动拉一次）。
-  async function changePickerProv(st, nextId, hooks, noteId) {
+  async function changePickerProv(st, nextId, hooks) {
     if (st.pickedModels.size > 0) {
       const ok = await confirmDialog({
         title: '更换供应商？',
@@ -650,15 +637,10 @@
     st.provId = nextId;
     if (hooks.afterChange) hooks.afterChange();
     if (nextId && !Object.hasOwn(state.probedModelsByProvider, nextId)) {
-      await probePicker(st, noteId, hooks.draw, { toast: Boolean(optsToastOf(st)) });
+      await probePicker(st, hooks.draw);
     } else {
       hooks.draw();
-      if (hooks.afterDraw) hooks.afterDraw();
     }
-  }
-
-  function optsToastOf(st) {
-    return st === amState;
   }
 
   function resetPickerState(st) {
@@ -668,7 +650,7 @@
     st.pickedModels = new Set();
     st.manualOpen = false;
     st.probingFor = '';
-    if ('probeError' in st) st.probeError = '';
+    st.probeError = '';
   }
 
   // ============ 模型列表（v2 §7.12.1：一行 = 名称 + 首选来源 + 状态 + 来源数） ============
@@ -809,7 +791,8 @@
   function amPickerHooks() {
     return {
       draw: drawAddModels,
-      probe: () => probePicker(amState, 'am_probe_note', drawAddModels, { toast: true }),
+      probe: () => probePicker(amState, drawAddModels),
+      existing: () => existingTargets(amState.provId),
       onDirty: () => { amState.dirty = true; },
       onPicked: () => {
         drawAddNames();
@@ -838,8 +821,7 @@
       provSlotId: 'am_prov_slot',
       draw: drawAddModels,
       afterChange: () => amProvChanged(),
-      afterDraw: () => amProvChanged(),
-    }, 'am_probe_note');
+    });
   }
 
   function drawAddKeySection() {
@@ -867,7 +849,7 @@
   }
 
   function drawAddModels() {
-    drawPickerModels('am', amState, amPickerHooks(), existingTargets(amState.provId));
+    drawPickerModels('am', amState, amPickerHooks());
   }
 
   function addNameOf(model) {
@@ -1028,7 +1010,7 @@
     buildAddForm();
     openDialog('addModelDialog', { focus: amState.provId ? 'am_filter' : 'am_prov' });
     if (amState.provId && !Object.hasOwn(state.probedModelsByProvider, amState.provId)) {
-      probePicker(amState, 'am_probe_note', drawAddModels);
+      probePicker(amState, drawAddModels);
     }
   }
 
@@ -1168,14 +1150,13 @@
     pickedModels: new Set(),
     manualOpen: false,
     probingFor: '',
+    probeError: '',
   };
 
   function edPickerHooks() {
     return {
       draw: drawEdAddModels,
-      probe: () => probePicker(edAdd, 'me_ac_probe_note', drawEdAddModels),
-      onDirty: () => {},
-      onPicked: () => {},
+      probe: () => probePicker(edAdd, drawEdAddModels),
     };
   }
 
@@ -1670,7 +1651,7 @@
   }
 
   function drawEdAddModels() {
-    drawPickerModels('me_ac', edAdd, edPickerHooks(), existingTargets(edAdd.provId));
+    drawPickerModels('me_ac', edAdd, edPickerHooks());
   }
 
   function onEdAddProvChange(nextId) {
@@ -1678,7 +1659,7 @@
       provSlotId: 'me_ac_prov_slot',
       draw: drawEdAddModels,
       afterChange: drawEdAddKeys,
-    }, 'me_ac_probe_note');
+    });
   }
 
   function buildEdAddSourcePanel() {
@@ -1709,9 +1690,6 @@
     clk($('me_ac_ok'), confirmEdAddSource);
     drawEdAddKeys();
     drawEdAddModels();
-    if (edAdd.provId && !(state.probedModelsByProvider[edAdd.provId] || []).length) {
-      probePicker(edAdd, 'me_ac_note', drawEdAddModels);
-    }
   }
 
   function openEdAddSourcePanel() {
@@ -1725,6 +1703,7 @@
   }
 
   function closeEdAddSourcePanel() {
+    resetPickerState(edAdd);
     const boxEl = $('me_add_box');
     if (boxEl) {
       boxEl.hidden = true;
@@ -2008,17 +1987,7 @@
     clk($('btnSaveEditModel'), () => saveEditModel());
     clk($('btnDelModel'), () => deleteEditModel());
 
-    // 旧的拆包遗留：providers.js 的 setupCreationForms() 还给 #btnAddModel
-    // 挂着列表内联 create 编辑器的接线。添加模型已经迁进弹框，用捕获阶段
-    // 监听把点击接过来，旧的 target 阶段监听不再触发。
-    document.addEventListener('click', (ev) => {
-      const btn = ev.target instanceof Element ? ev.target.closest('#btnAddModel') : null;
-      if (!btn) return;
-      ev.stopPropagation();
-      state.creatingModel = false;
-      state.activeEditorKey = null;
-      openAddModelDialog();
-    }, true);
+    clk($('btnAddModel'), () => openAddModelDialog());
 
     // Esc 关弹框（有改动先确认）。统一确认框开着时不动，让 overview 的
     // 全局 Esc 处理它。np-panel 等内层浮层自带 stopPropagation。

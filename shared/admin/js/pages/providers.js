@@ -23,17 +23,6 @@
       if (($('newProvSource')?.value || '') === 'vault') renderVaultProviderPicks();
     });
 
-    clk($('btnAddModel'), () => {
-      if (state.creatingModel) {
-        closeCreateEditor('models');
-        return;
-      }
-      closeOtherCreateEditors('models');
-      state.creatingModel = true;
-      state.activeEditorKey = null;
-      renderModelsList();
-    });
-
     // 两个弹框的右上角 ✕ 与遮罩点击都走注册的关闭动作（closeDialogById 会调它）：
     // 有改动先 confirmDialog 确认，不直接丢。
     clk($('btnCloseProviderDialog'), () => { requestCloseProviderDialog(); });
@@ -1281,7 +1270,10 @@
       renderAccessView();
     }
 
-    if (tab === 'models' && window.HOST.capabilities.usageAndTraces) refreshModelActivity();
+    if (tab === 'models') {
+      if (window.HOST.capabilities.usageAndTraces) refreshModelActivity();
+      refreshModelsConfig();
+    }
 
     if (tab === 'settings' && !isHubMode() && window.HOST.getToken()) refreshCooldowns();
 
@@ -1296,19 +1288,46 @@
     }
   }
 
+  function displayConfig(cfg) {
+    state.config = cfg;
+    $('configVersionDisplay').textContent = `配置 v${cfg._version || 1}`;
+    renderProvidersList();
+    renderModelsList();
+    renderSettingsView();
+  }
+
+  let refreshingModelsConfig = false;
+
+  function canRefreshModelsConfig() {
+    return state.activeTab === 'models' && !document.hidden && window.HOST.getToken() &&
+      !document.querySelector('.dialog:not([hidden])') && !settingsDirtyCount();
+  }
+
+  async function refreshModelsConfig() {
+    const current = state.config;
+    if (!current || refreshingModelsConfig || !canRefreshModelsConfig()) return;
+    refreshingModelsConfig = true;
+    try {
+      // Full exposes the local config version through a small, in-memory health response.
+      if (!isHubMode()) {
+        const health = await fetch('/healthz', { cache: 'no-store' });
+        if (!health.ok || (await health.json()).config_version === current._version) return;
+      }
+      if (state.config !== current || !canRefreshModelsConfig()) return;
+      const cfg = await window.HOST.getConfig();
+      if (cfg?._version !== undefined && cfg._version !== current._version &&
+          state.config === current && canRefreshModelsConfig()) displayConfig(cfg);
+    } catch (_) {
+      // Keep the current view if a background fetch fails.
+    } finally {
+      refreshingModelsConfig = false;
+    }
+  }
+
   async function loadData() {
     try {
-      const cfgResp = await window.HOST.getConfig();
-      if (cfgResp && (cfgResp.ok || cfgResp.providers || cfgResp._version !== undefined)) {
-        state.config = cfgResp;
-        const verEl = $('configVersionDisplay');
-        if (verEl) verEl.textContent = `配置 v${cfgResp._version || 1}`;
-
-        renderProvidersList();
-        renderModelsList();
-        renderSettingsView();
-
-      }
+      const cfg = await window.HOST.getConfig();
+      if (cfg && (cfg.ok || cfg.providers || cfg._version !== undefined)) displayConfig(cfg);
 
       if (window.HOST.capabilities.nodeManager) {
         await loadNodesData();

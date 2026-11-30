@@ -530,8 +530,8 @@
   }
 
   function scopeToDraft(list) {
-    const arr = Array.isArray(list) ? list.filter(Boolean) : [];
-    if (!arr.length || arr.includes('*')) return { all: true, items: [] };
+    const arr = Array.isArray(list) ? list.filter(Boolean) : ['*'];
+    if (arr.includes('*')) return { all: true, items: [] };
     return { all: false, items: arr.slice() };
   }
 
@@ -565,11 +565,11 @@
       label: '全部',
       on: allOn,
       title: `允许全部${isProv ? '供应商' : '模型'}（* 全量下发）`,
-      onClick: (next) => {
-        if (isProv) nodeScopeDraft.provAll = next;
-        else nodeScopeDraft.modelAll = next;
+      onClick: () => {
+        if (isProv) nodeScopeDraft.provAll = true;
+        else nodeScopeDraft.modelAll = true;
         mountNodeScopeChips(hostId, kind);
-        markNodeDialogDirty();
+        if (!allOn) markNodeDialogDirty();
       },
     }));
     const options = isProv ? templateScopeOptions().providers : templateScopeOptions().models;
@@ -892,6 +892,17 @@
       providers: collectNodeScope('providers'),
       models: collectNodeScope('models'),
     };
+    const node = currentNodeFromDialog();
+    if (!isCreate && node) {
+      // Preserve saved scope entries that no longer appear in the template.
+      const options = templateScopeOptions();
+      for (const kind of ['providers', 'models']) {
+        if (!scope[kind].includes('*')) {
+          scope[kind] = [...new Set([...scope[kind], ...staleScopeEntries(node.scope?.[kind], options[kind])])];
+        }
+      }
+    }
+    if (!scope.providers.length || !scope.models.length) return toast('请为供应商和模型各选至少一项，或选择「全部」', 'warn');
     const leaseTtl = nodeHoursToSeconds($('nodeEditLease')?.value, 24);
     const graceTtl = nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true);
 
@@ -919,17 +930,6 @@
     }
 
     const id = nodeDialogState.nodeId;
-    const node = currentNodeFromDialog();
-    const tmplOpts = templateScopeOptions();
-    if (node) {
-      // 已不在当前选项里的旧 scope 项（供应商 / 模型被删）不能悄悄丢：原样保留。
-      if (!nodeScopeDraft.provAll) {
-        scope.providers = [...new Set([...staleScopeEntries(node.scope?.providers, tmplOpts.providers), ...scope.providers])];
-      }
-      if (!nodeScopeDraft.modelAll) {
-        scope.models = [...new Set([...staleScopeEntries(node.scope?.models, tmplOpts.models), ...scope.models])];
-      }
-    }
     try {
       const res = await window.HOST.patchNode(id, { name, role: nodeScopeDraft.role, lease_ttl: leaseTtl, grace_ttl: graceTtl, scope });
       if (res && res.ok) {

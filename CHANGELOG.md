@@ -1,8 +1,18 @@
 # Changelog
 
-本项目遵循 [`docs/RELEASE_SPEC.md`](file:///Users/xk/Documents/llmproxy2/docs/RELEASE_SPEC.md) 的版本与发版门禁规范，版本号与 [`version.json`](file:///Users/xk/Documents/llmproxy2/version.json) 保持严格同步。
+本项目遵循 [`docs/RELEASE_SPEC.md`](docs/RELEASE_SPEC.md) 的版本与发版门禁规范，版本号与 [`version.json`](version.json) 保持严格同步。
 
 ---
+
+## [Unreleased]
+
+### 修复
+
+- Hub 签发或编辑节点时，重复点击「全部」仍保留全量下发，保存前会检查空范围。
+- Full 拉取上游模型失败时，在来源面板显示原因，仍可手动填写模型并保存多来源路由。上游拒绝 Key 时会保留后台会话。
+- Full 模型页可在配置通过接口更新后自动刷新，编辑弹框或有设置草稿时会暂缓刷新。Hub 在切入模型页或浏览器页签重新可见时读取新配置。
+- 登录成功后，发起于旧会话的延迟 401 不会重新弹出登录层。登录按钮在提交期间防止重复请求。
+- 修复 Full 错误日志「显示更多」展开后无法聚焦新增记录的问题。
 
 ## [v20261130-03] - 2026-11-30
 

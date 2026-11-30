@@ -45,6 +45,7 @@
 
   const SESSION_MARKER = '__cookie_session__';
   let memoryToken = ''; // fallback when storage is blocked (private browsing)
+  let authEpoch = 0;
 
   function isMaskedVaultToken(val) {
     if (!val || typeof val !== 'string') return false;
@@ -145,16 +146,15 @@
     },
 
     setToken(token) {
+      authEpoch++;
+      memoryToken = token || '';
       try {
         if (token) {
           sessionStorage.setItem('llmproxy_admin_token', token);
         } else {
           sessionStorage.removeItem('llmproxy_admin_token');
         }
-      } catch (_) {
-        // Storage unavailable (private mode): stay in-memory only.
-        memoryToken = token || '';
-      }
+      } catch (_) {}
       // Migrate any value left behind by an older build so it stops persisting.
       try {
         localStorage.removeItem('llmproxy_admin_token');
@@ -222,7 +222,6 @@
         }
       }
 
-      HOST.setToken(password);
       // Validate Bearer token against /api/config (Hub stateless KV)
       try {
         const testRes = await fetch('/api/config', {
@@ -244,6 +243,8 @@
           HOST.setToken('');
           return { ok: false, error: errMsg };
         }
+        if (!testRes.ok) return { ok: false, error: `登录失败（HTTP ${testRes.status}）` };
+        HOST.setToken(password);
         HOST.hideLogin();
         return { ok: true };
       } catch (err) {
@@ -253,6 +254,7 @@
 
     async request(path, options = {}) {
       const { allowUpstream401 = false, ...reqOpts } = options || {};
+      const requestEpoch = authEpoch;
       const headers = {
         'content-type': 'application/json',
         ...(reqOpts.headers || {}),
@@ -294,10 +296,11 @@
         if (allowUpstream401) {
           try {
             const b = await res.clone().json();
-            isUpstream = Boolean(b && b.error !== 'unauthorized' && b.status === 401);
+            // Full auth errors use an error object. Probe failures use a string.
+            isUpstream = typeof b?.error === 'string' && b.error !== 'unauthorized';
           } catch (_) {}
         }
-        if (!isUpstream) {
+        if (!isUpstream && requestEpoch === authEpoch) {
           // Drop the stale credential: otherwise the 3s lane poll keeps retrying
           // with a bad token, and 5 such hits put the admin IP into the 10-minute
           // anti-bruteforce lockout — even for the correct password.
@@ -723,12 +726,12 @@
     },
 
     async logout() {
+      HOST.setToken('');
       if (hostKind === 'full') {
         try {
           await fetch('/api/admin/auth/logout', { method: 'POST', credentials: 'same-origin' });
         } catch (_) {}
       }
-      HOST.setToken('');
     },
 
     async getSystemVersion() {
