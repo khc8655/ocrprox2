@@ -97,9 +97,21 @@
     return STRATEGY_LABELS[strategy] || strategy;
   }
 
+  function providerCount(candidates) {
+    return new Set(candidates.map((source) => source?.provider).filter(Boolean)).size;
+  }
+
+  function modelSourceSummary(candidates, count = providerCount(candidates)) {
+    if (count > 1) return `${count} 家供应商`;
+    const keys = candidates.flatMap((source) => source?.key_label ? [source.key_label]
+      : (state.config?.providers?.[source?.provider]?.api_keys || [])
+        .filter((key) => key && key.enabled !== false).map((key) => key.label || key.id));
+    return `${new Set(keys.filter(Boolean)).size} 把 Key`;
+  }
+
   const MODEL_ROUTE_PURPOSES = [
-    { value: 'ordered', label: '会话', detail: '同一模型可按顺序、轮流或速度使用多个来源' },
-    { value: 'batch', label: '高并发', detail: '不同上游模型轮流接单，适合 OCR 等批量请求' },
+    { value: 'ordered', label: '会话', detail: '按顺序、轮流或速度使用多个来源', keyDetail: '按顺序、轮流或速度切换 Key' },
+    { value: 'batch', label: '高并发', detail: '不同上游模型轮流接单，适合 OCR 等批量请求', keyDetail: '按 Key 的负载与限额分配请求' },
   ];
 
   function routePurpose(strategy) {
@@ -178,17 +190,6 @@
       c.weight = Math.max(1, Number(c.weight) || 1);
       c.max_concurrency = Math.max(0, Number(c.max_concurrency) || 0);
     }
-  }
-
-  // 「已添加」判定：这个供应商下哪些上游模型已经是任何路由的来源。
-  function existingTargets(pId) {
-    const set = new Set();
-    for (const [name, route] of Object.entries(state.config?.agent_models || {})) {
-      for (const c of (route?.candidates || [])) {
-        if (c && c.provider === pId) set.add(String(c.target_model || '').trim() || String(name));
-      }
-    }
-    return set;
   }
 
   // 添加模型与添加来源共用的模型能力徽标缓存。
@@ -443,20 +444,19 @@
     });
   }
 
-  function modelCb(mo, picked, disabled) {
+  function modelCb(mo, picked) {
     const label = ce('label');
     label.className = 'fields';
     const cb = ce('input');
     cb.type = 'checkbox';
     cb.checked = Boolean(picked);
-    cb.disabled = Boolean(disabled);
     cb.setAttribute('data-mo', mo);
     cb.setAttribute('aria-label', `选择上游模型 ${mo}`);
     label.appendChild(cb);
     return label;
   }
 
-  // 上游模型多选列表：筛选、复选、能力徽标；已存在的标「已添加」并禁用。
+  // 上游模型可被不同的对外名称复用，保存时只在当前配置内去重。
   // 手填的模型（不在拉取结果里）也列出来，保证「已选」看得见。
   function drawModelRows(box, ctx) {
     if (!box) return;
@@ -478,21 +478,18 @@
       return;
     }
     for (const mo of models) {
-      const exists = ctx.existing.has(mo);
       const picked = ctx.picked.has(mo);
       const row = listRow({
         tag: 'button',
-        leading: modelCb(mo, picked, exists),
+        leading: modelCb(mo, picked),
         title: `${eh(mo)}${capPills(ctx.provId, mo)}`,
         sub: eh(capSub(ctx.provId, mo)),
-        status: exists ? { dot: 'off', label: '已添加' } : '',
-        off: exists,
-        cls: !exists && picked ? 'row--picked' : '',
-        onOpen: exists ? null : () => ctx.onToggle(mo, !picked),
+        cls: picked ? 'row--picked' : '',
+        onOpen: () => ctx.onToggle(mo, !picked),
       });
       row.dataset.mo = mo;
       box.appendChild(row);
-      if (!exists) resolveCap(ctx.provId, mo, row, ctx.onCap || null);
+      resolveCap(ctx.provId, mo, row, ctx.onCap || null);
     }
   }
 
@@ -546,20 +543,13 @@
     clk($(`${prefix}_manual_ok`), () => {
       const lines = String($(`${prefix}_manual_text`)?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
       if (!lines.length) return toast('请先填写至少一个模型 ID', 'warn');
-      const existing = hooks.existing?.();
-      let added = 0;
-      let skipped = 0;
-      for (const m of lines) {
-        if (existing?.has(m)) { skipped++; continue; }
-        st.pickedModels.add(m);
-        added++;
-      }
+      for (const m of lines) st.pickedModels.add(m);
       if (hooks.onDirty) hooks.onDirty();
       const ta = $(`${prefix}_manual_text`);
       if (ta) ta.value = '';
       hooks.draw();
       if (hooks.onPicked) hooks.onPicked();
-      toast(added ? (skipped ? `已勾选 ${added} 个；${skipped} 个已是现有来源，跳过` : `已勾选 ${added} 个模型`) : '这些模型都已是现有来源', added ? 'ok' : 'warn');
+      toast('已勾选手填的模型', 'ok');
     });
     // 勾选框自己的 change（行点击走 listRow 的 onOpen，两者都进 togglePickerModel）。
     $(`${prefix}_models`)?.addEventListener('change', (e) => {
@@ -591,7 +581,6 @@
       provId: st.provId,
       filter: $(`${prefix}_filter`)?.value || '',
       picked: st.pickedModels,
-      existing: hooks.existing?.() || new Set(),
       onCap: hooks.onCap || null,
       onToggle: (mo, next) => togglePickerModel(st, mo, next, hooks),
     });
@@ -692,9 +681,10 @@
     container.innerHTML = '';
 
     const models = state.config?.agent_models || {};
+    const providerCounts = new Map(Object.entries(models).map(([name, model]) => [name, providerCount(model?.candidates || [])]));
     const countEl = $('modelsCount');
-    const routeCount = Object.values(models).filter((model) => model?.candidates?.length > 1).length;
-    if (countEl) countEl.textContent = `${Object.keys(models).length - routeCount} 个普通模型 · ${routeCount} 条路由`;
+    const routeCount = [...providerCounts.values()].filter((count) => count > 1).length;
+    if (countEl) countEl.textContent = `${providerCounts.size - routeCount} 个普通模型 · ${routeCount} 条路由`;
 
     const q = state.modelQuery || '';
     const orderedKeys = Object.keys(models).sort().filter((mName) => {
@@ -728,7 +718,7 @@
     }
 
     for (const multi of [false, true]) {
-      const names = orderedKeys.filter((name) => ((models[name]?.candidates?.length || 0) > 1) === multi);
+      const names = orderedKeys.filter((name) => (providerCounts.get(name) > 1) === multi);
       if (!names.length) continue;
       const title = ce('h2');
       title.className = 'glabel';
@@ -739,8 +729,8 @@
       for (const mName of names) {
         const m = models[mName];
         const cands = m.candidates || [];
-        const first = cands[0];
-        const sub = cands.length > 1
+        const first = cands.find(Boolean);
+        const sub = multi
           ? eh(strategyLabel(routeStrategy(m)))
           : first ? `${eh(providerNameOf(first.provider))} · ${eh(String(first.target_model || '').trim() || mName)}`
             : '还没有来源：点开添加';
@@ -750,7 +740,7 @@
           sub,
           note: isHubMode() ? '' : `<div class="fields protocol-pills">${modelProtocolStatus(modelProtocols(m))}<span class="text-xs text-muted" data-model-activity="${eh(mName)}"></span></div>`,
           status: { dot: st.dot, label: st.word },
-          count: `${cands.length} 个来源`,
+          count: modelSourceSummary(cands, providerCounts.get(mName)),
           onOpen: () => openModelEditDialog(mName),
         });
         group.appendChild(row);
@@ -781,7 +771,7 @@
     pickedKeys: [],      // 点选顺序的 Key 标签
     strategy: '',
     pickedModels: new Set(),
-    names: {},           // 上游模型 → 对外模型名草稿（'' = 跟随上游）
+    names: Object.create(null), // 上游模型 → 对外模型名草稿（'' = 跟随上游）
     dirty: false,
     manualOpen: false,
     probingFor: '',
@@ -792,7 +782,6 @@
     return {
       draw: drawAddModels,
       probe: () => probePicker(amState, drawAddModels),
-      existing: () => existingTargets(amState.provId),
       onDirty: () => { amState.dirty = true; },
       onPicked: () => {
         drawAddNames();
@@ -805,7 +794,7 @@
     amState.anyKey = true;
     amState.pickedKeys = [];
     amState.pickedModels = new Set();
-    amState.names = {};
+    amState.names = Object.create(null);
     amState.manualOpen = false;
     amState.probeError = '';
     amState.strategy = '';
@@ -842,7 +831,7 @@
     toggle('am_kf_label', explicit);
     toggle('am_kf_row', explicit);
     $('am_key_help').textContent = multiple
-      ? amState.strategy ? MODEL_ROUTE_PURPOSES.find((p) => p.value === routePurpose(strategy))?.detail
+      ? amState.strategy ? MODEL_ROUTE_PURPOSES.find((p) => p.value === routePurpose(strategy))?.keyDetail
         : `跟随全局 · ${strategyLabel(strategy)}`
       : '';
     drawAddSummary();
@@ -858,21 +847,19 @@
 
   function updateAddNameHint() {
     const names = [...amState.pickedModels].map(addNameOf);
+    const existing = state.config?.agent_models || {};
     const hints = $('am_name_box')?.querySelectorAll('[data-am-hint]') || [];
     hints.forEach((hint, i) => {
       const name = names[i];
-      const route = state.config?.agent_models?.[name];
+      const route = Object.hasOwn(existing, name) && existing[name];
       toggle(hint, Boolean(route));
       if (!route) return;
-      const count = (route.candidates || []).length;
-      const strategy = routeStrategy(route);
-      const note = strategy === 'sticky_failover' ? `新来源排在现有 ${count} 个来源之后`
-          : '新来源沿用现有分流策略';
-      hint.title = hint.textContent = `并入「${name}」 · ${count} 个来源 · ${strategyLabel(strategy)}。${note}。`;
+      const crossProvider = route.candidates?.some((source) => source?.provider && source.provider !== amState.provId);
+      hint.title = hint.textContent = `并入「${name}」${crossProvider ? ' · 跨供应商路由' : ''} · 沿用${strategyLabel(routeStrategy(route))}`;
     });
     const button = $('btnSaveAddModel');
-    if (button) button.textContent = names.length && names.every((name) => state.config?.agent_models?.[name])
-      ? '并入路由' : '添加模型';
+    if (button) button.textContent = names.length && names.every((name) => Object.hasOwn(existing, name))
+      ? '并入现有配置' : '添加模型';
   }
 
   function drawAddNames() {
@@ -926,7 +913,7 @@
       return;
     }
     const per = amState.anyKey ? 1 : Math.max(1, amState.pickedKeys.length);
-    el.textContent = `已选 ${n} 个模型 · 将生成 ${n * per} 个来源`;
+    el.textContent = `已选 ${n} 个模型 · 每个模型${amState.anyKey ? '使用供应商的可用 Key' : `绑定 ${per} 把 Key`}`;
   }
 
   function buildAddForm() {
@@ -938,7 +925,7 @@
       <div>
         <div id="am_key_mode_slot"></div>
         <div class="kchips mt-2" id="am_key_chips" hidden></div>
-        <div class="fields mt-2" id="am_strat_row" hidden><span class="text-xs text-muted">多把时</span><div id="am_strat_slot"></div><button class="text-link" id="am_strat_reset" type="button" hidden>跟随全局</button></div>
+        <div class="fields mt-2" id="am_strat_row" hidden><span class="text-xs text-muted">Key 调度</span><div id="am_strat_slot"></div><button class="text-link" id="am_strat_reset" type="button" hidden>跟随全局</button></div>
         <div class="text-xs text-muted" id="am_key_help"></div>
       </div>
       ${pickerTpl('am')}
@@ -1004,7 +991,7 @@
     resetPickerState(amState);
     amState.provId = typeof providerId === 'string' ? providerId : '';
     amState.strategy = '';
-    amState.names = {};
+    amState.names = Object.create(null);
     amState.dirty = false;
     resetTestOut('am_test_out');
     buildAddForm();
@@ -1052,14 +1039,14 @@
     }
   }
 
-  // 保存：每个所选模型生成一条路由（多 Key 时按点选顺序一 Key 一来源）；
-  // 同名并入既有路由，整批一起保存。
+  // 每个所选模型按点选顺序保存 Key 绑定；只在同一对外名称内去重。
   async function saveAddModel() {
     if (amState.testing || amState.saving) return;
     const models = [...amState.pickedModels];
     if (!amState.provId) return toast('请选择供应商', 'warn');
     if (!state.config?.providers?.[amState.provId]) return toast('供应商不存在，请先在供应商页创建', 'warn');
     if (models.length === 0) return toast('请勾选或手动填写至少一个上游模型', 'warn');
+    if (models.some((model) => addNameOf(model) === '__proto__')) return toast('请换一个对外模型名', 'warn');
 
     const keyLabels = amState.anyKey ? [''] : [...amState.pickedKeys];
     if (!keyLabels.length) return toast('请选择至少一把 Key', 'warn');
@@ -1095,15 +1082,13 @@
       };
       const fresh = keyLabels.map(mk);
 
-      const existingRoute = state.config.agent_models[routeName];
+      const configs = state.config.agent_models;
+      const existingRoute = Object.hasOwn(configs, routeName) && configs[routeName];
       if (existingRoute) {
-        // 同名合并保留现有分流策略与路由级设置。
         existingRoute.candidates = existingRoute.candidates || [];
-        for (const c of fresh) {
-          if (!existingRoute.candidates.some((g) => candKeyOf(g, routeName) === candKeyOf(c, routeName))) {
-            existingRoute.candidates.push(c);
-          }
-        }
+        const added = fresh.filter((c) => !existingRoute.candidates.some((g) => candKeyOf(g, routeName) === candKeyOf(c, routeName)));
+        if (!added.length) continue;
+        existingRoute.candidates.push(...added);
         savedNames.push(routeName);
         continue;
       }
@@ -1118,7 +1103,7 @@
       savedNames.push(routeName);
     }
 
-    if (savedNames.length === 0) return;
+    if (savedNames.length === 0) return toast('这些模型和 Key 已绑定到所填的对外名称', 'warn');
     amState.saving = true;
     drawAddSummary();
     const pendingName = savedNames.length === 1 ? savedNames[0] : '';
@@ -1195,23 +1180,29 @@
     }
     $('me_protocols').innerHTML = isHubMode() ? '' : modelProtocolStatus(modelProtocols(edDlg.draft));
     const draft = edDlg.draft;
-    const multi = draft.candidates.length >= 2;
+    const count = providerCount(draft.candidates);
+    const multi = count > 1;
     const origin = isHubMode() ? '中枢配置' : '本地配置';
-    $('me_route_meta').textContent = multi ? `路由 · ${draft.candidates.length} 个来源 · ${origin}` : '';
+    $('me_route_meta').textContent = count ? `${multi ? '路由' : '普通模型'} · ${modelSourceSummary(draft.candidates, count)} · ${origin}` : '';
     $('btnDelModel').textContent = multi ? '删除路由' : '删除模型';
     toggle('btnDelModel', !edDlg.creating);
     $('btnSaveEditModel').textContent = edDlg.creating ? '创建路由' : '保存';
     syncRouteSave();
     const canChoose = hasDispatchChoice(draft);
+    const routeMode = multi || edDlg.creating;
+    $('ed_route_label').textContent = routeMode ? '路由策略' : 'Key 调度';
+    $('me_source_title').textContent = routeMode ? '来源' : '供应商与 Key';
+    for (const { value, detail, keyDetail } of MODEL_ROUTE_PURPOSES) {
+      $(`ed_purpose_${value}`).textContent = routeMode ? detail : keyDetail;
+    }
     toggle('ed_route_label', canChoose);
     toggle('ed_route_strategies', canChoose);
     toggle('ed_route_options', canChoose && Boolean(routePurpose(routeStrategy(draft))));
   }
 
   function syncRouteSave() {
-    const enoughSources = edDlg.draft.candidates.filter((source) => source.enabled !== false).length >= 2;
     $('btnSaveEditModel').disabled = Boolean(edDlg.testing || edDlg.saving ||
-      (edDlg.creating && (!enoughSources || !$('ed_m_name').value.trim())));
+      (edDlg.creating && (providerCount(edDlg.draft.candidates.filter((source) => source.enabled !== false)) < 2 || !$('ed_m_name').value.trim())));
   }
 
   function syncRouteConcurrency() {
@@ -1219,8 +1210,8 @@
     if (!note) return;
     const draft = edDlg.draft;
     const enabled = draft.candidates.filter((candidate) => candidate.enabled !== false);
-    if (edDlg.creating && enabled.length < 2) {
-      note.textContent = '至少添加两个启用的来源';
+    if (edDlg.creating && providerCount(enabled) < 2) {
+      note.textContent = '至少添加两家不同的供应商，各有一个启用的来源';
       return;
     }
     const strategy = routeStrategy(draft);
@@ -1565,14 +1556,14 @@
       <label id="ed_route_label" hidden>路由策略</label>
       <div id="ed_route_strategies" hidden>
         <div class="route-strategies" role="group" aria-labelledby="ed_route_label">
-          ${MODEL_ROUTE_PURPOSES.map(({ value, label, detail }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span>${detail}</span></button>`).join('')}
+          ${MODEL_ROUTE_PURPOSES.map(({ value, label }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span id="ed_purpose_${value}"></span></button>`).join('')}
         </div>
         <div id="ed_route_legacy" class="text-xs text-muted mt-2" hidden><span id="ed_route_legacy_text"></span><p>选择上面的用途可迁移配置。</p></div>
         <div class="fields mt-2"><span class="text-xs text-muted" id="ed_route_global"></span><button id="ed_route_reset" class="text-link" type="button">恢复跟随全局</button></div>
       </div>
       <div class="col-full" id="ed_route_options" hidden></div>
       <label id="ed_concurrent_label" hidden>关闭思考</label><div id="ed_concurrent_slot" hidden></div>
-      <div class="dlg-secline"><span>来源</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button>'}</div>
+      <div class="dlg-secline"><span id="me_source_title">来源</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button>'}</div>
       <div class="col-full">
         <div class="table-wrap"><table class="data-table data-table--compact sources-table">
           <thead id="me_cand_head"></thead>
@@ -1645,8 +1636,8 @@
     const help = $('me_ac_key_help');
     if (help) {
       help.textContent = edAdd.anyKey
-        ? '每个勾选的模型生成 1 个来源（任一可用 Key）；顺序之后可用拖动把手调整'
-        : `每个勾选的模型 × ${edAdd.pickedKeys.length} 把 Key 各生成一个来源；分流方式用上方的「分流」`;
+        ? '每个模型使用该供应商的可用 Key'
+        : `每个模型绑定 ${edAdd.pickedKeys.length} 把 Key，可拖动调整顺序`;
     }
   }
 
@@ -1899,13 +1890,13 @@
     if (request !== hubRouteLoad || $('hubRouteDialog').hidden) return;
     if (!manifest) return syncHubRouteSave('无法读取 Hub。请检查设置中的中枢连接。');
     const templates = Object.entries(manifest.agent_models || {});
-    if (!templates.length) return syncHubRouteSave('当前节点范围内暂无可用路由模板。');
+    if (!templates.length) return syncHubRouteSave('当前节点范围内暂无可用模板。');
     const eligible = templates.filter(([, route]) => route?.candidates?.length &&
       route.candidates.every((source) => manifest.providers[source?.provider]?.enabled === true));
     if (!eligible.length) return syncHubRouteSave('Hub 暂未提供可用的供应商状态，请检查 Hub 版本。');
     const routes = new Map(eligible);
     const picker = makePillSelect({
-      ariaLabel: 'Hub 模板', placeholder: '选择路由模板', searchable: true, searchPlaceholder: '搜索路由模板',
+      ariaLabel: 'Hub 模板', placeholder: '选择模型或路由', searchable: true, searchPlaceholder: '搜索模板',
       options: [...routes.keys()].sort().map((value) => ({ value, label: value })),
       onChange(name) {
         pickedHubRoute = name;
@@ -1920,7 +1911,8 @@
         }
         const caption = ce('p');
         caption.className = 'text-xs text-muted';
-        caption.textContent = `${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'} · ${route.candidates.length} 个来源`;
+        const count = providerCount(route.candidates);
+        caption.textContent = `${count > 1 ? '路由' : '普通模型'} · ${count} 家供应商 · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
         preview.replaceChildren(caption, sources);
         syncHubRouteSave();
       },
