@@ -837,12 +837,11 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 			sentCount++
 		}
 
-		// Model aggregate. Failed requests never reach an upstream model, so
-		// ServedModel is empty: fall back to the requested model (then "unknown")
-		// instead of emitting an entry with no model name at all.
-		modelKey := r.ServedModel
+		// Group successes and failures by the public name, even if the route
+		// served different upstream models. Old records may lack the request name.
+		modelKey := r.ReqModel
 		if modelKey == "" {
-			modelKey = r.ReqModel
+			modelKey = r.ServedModel
 		}
 		if modelKey == "" {
 			modelKey = "unknown"

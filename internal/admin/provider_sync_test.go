@@ -189,6 +189,28 @@ func TestMatchPresetRuleA_BuiltinLibraryMatchesContract(t *testing.T) {
 
 // preset-status：本地供应商的 latest_version 取内置预设库；中枢供应商取中枢 manifest
 // 的 preset_version；连不上中枢时 note 写原因且 has_update=false。
+func TestNewerPresetVersion(t *testing.T) {
+	for _, tc := range []struct {
+		latest, current string
+		newer           bool
+	}{
+		{"1.10.0", "1.9.0", true},
+		{"1.9.0", "1.10.0", false},
+		{"1.3.0", "v1.3.0+local", false},
+		{"2026.10.19", "2026.9.30", true},
+		{"2026.10.19", "2026.10.20", false},
+		{"1.3.0-rc.10", "1.3.0-rc.2", true},
+		{"1.3.0-rc.2", "1.3.0", false},
+		{"1.3.0", "1.3.0-rc.2", true},
+		{"1.3.0", "", false},
+		{"latest", "1.3.0", false},
+	} {
+		if got := newerPresetVersion(tc.latest, tc.current); got != tc.newer {
+			t.Errorf("newerPresetVersion(%q, %q) = %t, want %t", tc.latest, tc.current, got, tc.newer)
+		}
+	}
+}
+
 func TestAdminServer_PresetStatus(t *testing.T) {
 	hubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

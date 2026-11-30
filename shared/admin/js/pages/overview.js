@@ -430,6 +430,12 @@
     });
     clk($('btnRefreshRecentTraffic'), loadRecentTraffic);
     clk($('btnClearErrors'), clearOverviewErrors);
+    clk($('btnShowMoreErrors'), () => {
+      const after = overviewErrorLimit;
+      overviewErrorLimit += errorPageSize;
+      renderRecentRequests();
+      q('#recentReqList tbody')?.rows[after]?.querySelector('button')?.focus();
+    });
     for (const id of ['btnCloseRequestError', 'btnDoneRequestError']) {
       clk($(id), () => closeDialogById('requestErrorDialog'));
     }

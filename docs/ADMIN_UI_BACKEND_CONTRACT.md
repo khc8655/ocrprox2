@@ -182,6 +182,7 @@
 
 ### 5.1 周期统计聚合 `GET /api/admin/usage?period=today|7d|30d|all&tz=Asia/Shanghai`
 
+`models` 以账本中的对外请求模型名 `req` 为键，每次请求只计一次，成功、失败和 Token 计入同一模型。仅当旧记录缺少 `req` 时回退到 `served`，两者都为空时用 `unknown`。
 `providers[供应商 ID].last_success_date` 是查询时段内该供应商最近一次成功响应的日历日期，按请求的 `tz` 计算。时段内没有成功请求时省略。
 
 ```json
@@ -200,25 +201,24 @@
     "avg_ttft_ms": 380,
     "avg_total_ms": 1620
   },
-  "models": [
-    {
-      "model": "claude-sonnet-4-20250514",
+  "models": {
+    "claude-sonnet-4": {
+      "model": "claude-sonnet-4",
       "requests": 860,
       "success_rate": 0.998,
-      "input_tokens": 9500000,
-      "output_tokens": 2600000,
+      "in_tokens": 9500000,
+      "out_tokens": 2600000,
       "cache_read_tokens": 6460000,
       "avg_ttft_ms": 410
     }
-  ],
+  },
   "keys": [
     {
       "provider": "minimax",
       "key_id": "hk-pool-01",
       "requests": 520,
       "failed": 3,
-      "avg_ttft_ms": 290,
-      "cooldown_until": 0
+      "avg_ttft_ms": 290
     }
   ]
 }
@@ -722,7 +722,8 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
   - `origin`：`local` | `vault`（历史空 origin 归为 `local`，与合并/锁定同一判定）。
   - `current_version`：本地供应商取自身 `ProviderConfig.preset_version`；中枢供应商取上次拉取时记录的值。
   - **本地供应商**的 `latest_version` 取**内置预设库**（编译进二进制的 `internal/provider/presets.go`，`/api/admin/presets-extra` 的同源）；未绑定/`custom`/库内不存在/无版本时 `latest_version=""`、`has_update=false`，`note` 写原因（「未绑定预设」「内置预设库无此预设」「预设无版本信息」）。
-  - **中枢供应商**的 `latest_version` 取中枢 `/api/vault/manifest` 返回的 `preset_version`（一次 manifest 拉取覆盖全部中枢供应商，不逐个 fetch）；连不上中枢或清单未返回该供应商时 `note` 写原因、`has_update=false`。
+  - **中枢供应商**的 `latest_version` 取中枢 `/api/vault/manifest` 返回的 `preset_version`（一次 manifest 拉取覆盖全部中枢供应商）。旧中枢返回供应商但没有版本时可用内置预设判断；连不上中枢或清单未返回该供应商时 `note` 写原因、`has_update=false`。
+  - `has_update` 仅在当前版本和候选版本可比较且候选严格更新时为 `true`。比较忽略 `v` 前缀和构建元数据；版本数字按分量比较，预发布按语义版本顺序比较。当前版本未知或本地规则受手动修改保护时不提示升级。本地一键同步保留已知版本，不降级。
   - `update_count` = `has_update=true` 的行数。
 - 该端点**只读**：不写配置、不回传任何 Key 材料。
 

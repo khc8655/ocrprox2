@@ -334,7 +334,7 @@
       lastSync = fmtTime(localStorage.getItem(presetSyncTimeKey));
     } catch (_) {}
     const status = res?.ok
-      ? (res.update_count > 0 ? `${res.update_count} 个可更新` : '预设已是最新')
+      ? (res.update_count > 0 ? `${res.update_count} 个可更新` : '暂无可确认的新版')
       : '预设状态未知';
     meta.title = meta.textContent = [versions.length === 1 ? versions[0] : '', status, lastSync ? `上次同步 ${lastSync}` : '尚无同步记录'].filter(Boolean).join(' · ');
   }

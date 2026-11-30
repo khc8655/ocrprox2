@@ -256,6 +256,7 @@
         "tz": "string (e.g. Asia/Shanghai)"
       },
       "response": {
+        "models": "request model (`req`) → usage summary; each request counts once. Older records without `req` fall back to `served`, then `unknown`",
         "providers": "provider ID → usage summary; optional last_success_date (YYYY-MM-DD in the requested timezone and period)"
       }
     },
@@ -514,7 +515,7 @@
             "preset_id": "string (未绑定为空串)",
             "current_version": "string (本地供应商取 ProviderConfig.preset_version；中枢供应商取上次拉取的 preset_version)",
             "latest_version": "string (本地供应商取内置预设库；中枢供应商取中枢 manifest 的 preset_version；未知为空串)",
-            "has_update": "boolean",
+            "has_update": "boolean (true only for a comparable strictly newer version with no protected local rules; ignore v prefix and build metadata)",
             "note": "string (未绑定/预设缺失/中枢不可达等原因；空串表示正常)"
           }
         ]

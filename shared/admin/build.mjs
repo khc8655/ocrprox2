@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSy
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { PRESET_MAP } from '../../edgeone-hub/lib/generated-presets.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const adminDir = __dirname;
@@ -56,12 +57,19 @@ const usageJs = readFileSync(usageJsPath, 'utf8');
 const hostJs = readFileSync(hostJsPath, 'utf8');
 const presetDir = join(projectRoot, 'shared/presets');
 const presetCatalog = JSON.parse(readFileSync(join(presetDir, 'catalog.json'), 'utf8'));
+// The console shows a read-only summary. Embed just the flat rule fields it
+// renders, without shipping the model aliases, headers or raw nested presets.
+const displayedRuleFields = [
+  'thinking_policy', 'gemini_compat', 'strip_reasoning_enabled', 'anthropic_strict_signature',
+  'anthropic_passback_required', 'normalize_choice_to_string', 'strip_params', 'rescue_from_text',
+];
 const presetDisplay = presetCatalog.providers.map((preset) => {
-  const source = JSON.parse(readFileSync(join(presetDir, `${preset.id}.json`), 'utf8'));
+  const rules = PRESET_MAP[preset.id]?.adapter_rules || {};
+  const adapter_rules = Object.fromEntries(displayedRuleFields.filter((key) => rules[key]).map((key) => [key, rules[key]]));
   return {
     id: preset.id, name: preset.name, base_url: preset.base_url, anthropic_base_url: preset.anthropic_base_url,
     protocol: preset.protocol, version: preset.version, updated_at: preset.updated_at,
-    update_notes: preset.update_notes, adapter_rules: source.adapter_rules,
+    update_notes: preset.update_notes, adapter_rules,
   };
 });
 const presetDisplayJs = JSON.stringify(presetDisplay).replace(/</g, '\\u003c');

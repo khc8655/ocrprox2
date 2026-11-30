@@ -279,7 +279,6 @@
     if (!body) return;
 
     const version = effectivePresetVersion(p, meta);
-    const update = state.presetUpdateFlags[pId];
     const [primaryProtocol] = providerProtocols({ api_type: p.api_type });
     const baseLabel = primaryProtocol === 'unknown' ? '基础地址' : `${PROTOCOL_LABELS[primaryProtocol]} 地址`;
     const versionDate = version && version === meta?.version ? meta.updated_at : '';
@@ -306,8 +305,8 @@
         ${presetId ? `<label>专用适配</label><div>
           <div class="fields">
             <span class="pill">${eh(meta?.label || presetId)}</span>
-            ${version ? `<span class="pill">v${eh(version)}</span>` : ''}
-            ${update ? `<button class="btn btn--sm" type="button" id="btn_update_preset_${pId}">更新适配${typeof update === 'string' ? `至 v${eh(update)}` : ''}</button>` : ''}
+            ${version ? `<span class="pill">${eh(presetVersionLabel(version))}</span>` : ''}
+            ${isHubMode() ? '' : `<button class="btn btn--sm" type="button" id="btn_update_preset_${pId}" hidden></button>`}
           </div>
           ${versionDate ? `<div class="text-xs text-muted mt-1">${eh(versionDate)}</div>` : ''}
         </div>` : ''}
@@ -1051,7 +1050,8 @@
       switchTab('models');
       openAddModelDialog(pId);
     });
-    clk(q(`#btn_update_preset_${pId}`), async (event) => {
+    renderProviderPresetUpdate(pId);
+    clk($(`btn_update_preset_${pId}`), async (event) => {
       if (providerDialogDirty()) return toast('请先保存当前修改，再更新预设', 'warn');
       const button = event.currentTarget;
       button.disabled = true;
@@ -1372,20 +1372,23 @@
 
   async function refreshPresetUpdateFlags() {
     if (isHubMode() || typeof window.HOST.getPresetStatus !== 'function') return;
-    try {
-      const res = await window.HOST.getPresetStatus();
-      const flags = {};
-      if (res && res.ok && Array.isArray(res.providers)) {
-        for (const row of res.providers) {
-          if (row && row.id && row.has_update) flags[row.id] = String(row.latest_version || '') || true;
-        }
-      }
-      state.presetUpdateFlags = flags;
-      updatePresetSyncStatus(res);
-      renderProvidersList();
-    } catch (_) {
-      updatePresetSyncStatus(null);
-    }
+    const config = state.config;
+    const res = await window.HOST.getPresetStatus().catch(() => null);
+    if (config !== state.config) return;
+    const rows = res?.ok && Array.isArray(res.providers) ? res.providers : [];
+    state.presetUpdateFlags = Object.fromEntries(rows.filter((row) => row?.has_update && row.latest_version)
+      .map((row) => [row.id, row.latest_version]));
+    updatePresetSyncStatus(res);
+    renderProvidersList();
+    renderProviderPresetUpdate($('providerDialog').dataset.providerId);
+  }
+
+  function renderProviderPresetUpdate(pId) {
+    const button = $(`btn_update_preset_${pId}`);
+    if (!button) return;
+    const update = state.presetUpdateFlags[pId];
+    button.hidden = !update;
+    button.textContent = update ? `更新适配至 ${presetVersionLabel(update)}` : '';
   }
 
   // 这个供应商被多少个模型路由引用（启用中的候选）。
@@ -1417,6 +1420,10 @@
     const followsBuiltIn = (isHubMode() || provider.origin !== 'vault') &&
       (!provider.adapter_rules || (isHubMode() && !Object.keys(provider.adapter_rules).length));
     return followsBuiltIn ? meta?.version || '' : '';
+  }
+
+  function presetVersionLabel(version) {
+    return `v${String(version).trim().replace(/^v/, '')}`;
   }
 
   function providerView(pId, p, usageAvailable) {
@@ -1520,6 +1527,7 @@
     const meta = presetId ? presetMetaForProvider(p, presetId) : null;
     const version = effectivePresetVersion(p, meta);
     const update = Boolean(state.presetUpdateFlags[v.pId]);
+    const badge = presetId ? `已适配${version ? ' ' + presetVersionLabel(version) : ''}` : '通用';
     const avatar = window.renderBrandIcon ? window.renderBrandIcon(name, { off: isOff }) : '';
     const protocols = providerProtocols(p);
     const used = lastUsedWord(v.lastUsed);
@@ -1528,7 +1536,7 @@
       <div class="pcard-top">
         ${avatar}
         <div class="pcard-name"><b title="${eh(name)}">${eh(name)}</b></div>
-        ${presetId ? `<span class="pcard-adapter" title="已适配">${update ? '<span class="dot dot--warn" title="预设可更新"></span> ' : ''}${version ? `v${eh(version)}` : '已适配'}</span>` : ''}
+        <span class="pcard-adapter" title="${eh(badge)}">${update ? '<span class="dot dot--warn" title="预设可更新"></span> ' : ''}${eh(badge)}</span>
       </div>
       <div class="pcard-foot">
         <div class="fields protocol-pills">${protocolPills(protocols)}${providerOriginPill(p)}</div>

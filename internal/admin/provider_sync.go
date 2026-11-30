@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -108,6 +109,50 @@ func presetVersionOf(p *types.ProviderConfig) string {
 		return ""
 	}
 	return strings.TrimSpace(p.PresetVersion)
+}
+
+var presetVersionPattern = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+
+func compareVersionNumber(a, b string) int {
+	a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(a, b)
+}
+
+// Date versions use the same three numeric components. Build metadata has
+// no precedence. Unknown versions never trigger an upgrade prompt.
+func newerPresetVersion(latest, current string) bool {
+	next := presetVersionPattern.FindStringSubmatch(latest)
+	prev := presetVersionPattern.FindStringSubmatch(current)
+	if next == nil || prev == nil {
+		return false
+	}
+	for i := 1; i <= 3; i++ {
+		if cmp := compareVersionNumber(next[i], prev[i]); cmp != 0 {
+			return cmp > 0
+		}
+	}
+	if next[4] == "" || prev[4] == "" {
+		return next[4] == "" && prev[4] != ""
+	}
+	a, b := strings.Split(next[4], "."), strings.Split(prev[4], ".")
+	for i := 0; i < min(len(a), len(b)); i++ {
+		an := strings.Trim(a[i], "0123456789") == ""
+		bn := strings.Trim(b[i], "0123456789") == ""
+		if an != bn {
+			return bn // A textual prerelease identifier sorts after a numeric one.
+		}
+		cmp := strings.Compare(a[i], b[i])
+		if an {
+			cmp = compareVersionNumber(a[i], b[i])
+		}
+		if cmp != 0 {
+			return cmp > 0
+		}
+	}
+	return len(a) > len(b)
 }
 
 // vaultKeyLabels lists a provider's hub (origin=vault) key labels, using Label with an
@@ -282,7 +327,7 @@ func (s *Server) handleProvidersPresetStatus(w http.ResponseWriter, r *http.Requ
 			// carried no preset_version (hubs older than v20261126-02). When the hub
 			// is unreachable or errors, claiming "可更新" would be a lie: applying it
 			// needs the hub, so the row keeps has_update=false plus the reason.
-			if hubFetched && latest == "" && row.PresetID != "" && !strings.EqualFold(row.PresetID, "custom") {
+			if _, present := hubVersions[id]; present && latest == "" && row.PresetID != "" && !strings.EqualFold(row.PresetID, "custom") {
 				if e := findPresetEntry(lib, row.PresetID); e != nil && strings.TrimSpace(e.Version) != "" {
 					latest = strings.TrimSpace(e.Version)
 					if note == "" {
@@ -294,13 +339,7 @@ func (s *Server) handleProvidersPresetStatus(w http.ResponseWriter, r *http.Requ
 			}
 			row.LatestVersion = latest
 			row.Note = note
-			// Only claim an update when we know what the node currently runs.
-			// A hub older than v20261126-02 never sends preset_version, so the
-			// node's own version is empty and `latest != ""` is trivially true —
-			// that painted a permanent "可更新 → v2.0.0" badge on rows already at
-			// v2.0.0 (observed 2026-11-27). With no current version the honest
-			// state is "unknown", not "update available".
-			row.HasUpdate = latest != "" && row.CurrentVersion != "" && latest != row.CurrentVersion
+			row.HasUpdate = newerPresetVersion(latest, row.CurrentVersion)
 			rows = append(rows, row)
 			continue
 		}
@@ -322,7 +361,11 @@ func (s *Server) handleProvidersPresetStatus(w http.ResponseWriter, r *http.Requ
 			rows = append(rows, row)
 			continue
 		}
-		row.HasUpdate = row.LatestVersion != row.CurrentVersion
+		row.HasUpdate = newerPresetVersion(row.LatestVersion, row.CurrentVersion)
+		if row.HasUpdate && !adapterRulesEmpty(p.AdapterRules) && !adapterRulesEqual(p.AdapterRules, entry.AdapterRules) {
+			row.HasUpdate = false
+			row.Note = "规则与预设不同，未覆盖"
+		}
 		rows = append(rows, row)
 	}
 
@@ -489,6 +532,10 @@ func applyLocalPresetUpdates(cfg *types.ProxyConfig, lib presetLibrary, onlyProv
 		}
 		if latest == current {
 			skipped = append(skipped, syncSkippedRow{ID: id, Reason: "已是最新版本"})
+			continue
+		}
+		if current != "" && !newerPresetVersion(latest, current) {
+			skipped = append(skipped, syncSkippedRow{ID: id, Reason: "没有可确认的新版"})
 			continue
 		}
 		if adapterRulesEmpty(p.AdapterRules) && entry.AdapterRules != nil {

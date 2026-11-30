@@ -696,7 +696,7 @@ window.HOST = HOST;
 </script><script>
 (function () {
 const DEFAULT_OCR_INFLIGHT = '10';
-const BUILTIN_PRESET_DISPLAY = [{"id":"agnes","name":"Agnes AI","base_url":"https://apihub.agnes-ai.com/v1","anthropic_base_url":"https://apihub.agnes-ai.com/v1","protocol":"openai","version":"1.4.0","updated_at":"2026-10-18","update_notes":"Agnes 3.0 / 2.5 Flash 旗舰推理模型适配，支持 512K 长上下文与原生 Thinking 思考直通","adapter_rules":{"reasoning":{"strategy":"openai_passthrough"},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[],"max_tokens_ceiling":65536}}},{"id":"amd","name":"AMD Radeon Cloud","base_url":"https://developer.amd.com.cn/radeon/api/v1","anthropic_base_url":"https://developer.amd.com.cn/radeon/api/v1","protocol":"openai","version":"2026.10.19","updated_at":"2026-10-19","update_notes":"AMD 推理集群适配：system 消息置顶、reasoning 字段映射；reasoning.enabled 剥离改由本适配文件声明","adapter_rules":{"reasoning":{"strategy":"openai_passthrough"},"response":{"reasoning_fields":["reasoning"]},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"messages":{"deny_developer_role":true,"system_first_only":true,"merge_system":true,"strip_empty":true},"sanitization":{"strip_params":["thinking","chat_template_kwargs"],"strip_reasoning_enabled":true}}},{"id":"anthropic","name":"Anthropic 官方","base_url":"https://api.anthropic.com/v1","anthropic_base_url":"https://api.anthropic.com","protocol":"anthropic","version":"1.0.0","updated_at":"2026-11-23","update_notes":"Anthropic 官方端点原生直通：网关不做协议转换也不改写请求体","adapter_rules":{}},{"id":"bai","name":"B.AI","base_url":"https://api.b.ai/v1","anthropic_base_url":"https://api.b.ai/v1","protocol":"openai","version":"1.4.0","updated_at":"2026-10-18","update_notes":"DeepSeek-V4 Flash / Qwen 3.8 Flash 适配，原生兼容 OpenAI 与 Anthropic Messages 双通道","adapter_rules":{"reasoning":{"strategy":"openai_passthrough"},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"sanitization":{"unsupported_params":[]},"error_rules":[{"name":"credit_insufficient_balance","match_status":400,"match_keywords":["credit","balance","insufficient","欠费","余额不足"],"action":"quota_exhausted","cooldown_sec":1800,"failover":true}]}},{"id":"baidu-qianfan","name":"百度千帆","base_url":"https://qianfan.baidubce.com/v2/tokenplan/personal","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"千帆接入：personal/team/api 三档端点，协议按上游原生能力直通","adapter_rules":{}},{"id":"bailian-token-plan","name":"阿里云百炼 Token Plan","base_url":"https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1","anthropic_base_url":"https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"百炼 Token 套餐接入：OpenAI 兼容端点直通，Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"bedrock","name":"AWS Bedrock","base_url":"https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"Bedrock Runtime 接入：OpenAI 兼容端点直通，模型 ID 原样透传（不自动补前缀）","adapter_rules":{}},{"id":"cline","name":"Cline","base_url":"https://api.cline.bot/api/v1","anthropic_base_url":null,"protocol":"openai","version":"1.1.1","updated_at":"2026-10-30","update_notes":"Cline 官方 API 非流式响应为 {\"data\":{...}} 信封；网关自动解包为 OpenAI ChatCompletion","adapter_rules":{"reasoning":{"strategy":"openai_passthrough","supported_levels":["none","low","medium","high"]},"model_alias":{"cline-free/muse-spark-1.3-contributor":"meta/muse-spark-1.3-contributor","cline-free/muse-spark-1.3":"meta/muse-spark-1.3","cline-free/muse-spark-1.2-contributor":"meta/muse-spark-1.2-contributor"},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[]},"error_rules":[{"name":"upstream_rate_limited","match_status":500,"match_keywords":["429","rate-limited","upstream_provider_shared_pool"],"action":"failover","cooldown_sec":60,"failover":true}],"response":{"unwrap_root":"data"}}},{"id":"deepseek","name":"DeepSeek 官方开放平台","base_url":"https://api.deepseek.com/v1","anthropic_base_url":"https://api.deepseek.com/anthropic","protocol":"openai","version":"1.3.0","updated_at":"2026-11-23","update_notes":"DeepSeek 官方平台直连适配，支持 V3 全尺寸旗舰与 R1 reasoning_content 思考流纯净透传；补齐 Anthropic 端点 https://api.deepseek.com/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{"reasoning":{"strategy":"openai_passthrough","supported_levels":["none","low","medium","high"]},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[]}}},{"id":"google","name":"Google AI Studio","base_url":"https://generativelanguage.googleapis.com/v1beta/openai","anthropic_base_url":null,"protocol":"google_openai","version":"1.2.0","updated_at":"2026-10-18","update_notes":"Google Gemini 3.5 / 2.5 系列 Thinking Config 思考等级 (low/medium/high) 自动适配映射","adapter_rules":{"reasoning":{"strategy":"gemini_thinking_matrix","none_action":"include_thoughts_false","headroom_elevation":true,"model_matrix":{"flash":["minimal","low","medium","high"],"pro":["low","medium","high"]}},"tools":{"normalize_choice_to_string":false,"strip_json_schema":true,"deep_schema_sanitization":true,"rescue_from_text":true},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[]}}},{"id":"groq","name":"Groq","base_url":"https://api.groq.com/openai/v1","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"Groq 官方端点直通：OpenAI 协议原样透传","adapter_rules":{}},{"id":"kimi-code-cn","name":"Kimi Code (国内)","base_url":"https://api.kimi.com/coding/v1","anthropic_base_url":"https://api.kimi.com/coding","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Kimi 编程套餐国内站接入：OpenAI 兼容与 Anthropic 端点均直通；补齐 Anthropic 端点 https://api.kimi.com/coding（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"kimi-code","name":"Kimi Code (国际)","base_url":"https://api.kimi.ai/coding/v1","anthropic_base_url":"https://api.kimi.ai/coding","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Kimi 编程套餐国际站接入：OpenAI 兼容与 Anthropic 端点均直通；补齐 Anthropic 端点 https://api.kimi.ai/coding（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"minimax-cn","name":"MiniMax (国内)","base_url":"https://api.minimaxi.com/v1","anthropic_base_url":"https://api.minimaxi.com/anthropic","protocol":"openai","version":"1.5.0","updated_at":"2026-11-23","update_notes":"MiniMax 国内站：沿用 minimax 适配规则（output_config 剥离、思考强制、模型名大小写映射）；补齐 Anthropic 端点 https://api.minimaxi.com/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{"reasoning":{"strategy":"openai_passthrough","supported_levels":["low","medium","high","xhigh","max"],"effort_map":{"none":"low","minimal":"low"},"force_adaptive_thinking":true,"disallow_reasoning_split_false":true},"case_sensitive_models":{"minimax-m3":"MiniMax-M3","minimax-m3.1-flash-preview":"MiniMax-M3.1-Flash-Preview"},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"sanitization":{"strip_params":["output_config"]}}},{"id":"minimax","name":"MiniMax","base_url":"https://api.minimaxi.com/v1","anthropic_base_url":"https://api.minimaxi.com/anthropic","protocol":"openai","version":"1.4.0","updated_at":"2026-10-18","update_notes":"MiniMax-M3 / M3.1-Flash-Preview 官方平台适配，OpenAI Completions 与 Anthropic Messages 双协议直通","adapter_rules":{"reasoning":{"strategy":"openai_passthrough","supported_levels":["low","medium","high","xhigh","max"],"effort_map":{"none":"low","minimal":"low"},"force_adaptive_thinking":true,"disallow_reasoning_split_false":true},"case_sensitive_models":{"minimax-m3":"MiniMax-M3","minimax-m3.1-flash-preview":"MiniMax-M3.1-Flash-Preview"},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"sanitization":{"strip_params":["output_config"]}}},{"id":"moonshot-cn","name":"Moonshot (国内)","base_url":"https://api.moonshot.cn/v1","anthropic_base_url":"https://api.moonshot.cn/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Moonshot 国内站直通：OpenAI 兼容与 Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://api.moonshot.cn/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"moonshot","name":"Moonshot (国际)","base_url":"https://api.moonshot.ai/v1","anthropic_base_url":"https://api.moonshot.ai/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Moonshot 国际站直通：OpenAI 兼容与 Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://api.moonshot.ai/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"nvidia","name":"NVIDIA NIM","base_url":"https://integrate.api.nvidia.com/v1","anthropic_base_url":null,"protocol":"openai","version":"2.0.0","updated_at":"2026-10-18","update_notes":"NVIDIA NIM 官方免费推理 API 适配，完善 404 未激活与 403/429 免费配额超限快速切换","adapter_rules":{"error_rules":[{"action":"failover","cooldown_sec":3600,"failover":true,"match_keywords":["not found for account","function","not found"],"match_status":404,"name":"model_not_activated_for_account"},{"action":"failover","cooldown_sec":90,"failover":true,"match_keywords":["rate limit","too many requests","429"],"match_status":429,"name":"free_tier_rate_limited"}],"reasoning":{"strategy":"openai_passthrough","supported_levels":["none","low","medium","high","max"]},"sanitization":{"unsupported_params":[]},"tools":{"normalize_choice_to_string":true,"rescue_from_text":false,"strip_json_schema":false},"user_tracking":{"passthrough_user":true}}},{"id":"ollama","name":"Ollama 本地","base_url":"http://localhost:11434/v1","anthropic_base_url":"http://localhost:11434","protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"本机 Ollama 直通：无鉴权、无改写，模型 ID 与 ollama list 一致","adapter_rules":{}},{"id":"openai","name":"OpenAI 官方","base_url":"https://api.openai.com/v1","anthropic_base_url":null,"protocol":"openai","version":"1.2.1","updated_at":"2026-10-19","update_notes":"OpenAI 官方端点纯净直通；reasoning.enabled（官方不支持）剥离改由本适配文件声明","adapter_rules":{"reasoning":{"strategy":"openai_passthrough","supported_levels":["none","low","medium","high"]},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[],"strip_reasoning_enabled":true}}},{"id":"opencode","name":"OpenCode Zen","base_url":"https://opencode.ai/zen/v1","anthropic_base_url":"https://opencode.ai/zen","protocol":"openai","version":"2.1.0","updated_at":"2026-11-23","update_notes":"OpenCode Zen 平台标准 OpenAI 协议适配，精简免费模型集合与 403 权限快速故障转移；补齐 Anthropic 端点 https://opencode.ai/zen（对齐 yetone/magpie 上游预设）","adapter_rules":{"error_rules":[{"action":"quota_exhausted","cooldown_sec":1800,"failover":true,"match_keywords":["FreeTierError","free tier","within OpenCode"],"match_status":403,"name":"zen_free_tier_forbidden"},{"action":"failover","cooldown_sec":300,"failover":true,"match_keywords":["FreeUsageLimitError","daily free usage limit","Rate limit exceeded"],"match_status":429,"name":"zen_daily_free_limit"}],"reasoning":{"strategy":"openai_passthrough"},"sanitization":{"unsupported_params":[]},"tools":{"normalize_choice_to_string":false,"rescue_from_text":false,"strip_json_schema":false},"user_tracking":{"passthrough_user":true}}},{"id":"openrouter","name":"OpenRouter","base_url":"https://openrouter.ai/api/v1","anthropic_base_url":"https://openrouter.ai/api/v1","protocol":"openai","version":"1.0.0","updated_at":"2026-10-18","update_notes":"OpenRouter 官方预设，收录 7 大热门免费模型 (:free) 与 OpenAI/Anthropic 双端点及 402 欠费识别","adapter_rules":{"error_rules":[{"action":"failover","cooldown_sec":120,"failover":true,"match_keywords":["rate limit","rate_limit","free-models-per-day","free_models_per_day","Rate limit exceeded"],"match_status":429,"name":"free_tier_rate_limited"},{"action":"quota_exhausted","cooldown_sec":1800,"failover":true,"match_keywords":["credit","balance","insufficient","402"],"match_status":402,"name":"negative_credit_balance"}],"inject_headers":{"HTTP-Referer":"https://github.com/khc8655/ocrprox2","X-Title":"OCRProxy"},"reasoning":{"strategy":"openai_passthrough","supported_levels":["none","minimal","low","medium","high","xhigh","max"]},"sanitization":{"unsupported_params":[]},"tools":{"normalize_choice_to_string":false,"rescue_from_text":false,"strip_json_schema":false},"user_tracking":{"passthrough_user":true}}},{"id":"qwen","name":"通义千问 DashScope","base_url":"https://dashscope.aliyuncs.com/compatible-mode/v1","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"DashScope 兼容模式直通：OpenAI 兼容端点为主，Anthropic 端点按原生协议转发","adapter_rules":{}},{"id":"sensenova","name":"商汤日日新","base_url":"https://token.sensenova.cn/v1","anthropic_base_url":"https://token.sensenova.cn/v1","protocol":"openai","version":"1.3.0","updated_at":"2026-10-18","update_notes":"商汤 SenseNova 平台 GLM-5.2 与多模态 OCR 高速识别适配，Messages 原生直通","adapter_rules":{"reasoning":{"strategy":"openai_passthrough","supported_levels":["none","low","medium","high","max"]},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[]}}},{"id":"siliconflow","name":"硅基流动","base_url":"https://api.siliconflow.cn/v1","anthropic_base_url":null,"protocol":"openai","version":"1.2.0","updated_at":"2026-10-18","update_notes":"硅基流动高并发推理平台，DeepSeek-V3/R1 与开源大模型及向量/重排端点全链路适配","adapter_rules":{"reasoning":{"strategy":"openai_passthrough","supported_levels":["none","low","medium","high"]},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[]}}},{"id":"stepfun","name":"阶跃星辰","base_url":"https://api.stepfun.com/step_plan","anthropic_base_url":null,"protocol":"openai","version":"1.2.0","updated_at":"2026-10-18","update_notes":"阶跃星辰 Step-3.7-Flash 平台适配，reasoning_effort 自动兼容与 deepseek 思考格式注入","adapter_rules":{"reasoning":{"strategy":"openai_passthrough"},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[]}}},{"id":"tencent-cloud","name":"腾讯云 TokenHub","base_url":"https://tokenhub.tencentmaas.com/plan/v3","anthropic_base_url":"https://tokenhub.tencentmaas.com/plan/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"TokenHub 接入：plan/cn/intl 三档端点，协议按上游原生能力直通；补齐 Anthropic 端点 https://tokenhub.tencentmaas.com/plan/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"tokenrhythm","name":"TokenRhythm","base_url":"https://tokenrhythm.studio/v1","anthropic_base_url":null,"protocol":"openai","version":"1.2.0","updated_at":"2026-10-18","update_notes":"TokenRhythm 聚合平台多模型路由适配，支持 OpenAI 兼容接口高速直通","adapter_rules":{"reasoning":{"strategy":"openai_passthrough","supported_levels":["none","low","medium","high"]},"tools":{"normalize_choice_to_string":false,"strip_json_schema":false,"rescue_from_text":false},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[]}}},{"id":"vertex","name":"Google Vertex AI","base_url":"https://aiplatform.googleapis.com/v1beta1/projects/{project_id}/locations/global/endpoints/openapi","anthropic_base_url":null,"protocol":"vertex_openai","version":"1.1.0","updated_at":"2026-10-18","update_notes":"Google Cloud Vertex AI 专属适配，多 region 动态端点计算与 ThoughtSplitter 思考流分离","adapter_rules":{"model_alias":{"gemini-3.8-flash":"google/gemini-3.8-flash"},"ensure_google_prefix":true,"reasoning":{"strategy":"gemini_thinking_matrix","none_action":"include_thoughts_false","headroom_elevation":true,"model_matrix":{"flash":["minimal","low","medium","high"],"pro":["low","medium","high"]},"thought_tag_marker":true},"tools":{"normalize_choice_to_string":false,"strip_json_schema":true,"deep_schema_sanitization":true,"rescue_from_text":true},"user_tracking":{"passthrough_user":true},"sanitization":{"unsupported_params":[]}}},{"id":"volcengine","name":"火山引擎方舟","base_url":"https://ark.cn-beijing.volces.com/api/coding/v3","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"方舟接入：coding/plan/v3 三档端点，协议按上游原生能力直通","adapter_rules":{}},{"id":"zai","name":"Z.ai","base_url":"https://api.z.ai/api/paas/v4","anthropic_base_url":"https://api.z.ai/api/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Z.ai 接入：api 与 coding 两档端点，Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://api.z.ai/api/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"zhipu","name":"智谱 BigModel","base_url":"https://open.bigmodel.cn/api/paas/v4","anthropic_base_url":"https://open.bigmodel.cn/api/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"智谱开放平台接入：api 与 coding 两档端点，Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://open.bigmodel.cn/api/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}}];
+const BUILTIN_PRESET_DISPLAY = [{"id":"agnes","name":"Agnes AI","base_url":"https://apihub.agnes-ai.com/v1","anthropic_base_url":"https://apihub.agnes-ai.com/v1","protocol":"openai","version":"1.4.0","updated_at":"2026-10-18","update_notes":"Agnes 3.0 / 2.5 Flash 旗舰推理模型适配，支持 512K 长上下文与原生 Thinking 思考直通","adapter_rules":{}},{"id":"amd","name":"AMD Radeon Cloud","base_url":"https://developer.amd.com.cn/radeon/api/v1","anthropic_base_url":"https://developer.amd.com.cn/radeon/api/v1","protocol":"openai","version":"2026.10.19","updated_at":"2026-10-19","update_notes":"AMD 推理集群适配：system 消息置顶、reasoning 字段映射；reasoning.enabled 剥离改由本适配文件声明","adapter_rules":{"strip_reasoning_enabled":true,"strip_params":["thinking","chat_template_kwargs"]}},{"id":"anthropic","name":"Anthropic 官方","base_url":"https://api.anthropic.com/v1","anthropic_base_url":"https://api.anthropic.com","protocol":"anthropic","version":"1.0.0","updated_at":"2026-11-23","update_notes":"Anthropic 官方端点原生直通：网关不做协议转换也不改写请求体","adapter_rules":{}},{"id":"bai","name":"B.AI","base_url":"https://api.b.ai/v1","anthropic_base_url":"https://api.b.ai/v1","protocol":"openai","version":"1.4.0","updated_at":"2026-10-18","update_notes":"DeepSeek-V4 Flash / Qwen 3.8 Flash 适配，原生兼容 OpenAI 与 Anthropic Messages 双通道","adapter_rules":{}},{"id":"baidu-qianfan","name":"百度千帆","base_url":"https://qianfan.baidubce.com/v2/tokenplan/personal","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"千帆接入：personal/team/api 三档端点，协议按上游原生能力直通","adapter_rules":{}},{"id":"bailian-token-plan","name":"阿里云百炼 Token Plan","base_url":"https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1","anthropic_base_url":"https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"百炼 Token 套餐接入：OpenAI 兼容端点直通，Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"bedrock","name":"AWS Bedrock","base_url":"https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"Bedrock Runtime 接入：OpenAI 兼容端点直通，模型 ID 原样透传（不自动补前缀）","adapter_rules":{}},{"id":"cline","name":"Cline","base_url":"https://api.cline.bot/api/v1","anthropic_base_url":null,"protocol":"openai","version":"1.1.1","updated_at":"2026-10-30","update_notes":"Cline 官方 API 非流式响应为 {\"data\":{...}} 信封；网关自动解包为 OpenAI ChatCompletion","adapter_rules":{}},{"id":"deepseek","name":"DeepSeek 官方开放平台","base_url":"https://api.deepseek.com/v1","anthropic_base_url":"https://api.deepseek.com/anthropic","protocol":"openai","version":"1.3.0","updated_at":"2026-11-23","update_notes":"DeepSeek 官方平台直连适配，支持 V3 全尺寸旗舰与 R1 reasoning_content 思考流纯净透传；补齐 Anthropic 端点 https://api.deepseek.com/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"google","name":"Google AI Studio","base_url":"https://generativelanguage.googleapis.com/v1beta/openai","anthropic_base_url":null,"protocol":"google_openai","version":"1.2.0","updated_at":"2026-10-18","update_notes":"Google Gemini 3.5 / 2.5 系列 Thinking Config 思考等级 (low/medium/high) 自动适配映射","adapter_rules":{"gemini_compat":true,"rescue_from_text":true}},{"id":"groq","name":"Groq","base_url":"https://api.groq.com/openai/v1","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"Groq 官方端点直通：OpenAI 协议原样透传","adapter_rules":{}},{"id":"kimi-code-cn","name":"Kimi Code (国内)","base_url":"https://api.kimi.com/coding/v1","anthropic_base_url":"https://api.kimi.com/coding","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Kimi 编程套餐国内站接入：OpenAI 兼容与 Anthropic 端点均直通；补齐 Anthropic 端点 https://api.kimi.com/coding（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"kimi-code","name":"Kimi Code (国际)","base_url":"https://api.kimi.ai/coding/v1","anthropic_base_url":"https://api.kimi.ai/coding","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Kimi 编程套餐国际站接入：OpenAI 兼容与 Anthropic 端点均直通；补齐 Anthropic 端点 https://api.kimi.ai/coding（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"minimax-cn","name":"MiniMax (国内)","base_url":"https://api.minimaxi.com/v1","anthropic_base_url":"https://api.minimaxi.com/anthropic","protocol":"openai","version":"1.5.0","updated_at":"2026-11-23","update_notes":"MiniMax 国内站：沿用 minimax 适配规则（output_config 剥离、思考强制、模型名大小写映射）；补齐 Anthropic 端点 https://api.minimaxi.com/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{"thinking_policy":"force","strip_params":["output_config"]}},{"id":"minimax","name":"MiniMax","base_url":"https://api.minimaxi.com/v1","anthropic_base_url":"https://api.minimaxi.com/anthropic","protocol":"openai","version":"1.4.0","updated_at":"2026-10-18","update_notes":"MiniMax-M3 / M3.1-Flash-Preview 官方平台适配，OpenAI Completions 与 Anthropic Messages 双协议直通","adapter_rules":{"thinking_policy":"force","strip_params":["output_config"]}},{"id":"moonshot-cn","name":"Moonshot (国内)","base_url":"https://api.moonshot.cn/v1","anthropic_base_url":"https://api.moonshot.cn/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Moonshot 国内站直通：OpenAI 兼容与 Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://api.moonshot.cn/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"moonshot","name":"Moonshot (国际)","base_url":"https://api.moonshot.ai/v1","anthropic_base_url":"https://api.moonshot.ai/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Moonshot 国际站直通：OpenAI 兼容与 Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://api.moonshot.ai/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"nvidia","name":"NVIDIA NIM","base_url":"https://integrate.api.nvidia.com/v1","anthropic_base_url":null,"protocol":"openai","version":"2.0.0","updated_at":"2026-10-18","update_notes":"NVIDIA NIM 官方免费推理 API 适配，完善 404 未激活与 403/429 免费配额超限快速切换","adapter_rules":{"normalize_choice_to_string":true}},{"id":"ollama","name":"Ollama 本地","base_url":"http://localhost:11434/v1","anthropic_base_url":"http://localhost:11434","protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"本机 Ollama 直通：无鉴权、无改写，模型 ID 与 ollama list 一致","adapter_rules":{}},{"id":"openai","name":"OpenAI 官方","base_url":"https://api.openai.com/v1","anthropic_base_url":null,"protocol":"openai","version":"1.2.1","updated_at":"2026-10-19","update_notes":"OpenAI 官方端点纯净直通；reasoning.enabled（官方不支持）剥离改由本适配文件声明","adapter_rules":{"strip_reasoning_enabled":true}},{"id":"opencode","name":"OpenCode Zen","base_url":"https://opencode.ai/zen/v1","anthropic_base_url":"https://opencode.ai/zen","protocol":"openai","version":"2.1.0","updated_at":"2026-11-23","update_notes":"OpenCode Zen 平台标准 OpenAI 协议适配，精简免费模型集合与 403 权限快速故障转移；补齐 Anthropic 端点 https://opencode.ai/zen（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"openrouter","name":"OpenRouter","base_url":"https://openrouter.ai/api/v1","anthropic_base_url":"https://openrouter.ai/api/v1","protocol":"openai","version":"1.0.0","updated_at":"2026-10-18","update_notes":"OpenRouter 官方预设，收录 7 大热门免费模型 (:free) 与 OpenAI/Anthropic 双端点及 402 欠费识别","adapter_rules":{}},{"id":"qwen","name":"通义千问 DashScope","base_url":"https://dashscope.aliyuncs.com/compatible-mode/v1","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"DashScope 兼容模式直通：OpenAI 兼容端点为主，Anthropic 端点按原生协议转发","adapter_rules":{}},{"id":"sensenova","name":"商汤日日新","base_url":"https://token.sensenova.cn/v1","anthropic_base_url":"https://token.sensenova.cn/v1","protocol":"openai","version":"1.3.0","updated_at":"2026-10-18","update_notes":"商汤 SenseNova 平台 GLM-5.2 与多模态 OCR 高速识别适配，Messages 原生直通","adapter_rules":{}},{"id":"siliconflow","name":"硅基流动","base_url":"https://api.siliconflow.cn/v1","anthropic_base_url":null,"protocol":"openai","version":"1.2.0","updated_at":"2026-10-18","update_notes":"硅基流动高并发推理平台，DeepSeek-V3/R1 与开源大模型及向量/重排端点全链路适配","adapter_rules":{}},{"id":"stepfun","name":"阶跃星辰","base_url":"https://api.stepfun.com/step_plan","anthropic_base_url":null,"protocol":"openai","version":"1.2.0","updated_at":"2026-10-18","update_notes":"阶跃星辰 Step-3.7-Flash 平台适配，reasoning_effort 自动兼容与 deepseek 思考格式注入","adapter_rules":{}},{"id":"tencent-cloud","name":"腾讯云 TokenHub","base_url":"https://tokenhub.tencentmaas.com/plan/v3","anthropic_base_url":"https://tokenhub.tencentmaas.com/plan/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"TokenHub 接入：plan/cn/intl 三档端点，协议按上游原生能力直通；补齐 Anthropic 端点 https://tokenhub.tencentmaas.com/plan/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"tokenrhythm","name":"TokenRhythm","base_url":"https://tokenrhythm.studio/v1","anthropic_base_url":null,"protocol":"openai","version":"1.2.0","updated_at":"2026-10-18","update_notes":"TokenRhythm 聚合平台多模型路由适配，支持 OpenAI 兼容接口高速直通","adapter_rules":{}},{"id":"vertex","name":"Google Vertex AI","base_url":"https://aiplatform.googleapis.com/v1beta1/projects/{project_id}/locations/global/endpoints/openapi","anthropic_base_url":null,"protocol":"vertex_openai","version":"1.1.0","updated_at":"2026-10-18","update_notes":"Google Cloud Vertex AI 专属适配，多 region 动态端点计算与 ThoughtSplitter 思考流分离","adapter_rules":{"gemini_compat":true,"rescue_from_text":true}},{"id":"volcengine","name":"火山引擎方舟","base_url":"https://ark.cn-beijing.volces.com/api/coding/v3","anthropic_base_url":null,"protocol":"openai","version":"1.0.0","updated_at":"2026-11-23","update_notes":"方舟接入：coding/plan/v3 三档端点，协议按上游原生能力直通","adapter_rules":{}},{"id":"zai","name":"Z.ai","base_url":"https://api.z.ai/api/paas/v4","anthropic_base_url":"https://api.z.ai/api/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"Z.ai 接入：api 与 coding 两档端点，Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://api.z.ai/api/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}},{"id":"zhipu","name":"智谱 BigModel","base_url":"https://open.bigmodel.cn/api/paas/v4","anthropic_base_url":"https://open.bigmodel.cn/api/anthropic","protocol":"openai","version":"1.1.0","updated_at":"2026-11-23","update_notes":"智谱开放平台接入：api 与 coding 两档端点，Anthropic 端点按原生协议转发；补齐 Anthropic 端点 https://open.bigmodel.cn/api/anthropic（对齐 yetone/magpie 上游预设）","adapter_rules":{}}];
 const $ = (id) => document.getElementById(id);
 const ce = (t) => document.createElement(t);
 const clk = (el, fn) => el && el.addEventListener('click', fn);
@@ -2099,6 +2099,12 @@ loadActivityData({ refreshRecent: false });
 });
 clk($('btnRefreshRecentTraffic'), loadRecentTraffic);
 clk($('btnClearErrors'), clearOverviewErrors);
+clk($('btnShowMoreErrors'), () => {
+const after = overviewErrorLimit;
+overviewErrorLimit += errorPageSize;
+renderRecentRequests();
+q('#recentReqList tbody')?.rows[after]?.querySelector('button')?.focus();
+});
 for (const id of ['btnCloseRequestError', 'btnDoneRequestError']) {
 clk($(id), () => closeDialogById('requestErrorDialog'));
 }
@@ -2943,7 +2949,6 @@ head.innerHTML = `${window.renderBrandIcon ? window.renderBrandIcon(p.name || pI
 const body = $('providerDialogBody');
 if (!body) return;
 const version = effectivePresetVersion(p, meta);
-const update = state.presetUpdateFlags[pId];
 const [primaryProtocol] = providerProtocols({ api_type: p.api_type });
 const baseLabel = primaryProtocol === 'unknown' ? '基础地址' : `${PROTOCOL_LABELS[primaryProtocol]} 地址`;
 const versionDate = version && version === meta?.version ? meta.updated_at : '';
@@ -2963,8 +2968,8 @@ body.innerHTML = `
 ${isVaultProv ? `<div class="notice-strip mb-2"><span>中枢托管供应商：名称、接口地址与适配规则由中枢统一管理（只读）。如需修改请在中枢操作后点「重新拉取」。</span></div>${ruleHashDrift ? '<div class="notice-strip notice-strip--warn mb-2"><span>中枢规则已更新：本地与中枢清单不一致，请点「重新拉取」同步。</span></div>' : ''}` : ''}
 <div class="form-2col dialog-fields"><div class="dlg-secline"><span>供应商连接</span><span class="fields protocol-pills">${protocolPills(providerProtocols(p))}</span></div><label>启用</label><div id="ed_p_enable_slot"></div><label for="ed_p_name_${pId}">名称</label><div><input class="input" id="ed_p_name_${pId}" value="${eh(p.name || pId)}"${lockAttr}></div>
 ${presetId ? `<label>专用适配</label><div><div class="fields"><span class="pill">${eh(meta?.label || presetId)}</span>
-${version ? `<span class="pill">v${eh(version)}</span>` : ''}
-${update ? `<button class="btn btn--sm" type="button" id="btn_update_preset_${pId}">更新适配${typeof update === 'string' ? `至 v${eh(update)}` : ''}</button>` : ''}
+${version ? `<span class="pill">${eh(presetVersionLabel(version))}</span>` : ''}
+${isHubMode() ? '' : `<button class="btn btn--sm" type="button" id="btn_update_preset_${pId}" hidden></button>`}
 </div>
 ${versionDate ? `<div class="text-xs text-muted mt-1">${eh(versionDate)}</div>` : ''}
 </div>` : ''}
@@ -3603,7 +3608,8 @@ if (!await requestCloseProviderDialog()) return;
 switchTab('models');
 openAddModelDialog(pId);
 });
-clk(q(`#btn_update_preset_${pId}`), async (event) => {
+renderProviderPresetUpdate(pId);
+clk($(`btn_update_preset_${pId}`), async (event) => {
 if (providerDialogDirty()) return toast('请先保存当前修改，再更新预设', 'warn');
 const button = event.currentTarget;
 button.disabled = true;
@@ -3875,20 +3881,22 @@ toast(`节点加载失败: ${e.message}`, 'err');
 }
 async function refreshPresetUpdateFlags() {
 if (isHubMode() || typeof window.HOST.getPresetStatus !== 'function') return;
-try {
-const res = await window.HOST.getPresetStatus();
-const flags = {};
-if (res && res.ok && Array.isArray(res.providers)) {
-for (const row of res.providers) {
-if (row && row.id && row.has_update) flags[row.id] = String(row.latest_version || '') || true;
-}
-}
-state.presetUpdateFlags = flags;
+const config = state.config;
+const res = await window.HOST.getPresetStatus().catch(() => null);
+if (config !== state.config) return;
+const rows = res?.ok && Array.isArray(res.providers) ? res.providers : [];
+state.presetUpdateFlags = Object.fromEntries(rows.filter((row) => row?.has_update && row.latest_version)
+.map((row) => [row.id, row.latest_version]));
 updatePresetSyncStatus(res);
 renderProvidersList();
-} catch (_) {
-updatePresetSyncStatus(null);
+renderProviderPresetUpdate($('providerDialog').dataset.providerId);
 }
+function renderProviderPresetUpdate(pId) {
+const button = $(`btn_update_preset_${pId}`);
+if (!button) return;
+const update = state.presetUpdateFlags[pId];
+button.hidden = !update;
+button.textContent = update ? `更新适配至 ${presetVersionLabel(update)}` : '';
 }
 function providerUsageAvailable() {
 return isHubMode()
@@ -3915,6 +3923,9 @@ if (provider.preset_version) return provider.preset_version;
 const followsBuiltIn = (isHubMode() || provider.origin !== 'vault') &&
 (!provider.adapter_rules || (isHubMode() && !Object.keys(provider.adapter_rules).length));
 return followsBuiltIn ? meta?.version || '' : '';
+}
+function presetVersionLabel(version) {
+return `v${String(version).trim().replace(/^v/, '')}`;
 }
 function providerView(pId, p, usageAvailable) {
 const keys = (p.api_keys || []).filter(Boolean);
@@ -4006,6 +4017,7 @@ const presetId = providerPresetId(p);
 const meta = presetId ? presetMetaForProvider(p, presetId) : null;
 const version = effectivePresetVersion(p, meta);
 const update = Boolean(state.presetUpdateFlags[v.pId]);
+const badge = presetId ? `已适配${version ? ' ' + presetVersionLabel(version) : ''}` : '通用';
 const avatar = window.renderBrandIcon ? window.renderBrandIcon(name, { off: isOff }) : '';
 const protocols = providerProtocols(p);
 const used = lastUsedWord(v.lastUsed);
@@ -4013,9 +4025,7 @@ el.dataset.provider = v.pId;
 el.innerHTML = `
 <div class="pcard-top">
 ${avatar}
-<div class="pcard-name"><b title="${eh(name)}">${eh(name)}</b></div>
-${presetId ? `<span class="pcard-adapter" title="已适配">${update ? '<span class="dot dot--warn" title="预设可更新"></span> ' : ''}${version ? `v${eh(version)}` : '已适配'}</span>` : ''}
-</div><div class="pcard-foot"><div class="fields protocol-pills">${protocolPills(protocols)}${providerOriginPill(p)}</div><span class="pcard-keys tabular">${v.keys.length} 把 Key</span></div>
+<div class="pcard-name"><b title="${eh(name)}">${eh(name)}</b></div><span class="pcard-adapter" title="${eh(badge)}">${update ? '<span class="dot dot--warn" title="预设可更新"></span> ' : ''}${eh(badge)}</span></div><div class="pcard-foot"><div class="fields protocol-pills">${protocolPills(protocols)}${providerOriginPill(p)}</div><span class="pcard-keys tabular">${v.keys.length} 把 Key</span></div>
 ${used && v.group === 'recent' ? `<span class="pcard-use text-xs text-muted">${eh(used)}</span>` : ''}
 `;
 clk(el, () => {
@@ -6950,9 +6960,13 @@ const r = String(reason || '');
 return FAILURE_REASON_LABELS[r] || r;
 }
 const overviewErrorsKey = 'llmproxy_overview_errors_cleared_through';
+const errorPageSize = 50;
+const errorReplayLimit = 200;
 let overviewLoaded = false;
 let overviewLoadID = 0;
 let overviewErrors = [];
+let overviewErrorLimit = errorPageSize;
+let overviewErrorsLimited = false;
 let overviewClearedThrough = 0;
 try {
 overviewClearedThrough = Number(localStorage.getItem(overviewErrorsKey)) || 0;
@@ -7023,9 +7037,7 @@ return [rec.provider && providerNameOf(rec.provider), rec.key_id].filter(Boolean
 function errorReason(rec) {
 return reasonLabel(rec.reason) || rec.err_type || '—';
 }
-function showRequestError(rec, trigger) {
-const dlg = $('requestErrorDialog');
-const body = $('requestErrorBody');
+function requestErrorDetail(rec) {
 const attempts = Array.isArray(rec.try_failed) ? rec.try_failed : [];
 const final = attempts.at(-1) || rec;
 const attemptHtml = (attempt, index) => `<li class="reqlog-try"><div class="reqlog-try-line"><strong>${index + 1}.</strong><span>${eh(errorTarget(attempt))}</span><span class="overview-fail tabular">${eh(String(attempt.status || '无响应'))}</span><span>${eh(errorReason(attempt))}</span>
@@ -7033,10 +7045,26 @@ ${attempt.ms ? `<span class="text-muted tabular">${Number(attempt.ms)}ms</span>`
 </div>
 ${attempt.err ? `<div class="reqlog-err">${eh(scrubUiText(attempt.err))}</div>` : ''}
 </li>`;
-body.innerHTML = `<div class="text-sm">${eh(rec.req || '—')} · ${eh(fmtTime(rec.t))} · ${eh(errorReason(final))}</div>
+return `<div class="text-sm" title="${eh(new Date(rec.t * 1000).toLocaleString())}">${eh(rec.req || '—')} · ${eh(fmtTime(rec.t))} · ${eh(errorReason(final))}</div>
 ${attempts.length
 ? `<ol class="overview-attempts">${attempts.map(attemptHtml).join('')}</ol>`
 : `<p class="text-muted text-sm">没有上游尝试明细</p>${final.err ? `<div class="reqlog-err">${eh(scrubUiText(final.err))}</div>` : ''}`}`;
+}
+function showRequestError(requests, trigger) {
+const dlg = $('requestErrorDialog');
+const body = $('requestErrorBody');
+const detail = ce('div');
+detail.innerHTML = requestErrorDetail(requests[0]);
+body.replaceChildren(detail);
+if (requests.length > 1) {
+const picker = makePillSelect({
+sm: true, ariaLabel: '查看组内请求', value: '0',
+options: requests.map((rec, i) => ({ value: String(i), label: `${i + 1} / ${requests.length} · ${new Date(rec.t * 1000).toLocaleString()}` })),
+onChange: (i) => { detail.innerHTML = requestErrorDetail(requests[i]); },
+});
+picker.el.classList.add('mb-2');
+body.prepend(picker.el);
+}
 registerDialog(dlg.id, () => {
 closeDialog(dlg);
 if (trigger.isConnected) trigger.focus();
@@ -7045,31 +7073,43 @@ openDialog(dlg, { focus: 'btnCloseRequestError' });
 }
 function renderRecentRequests() {
 const container = $('recentReqList');
-const errors = overviewErrors.filter((rec) => rec.t > overviewClearedThrough);
-$('overviewErrorsTitle').textContent = `错误日志 · ${errors.length}`;
-$('btnClearErrors').disabled = errors.length === 0;
+const groups = [];
+let count = 0;
+for (const rec of overviewErrors.slice().reverse()) {
+if (rec.t <= overviewClearedThrough) continue;
+count++;
+const final = rec.try_failed?.at(-1) || rec;
+const key = JSON.stringify([rec.req, rec.status, final.provider, final.key_id, final.reason, final.err_type]);
+const last = groups.at(-1);
+if (last?.key === key) last.requests.push(rec);
+else groups.push({ key, final, requests: [rec] });
+}
+const heading = $('overviewErrorsTitle');
+heading.textContent = `错误日志 · ${count}${overviewErrorsLimited ? '（近期）' : ''}`;
+heading.title = overviewErrorsLimited ? `查阅范围为最近 ${errorReplayLimit} 条失败或重试记录` : '';
+$('btnClearErrors').disabled = count === 0;
+toggle('btnShowMoreErrors', groups.length > overviewErrorLimit);
 container.replaceChildren();
-if (!errors.length) {
-container.appendChild(listRow({ title: overviewLoaded ? '当前周期暂无失败请求' : '正在加载错误日志…', cls: 'text-muted' }));
+if (!count) {
+container.appendChild(listRow({ title: overviewLoaded ? '查阅范围内暂无失败请求' : '正在加载错误日志…', cls: 'text-muted' }));
 return;
 }
 const wrap = ce('div');
 wrap.className = 'table-wrap';
 const table = ce('table');
 table.className = 'data-table overview-errors';
-table.innerHTML = '<thead><tr><th>时间</th><th>模型</th><th>供应商 / Key</th><th>状态</th><th>原因</th><th class="r">尝试</th></tr></thead>';
+table.innerHTML = '<thead><tr><th>时间</th><th>模型</th><th>供应商 / Key</th><th>状态</th><th>原因</th><th class="r">请求数</th></tr></thead>';
 const body = table.createTBody();
-for (const rec of errors.slice().reverse()) {
-const final = rec.try_failed?.at(-1) || rec;
+for (const { final, requests } of groups.slice(0, overviewErrorLimit)) {
+const rec = requests[0];
 const row = body.insertRow();
 row.className = 'reqlog-row';
 const model = rec.req || '—';
 const status = Number(rec.status) || '—';
-const attempts = Number(rec.tries) || 0;
-row.innerHTML = `<td class="tabular text-muted" title="${eh(new Date(rec.t * 1000).toLocaleString())}">${eh(fmtTime(rec.t))}</td><td><button type="button" class="overview-error-button">${lineText(model)}</button></td><td class="text-muted">${lineText(errorTarget(final))}</td><td><span class="overview-fail tabular">${status}</span></td><td>${lineText(errorReason(final))}</td><td class="tabular text-muted">${attempts} 次</td>`;
+row.innerHTML = `<td class="tabular text-muted" title="${eh(new Date(rec.t * 1000).toLocaleString())}">${eh(fmtTime(rec.t))}</td><td><button type="button" class="overview-error-button">${lineText(model)}</button></td><td class="text-muted">${lineText(errorTarget(final))}</td><td><span class="overview-fail tabular">${status}</span></td><td>${lineText(errorReason(final))}</td><td class="r tabular text-muted">${requests.length}</td>`;
 const button = row.querySelector('button');
 button.setAttribute('aria-label', `查看 ${model} 的失败详情`);
-clk(row, () => showRequestError(rec, button));
+clk(row, () => showRequestError(requests, button));
 }
 wrap.appendChild(table);
 container.appendChild(wrap);
@@ -7109,7 +7149,7 @@ const withDetail = failed || Boolean(rec.try_failed?.length);
 const provider = rec.provider || rec.try_failed?.at(-1)?.provider;
 row.innerHTML = `<td class="tabular text-muted" title="${eh(date.toLocaleString())}">${eh(date.toLocaleTimeString([], { hour12: false }))}</td><td>${lineText(rec.req || '—')}</td><td>${lineText(provider ? `${rec.served || '—'} · ${providerNameOf(provider)}` : rec.served || '—')}</td><td class="r tabular">${(Number(rec.in) || 0).toLocaleString()}</td><td class="r tabular">${(Number(rec.out) || 0).toLocaleString()}</td><td class="r tabular">${rec.stream && rec.ttft_ms > 0 ? requestDuration(rec.ttft_ms) : '—'}</td><td class="r tabular">${requestDuration(rec.ms)}</td><td class="r tabular">${requestSpeed(rec)}</td><td>${withDetail ? `<button type="button" class="overview-error-button" aria-label="查看 ${eh(rec.req || '请求')} 的失败尝试">${statusHtml}</button>` : statusHtml}</td>`;
 const button = row.querySelector('button');
-clk(button, () => showRequestError(rec, button));
+clk(button, () => showRequestError([rec], button));
 }
 wrap.appendChild(table);
 container.replaceChildren(wrap);
@@ -7137,6 +7177,7 @@ container.removeAttribute('aria-busy');
 async function loadActivityData({ refreshRecent = true } = {}) {
 if (!window.HOST.getToken()) return;
 if (refreshRecent) loadRecentTraffic();
+else overviewErrorLimit = errorPageSize;
 const loadID = ++overviewLoadID;
 const period = state.currentPeriod;
 const start = usagePeriodStart(period);
@@ -7145,13 +7186,15 @@ const box = $('fullOverviewBox');
 box.setAttribute('aria-busy', 'true');
 const [usage, recent] = await Promise.allSettled([
 window.HOST.getUsage(period, tz),
-window.HOST.getRecentRequests(200, true),
+window.HOST.getRecentRequests(errorReplayLimit, true, true),
 ]);
 if (loadID !== overviewLoadID) return;
 box.removeAttribute('aria-busy');
 overviewLoaded = true;
+const replay = recent.value?.requests || [];
+overviewErrorsLimited = !recent.value?.truncated && replay[0]?.t >= start;
 if (recent.value?.ok) {
-overviewErrors = (recent.value.requests || []).filter((rec) => rec.t >= start && isFailedRequest(rec));
+overviewErrors = replay.filter((rec) => rec.t >= start && isFailedRequest(rec));
 renderRecentRequests();
 } else {
 overviewErrors = [];
@@ -7175,6 +7218,7 @@ message: '从此浏览器隐藏已记录的错误。用量统计和服务器账�
 confirmText: '清空',
 });
 if (!ok) return;
+overviewErrorLimit = errorPageSize;
 overviewClearedThrough = Math.floor(Date.now() / 1000);
 try {
 localStorage.setItem(overviewErrorsKey, String(overviewClearedThrough));
@@ -7620,7 +7664,7 @@ try {
 lastSync = fmtTime(localStorage.getItem(presetSyncTimeKey));
 } catch (_) {}
 const status = res?.ok
-? (res.update_count > 0 ? `${res.update_count} 个可更新` : '预设已是最新')
+? (res.update_count > 0 ? `${res.update_count} 个可更新` : '暂无可确认的新版')
 : '预设状态未知';
 meta.title = meta.textContent = [versions.length === 1 ? versions[0] : '', status, lastSync ? `上次同步 ${lastSync}` : '尚无同步记录'].filter(Boolean).join(' · ');
 }

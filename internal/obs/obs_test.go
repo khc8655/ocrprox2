@@ -1,6 +1,7 @@
 package obs
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -109,20 +110,19 @@ func TestUsageManager_FullMode(t *testing.T) {
 
 	// Record a retried request that failed with 500
 	mgr.RecordRequest(types.RequestTrace{
-		ID:            "req-2",
-		Timestamp:     now,
-		Mode:          "agent",
-		Endpoint:      "/v1/chat/completions",
-		ReqModel:      "gpt-4o",
-		ServedModel:   "gpt-4o-2024-05-13",
-		WinnerProvider:"openai",
-		WinnerKey:     "hk-02",
-		Status:        500,
-		InTokens:      80,
-		OutTokens:     0,
-		TTFTMillis:    250,
-		TotalMillis:   700,
-		RetriedMillis: 300,
+		ID:             "req-2",
+		Timestamp:      now,
+		Mode:           "agent",
+		Endpoint:       "/v1/chat/completions",
+		ReqModel:       "gpt-4o",
+		WinnerProvider: "openai",
+		WinnerKey:      "hk-02",
+		Status:         500,
+		InTokens:       80,
+		OutTokens:      0,
+		TTFTMillis:     250,
+		TotalMillis:    700,
+		RetriedMillis:  300,
 		Tries: []types.Try{
 			{Attempt: 1, Status: 429, Reason: "rate_limit"},
 			{Attempt: 2, Status: 500, Reason: "server_error"},
@@ -199,6 +199,23 @@ func TestUsageManager_FullMode(t *testing.T) {
 	// avg_total_ms: (500 + 700) / 2 = 600
 	if totals["avg_total_ms"] != int64(600) {
 		t.Errorf("expected totals.avg_total_ms == 600, got %v", totals["avg_total_ms"])
+	}
+
+	modelsJSON, err := json.Marshal(stats["models"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var models map[string]struct {
+		Requests int
+		Failed   int
+		Out      int `json:"out_tokens"`
+	}
+	if err := json.Unmarshal(modelsJSON, &models); err != nil {
+		t.Fatal(err)
+	}
+	row := models["gpt-4o"]
+	if len(models) != 1 || row.Requests != 2 || row.Failed != 1 || row.Out != 50 {
+		t.Errorf("expected one public model with both requests and their tokens, got %s", modelsJSON)
 	}
 }
 

@@ -23,9 +23,13 @@
 
 
   const overviewErrorsKey = 'llmproxy_overview_errors_cleared_through';
+  const errorPageSize = 50;
+  const errorReplayLimit = 200;
   let overviewLoaded = false;
   let overviewLoadID = 0;
   let overviewErrors = [];
+  let overviewErrorLimit = errorPageSize;
+  let overviewErrorsLimited = false;
   let overviewClearedThrough = 0;
   try {
     overviewClearedThrough = Number(localStorage.getItem(overviewErrorsKey)) || 0;
@@ -104,9 +108,7 @@
     return reasonLabel(rec.reason) || rec.err_type || '—';
   }
 
-  function showRequestError(rec, trigger) {
-    const dlg = $('requestErrorDialog');
-    const body = $('requestErrorBody');
+  function requestErrorDetail(rec) {
     const attempts = Array.isArray(rec.try_failed) ? rec.try_failed : [];
     const final = attempts.at(-1) || rec;
     const attemptHtml = (attempt, index) => `<li class="reqlog-try">
@@ -118,10 +120,27 @@
       </div>
       ${attempt.err ? `<div class="reqlog-err">${eh(scrubUiText(attempt.err))}</div>` : ''}
     </li>`;
-    body.innerHTML = `<div class="text-sm">${eh(rec.req || '—')} · ${eh(fmtTime(rec.t))} · ${eh(errorReason(final))}</div>
+    return `<div class="text-sm" title="${eh(new Date(rec.t * 1000).toLocaleString())}">${eh(rec.req || '—')} · ${eh(fmtTime(rec.t))} · ${eh(errorReason(final))}</div>
       ${attempts.length
         ? `<ol class="overview-attempts">${attempts.map(attemptHtml).join('')}</ol>`
         : `<p class="text-muted text-sm">没有上游尝试明细</p>${final.err ? `<div class="reqlog-err">${eh(scrubUiText(final.err))}</div>` : ''}`}`;
+  }
+
+  function showRequestError(requests, trigger) {
+    const dlg = $('requestErrorDialog');
+    const body = $('requestErrorBody');
+    const detail = ce('div');
+    detail.innerHTML = requestErrorDetail(requests[0]);
+    body.replaceChildren(detail);
+    if (requests.length > 1) {
+      const picker = makePillSelect({
+        sm: true, ariaLabel: '查看组内请求', value: '0',
+        options: requests.map((rec, i) => ({ value: String(i), label: `${i + 1} / ${requests.length} · ${new Date(rec.t * 1000).toLocaleString()}` })),
+        onChange: (i) => { detail.innerHTML = requestErrorDetail(requests[i]); },
+      });
+      picker.el.classList.add('mb-2');
+      body.prepend(picker.el);
+    }
     registerDialog(dlg.id, () => {
       closeDialog(dlg);
       if (trigger.isConnected) trigger.focus();
@@ -131,12 +150,25 @@
 
   function renderRecentRequests() {
     const container = $('recentReqList');
-    const errors = overviewErrors.filter((rec) => rec.t > overviewClearedThrough);
-    $('overviewErrorsTitle').textContent = `错误日志 · ${errors.length}`;
-    $('btnClearErrors').disabled = errors.length === 0;
+    const groups = [];
+    let count = 0;
+    for (const rec of overviewErrors.slice().reverse()) {
+      if (rec.t <= overviewClearedThrough) continue;
+      count++;
+      const final = rec.try_failed?.at(-1) || rec;
+      const key = JSON.stringify([rec.req, rec.status, final.provider, final.key_id, final.reason, final.err_type]);
+      const last = groups.at(-1);
+      if (last?.key === key) last.requests.push(rec);
+      else groups.push({ key, final, requests: [rec] });
+    }
+    const heading = $('overviewErrorsTitle');
+    heading.textContent = `错误日志 · ${count}${overviewErrorsLimited ? '（近期）' : ''}`;
+    heading.title = overviewErrorsLimited ? `查阅范围为最近 ${errorReplayLimit} 条失败或重试记录` : '';
+    $('btnClearErrors').disabled = count === 0;
+    toggle('btnShowMoreErrors', groups.length > overviewErrorLimit);
     container.replaceChildren();
-    if (!errors.length) {
-      container.appendChild(listRow({ title: overviewLoaded ? '当前周期暂无失败请求' : '正在加载错误日志…', cls: 'text-muted' }));
+    if (!count) {
+      container.appendChild(listRow({ title: overviewLoaded ? '查阅范围内暂无失败请求' : '正在加载错误日志…', cls: 'text-muted' }));
       return;
     }
 
@@ -144,24 +176,23 @@
     wrap.className = 'table-wrap';
     const table = ce('table');
     table.className = 'data-table overview-errors';
-    table.innerHTML = '<thead><tr><th>时间</th><th>模型</th><th>供应商 / Key</th><th>状态</th><th>原因</th><th class="r">尝试</th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>时间</th><th>模型</th><th>供应商 / Key</th><th>状态</th><th>原因</th><th class="r">请求数</th></tr></thead>';
     const body = table.createTBody();
-    for (const rec of errors.slice().reverse()) {
-      const final = rec.try_failed?.at(-1) || rec;
+    for (const { final, requests } of groups.slice(0, overviewErrorLimit)) {
+      const rec = requests[0];
       const row = body.insertRow();
       row.className = 'reqlog-row';
       const model = rec.req || '—';
       const status = Number(rec.status) || '—';
-      const attempts = Number(rec.tries) || 0;
       row.innerHTML = `<td class="tabular text-muted" title="${eh(new Date(rec.t * 1000).toLocaleString())}">${eh(fmtTime(rec.t))}</td>
         <td><button type="button" class="overview-error-button">${lineText(model)}</button></td>
         <td class="text-muted">${lineText(errorTarget(final))}</td>
         <td><span class="overview-fail tabular">${status}</span></td>
         <td>${lineText(errorReason(final))}</td>
-        <td class="tabular text-muted">${attempts} 次</td>`;
+        <td class="r tabular text-muted">${requests.length}</td>`;
       const button = row.querySelector('button');
       button.setAttribute('aria-label', `查看 ${model} 的失败详情`);
-      clk(row, () => showRequestError(rec, button));
+      clk(row, () => showRequestError(requests, button));
     }
     wrap.appendChild(table);
     container.appendChild(wrap);
@@ -212,7 +243,7 @@
         <td class="r tabular">${requestSpeed(rec)}</td>
         <td>${withDetail ? `<button type="button" class="overview-error-button" aria-label="查看 ${eh(rec.req || '请求')} 的失败尝试">${statusHtml}</button>` : statusHtml}</td>`;
       const button = row.querySelector('button');
-      clk(button, () => showRequestError(rec, button));
+      clk(button, () => showRequestError([rec], button));
     }
     wrap.appendChild(table);
     container.replaceChildren(wrap);
@@ -242,6 +273,7 @@
   async function loadActivityData({ refreshRecent = true } = {}) {
     if (!window.HOST.getToken()) return;
     if (refreshRecent) loadRecentTraffic();
+    else overviewErrorLimit = errorPageSize;
     const loadID = ++overviewLoadID;
     const period = state.currentPeriod;
     const start = usagePeriodStart(period);
@@ -250,13 +282,15 @@
     box.setAttribute('aria-busy', 'true');
     const [usage, recent] = await Promise.allSettled([
       window.HOST.getUsage(period, tz),
-      window.HOST.getRecentRequests(200, true),
+      window.HOST.getRecentRequests(errorReplayLimit, true, true),
     ]);
     if (loadID !== overviewLoadID) return;
     box.removeAttribute('aria-busy');
     overviewLoaded = true;
+    const replay = recent.value?.requests || [];
+    overviewErrorsLimited = !recent.value?.truncated && replay[0]?.t >= start;
     if (recent.value?.ok) {
-      overviewErrors = (recent.value.requests || []).filter((rec) => rec.t >= start && isFailedRequest(rec));
+      overviewErrors = replay.filter((rec) => rec.t >= start && isFailedRequest(rec));
       renderRecentRequests();
     } else {
       overviewErrors = [];
@@ -281,6 +315,7 @@
       confirmText: '清空',
     });
     if (!ok) return;
+    overviewErrorLimit = errorPageSize;
     overviewClearedThrough = Math.floor(Date.now() / 1000);
     try {
       localStorage.setItem(overviewErrorsKey, String(overviewClearedThrough));
