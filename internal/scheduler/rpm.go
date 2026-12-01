@@ -75,6 +75,20 @@ func (l *RPMLimiter) Allow(who string, limit int) bool {
 	return len(ts) < limit
 }
 
+// readyAt returns the first time the window has room, or zero if it has room now.
+func (l *RPMLimiter) readyAt(who string, limit int, now time.Time) time.Time {
+	if limit <= 0 {
+		return time.Time{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ts := l.pruneLocked(who, now)
+	if len(ts) < limit {
+		return time.Time{}
+	}
+	return ts[len(ts)-limit].Add(l.window)
+}
+
 // TryAcquire checks if who has room under limit. If true, records a request timestamp at now
 // and returns true; otherwise returns false without modifying timestamps.
 // A limit <= 0 means unlimited.

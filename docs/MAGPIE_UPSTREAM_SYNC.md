@@ -136,10 +136,10 @@
 | 本仓模块 | 行数 | 上游锚点 | 同源的部分 | 尚未对齐的部分 |
 |---|---:|---|---|---|
 | `internal/scheduler/lanes.go` | 373 | `gateway/concurrency.go`（633） | `Lane{Busy,Waiting,Limit}` 结构；`tryTake`/`take`/`await` 的「满则排队、排队不算失败」语义；`signal` 唤醒；**`laneMate`/`waitMate`**：排队的请求每次被唤醒都重走整张候选表，取第一个有余量的 key（2026-11-21 补齐，30 请求闭集实测 1.815s → 121ms） | 上游按 lane 的 FIFO 队列与位次保留；上游 `QueueLimit`/`QueueWait` 超限即 429 + `Retry-After`，我们只有单请求 `QueueWait` 上限、无队列长度上限 |
-| `internal/scheduler/rpm.go` | 105 | `gateway/rpm.go`（294） | 每 key 滑动窗口 RPM，一次真实尝试消耗一个 token | 上游按「账号/分组」聚合的窗口 |
-| `internal/scheduler/errorbody.go` | 142 | `routing.go` `carriedStatus`、`fallback.go` `namedStatus`/`namedStatusOf` | HTTP 200 里裹错误体 → 按错误处理并换 key；命名状态码取自错误对象的数字 `code`/`status` | 上游还覆盖 `finish_reason:"error"`、流内 `eventError`/`eventEmptyEnd` |
+| `internal/scheduler/rpm.go` | — | `gateway/rpm.go` | 滑动窗口 RPM，短时等待额度，超出预算返回 429 与 `Retry-After`。本仓 OCR 等待期间释放上游并发槽，本地 429 只计节点请求失败。 | 上游对通用请求也应用 RPM 排队 |
+| `internal/scheduler/errorbody.go` | 142 | `routing.go` `carriedStatus`、`fallback.go` `namedStatus`/`namedStatusOf` | HTTP 200 里裹错误体 → 按错误处理并换 key；命名状态码取自错误对象的数字 `code`/`status` | SSE 判定见 `stream_completion.go` |
 | `internal/scheduler/cooldown.go` | 555 | `gateway/routing.go` | `forbiddenAlike`：两把 key 同一客户端错误不误封（约 30 行思想） | 上游按状态码/retry-after/供应商窗口的细分冷却 |
-| `internal/scheduler/peek.go` | 283 | `gateway/sse.go`（148） | 首包 Peek、流内裸 JSON 错误识别、`: keepalive` | 上游更细的 SSE 事件解析 |
+| `internal/scheduler/peek.go`、`stream_completion.go` | — | `gateway/sse.go`、`fallback.go` `eventError`/`eventEmptyEnd` | 首包 Peek、`: keepalive`、输出前识别空流与错误并按策略切换、输出后断流记失败 | 更细的供应商专用事件解析 |
 | `internal/obs/trace.go` | 72 | `gateway/trace.go`（1,206） | 最近 60 条 `Tries` 环形回放的思想 | 上游 trace 含更完整的成本/缓存字段 |
 | `internal/obs/usage.go` | 1,245 | `usage/usage.go`（1,322） | `usage.jsonl` 单句柄追加账本 + `today/7d/30d` 聚合 | 上游的 speed/advisor 等新指标 |
 | `internal/crypto/crypto.go` | 254 | `backup/backup.go` + `backup/data.go` | PBKDF2-SHA256 + AES-256-GCM 信封**算法** | **格式不兼容**：我们是 `llmproxy-encrypted`，上游是 `magpie-data`/`magpie-backup`；另有 1 代 Fernet 兼容。**无跟随义务** |

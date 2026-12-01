@@ -121,6 +121,18 @@ func (c *stickySet) set(k, keyTag string) {
 	c.items[k] = c.lru.PushFront(ent)
 }
 
+func (c *stickySet) forget(k, keyTag string, started time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem := c.items[k]; elem != nil {
+		entry := elem.Value.(*stickyEntry)
+		if entry.keyTag == keyTag && !entry.lastUsed.After(started) {
+			c.lru.Remove(elem)
+			delete(c.items, k)
+		}
+	}
+}
+
 func (c *stickySet) len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

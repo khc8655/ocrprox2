@@ -1017,7 +1017,7 @@ func TestPipeline_OCRBatchRotatesTenModelsAndSharesProviderRPM(t *testing.T) {
 		}
 	}
 	extra := request()
-	if extra.Code != http.StatusServiceUnavailable || !strings.Contains(extra.Body.String(), "provider RPM limit") {
+	if extra.Code != http.StatusTooManyRequests || extra.Header().Get("Retry-After") == "" || !strings.Contains(extra.Body.String(), "local RPM limit") {
 		t.Fatalf("eleventh request should respect the provider's shared limit: %d %s", extra.Code, extra.Body)
 	}
 	select {

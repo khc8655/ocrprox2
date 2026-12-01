@@ -269,8 +269,8 @@ func (m *CooldownManager) rateLimitRemaining(provider, model, keyID string) time
 		m.cooldowns[KeyModelTarget(provider, keyID, "")].Sub(now))
 }
 
-// A timed-out attempt does not prove other credentials on this provider are slow.
-func (m *CooldownManager) applyAttemptTimeout(provider, keyID string, wait time.Duration) int {
+// A slow or broken stream on one credential does not establish a provider-wide failure.
+func (m *CooldownManager) applyKeyCooldown(provider, keyID string, wait time.Duration) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	target := KeyTarget(provider, keyID)

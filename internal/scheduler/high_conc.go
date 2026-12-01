@@ -23,6 +23,7 @@ const (
 	ewmaAlpha          = 0.30
 	maxLatencyEntries  = 4096
 	defaultMaxConcWait = 300 * time.Second
+	ocrRPMMaxWait      = 5 * time.Second
 )
 
 // laneQueueWait bounds how long a request waits for a lane at its
@@ -503,44 +504,114 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	// The claimed slot is used by whichever attempt reaches that lane and released
 	// when that attempt finishes; lanes reached in a different order are claimed on
 	// arrival. Every release is once-guarded, so the outer release below is harmless.
-	laneChoices := make([]LaneChoice, 0, len(candidates))
-	for _, c := range candidates {
-		// A key in cooldown will be skipped by the walk below, so claiming a slot on
-		// it would only take capacity away from the keys that can serve the request.
-		cid := c.KeyEntry.ID
-		if cid == "" {
-			cid = c.KeyEntry.Label
+	claimOpening := func(rpmDeadline time.Time) (string, func()) {
+		laneChoices := make([]LaneChoice, 0, len(candidates))
+		for _, c := range candidates {
+			cid := c.KeyEntry.ID
+			if cid == "" {
+				cid = c.KeyEntry.Label
+			}
+			if s.cooldowns.IsCooledDown(c.Provider.ID, c.TargetModel, cid) ||
+				((strategy == "batch" || spec.Category == "ocr") && !s.isCandidateHealthy(c)) {
+				continue
+			}
+			laneChoices = append(laneChoices, LaneChoice{Tag: c.laneTag(), Cap: c.MaxConc})
 		}
-		if s.cooldowns.IsCooledDown(c.Provider.ID, c.TargetModel, cid) ||
-			(strategy == "batch" && !s.isCandidateHealthy(c)) {
-			continue
+		if tag, rel, ok := s.lanes.TryAcquireFirst(laneChoices); ok {
+			return tag, rel
 		}
-		laneChoices = append(laneChoices, LaneChoice{Tag: c.laneTag(), Cap: c.MaxConc})
-	}
-	claimTag, claimRel, _ := s.lanes.TryAcquireFirst(laneChoices)
-	if claimRel == nil && len(laneChoices) > 0 {
+		if len(laneChoices) == 0 {
+			return "", nil
+		}
 		wait := spec.QueueWait
 		if wait <= 0 {
 			wait = laneQueueWait
+		}
+		if !rpmDeadline.IsZero() {
+			remaining := time.Until(rpmDeadline)
+			if remaining <= 0 {
+				return "", nil
+			}
+			if wait <= 0 || wait > remaining {
+				wait = remaining
+			}
 		}
 		// Queue on the preferred key, but take any candidate that frees up first:
 		// otherwise a sibling slot stays idle for as long as the preferred key's
 		// turn runs, which under a closed batch is the whole request's latency.
 		if tag, rel, ok := s.lanes.WaitAcquireChoices(budgetCtx, laneChoices, wait); ok {
-			claimTag, claimRel = tag, rel
-		} else {
-			skips = append(skips, fmt.Sprintf("%s (max concurrency, queue wait exhausted)", laneChoices[0].Tag))
+			return tag, rel
 		}
+		skips = append(skips, fmt.Sprintf("%s (max concurrency, queue wait exhausted)", laneChoices[0].Tag))
+		return "", nil
 	}
-	if claimRel != nil {
-		defer claimRel()
-	}
+	claimTag, claimRel := claimOpening(time.Time{})
+	defer func() {
+		if claimRel != nil {
+			claimRel()
+		}
+	}()
 
 	attemptedUpstream := false
-	for _, cand := range candidates {
+	var rpmDeadline, localRPMRetryAt time.Time
+	var rpmQueued time.Duration
+	var rpmDenied, rechecked bool
+	for i := 0; ; i++ {
 		if budgetCtx.Err() != nil || (attemptedUpstream && options.DisableFailover) {
 			break
 		}
+		if i == len(candidates) {
+			if spec.Category != "ocr" || attemptedUpstream || len(tries) != 0 || len(skips) == 0 {
+				break
+			}
+			now := time.Now()
+			retryAt := s.ocrRPMReadyAt(candidates, now)
+			if retryAt.IsZero() {
+				// A window may reopen between a rejected token and the snapshot.
+				if !rpmDenied || rechecked {
+					break
+				}
+				rechecked = true
+			}
+			if rpmDeadline.IsZero() {
+				wait := ocrRPMMaxWait
+				if spec.QueueWait > 0 {
+					wait = min(wait, spec.QueueWait)
+				}
+				rpmDeadline = now.Add(wait)
+				if deadline, ok := budgetCtx.Deadline(); ok && deadline.Before(rpmDeadline) {
+					rpmDeadline = deadline
+				}
+			}
+			if retryAt.After(rpmDeadline) {
+				localRPMRetryAt = retryAt
+				break
+			}
+			// OCR admission already bounds the number of requests holding image
+			// bodies. Give back any upstream lane before waiting for the RPM window.
+			if claimRel != nil {
+				claimRel()
+				claimRel = nil
+			}
+			if !retryAt.IsZero() {
+				timer := time.NewTimer(time.Until(retryAt))
+				select {
+				case <-timer.C:
+				case <-budgetCtx.Done():
+					timer.Stop()
+				}
+				rpmQueued += time.Since(now)
+			}
+			if budgetCtx.Err() != nil {
+				break
+			}
+			skips = skips[:0]
+			rpmDenied = false
+			claimTag, claimRel = claimOpening(rpmDeadline)
+			i = -1
+			continue
+		}
+		cand := candidates[i]
 		keyID := cand.KeyEntry.ID
 		if keyID == "" {
 			keyID = cand.KeyEntry.Label
@@ -595,6 +666,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			rel, ok := s.providerRPMLimiter.TryAcquireToken(providerRPMKey(cand.Provider.ID), cand.Provider.RPMPerKey)
 			if !ok {
 				releaseSlot()
+				rpmDenied = true
 				skips = appendSkipOnce(skips, fmt.Sprintf("%s (provider RPM limit)", cand.Provider.ID))
 				continue
 			}
@@ -607,6 +679,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					releaseProviderRPM()
 				}
 				releaseSlot()
+				rpmDenied = true
 				skips = appendSkipOnce(skips, fmt.Sprintf("%s (RPM limit)", keyID))
 				continue
 			}
@@ -701,7 +774,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			}
 			applyUpstreamHeaders(upReq, r, spec.Endpoint, cand.Provider, rawKey, extraHeaders)
 
-			queuedMillis := time.Since(queuedStart).Milliseconds()
+			queuedMillis := (time.Since(queuedStart) + rpmQueued).Milliseconds()
 			cancelWait()
 
 			sendStart := time.Now()
@@ -718,7 +791,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				var cooldownSec int
 				if kind == FailureKindTimeout {
 					lastStatus = http.StatusGatewayTimeout
-					cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+					cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 				} else if kind != FailureKindClientAbort {
 					cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, lastStatus, durRateLimit, durServerError, durNetwork, durAuth)
 				}
@@ -803,7 +876,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				var cooldownSec int
 				if kind == FailureKindTimeout {
 					lastStatus = http.StatusGatewayTimeout
-					cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+					cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 				}
 				reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 				tries = append(tries, types.Try{
@@ -978,12 +1051,20 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	if s.exhaustedQuota(w, candidates) {
 		status = http.StatusTooManyRequests
 	}
+	if !localRPMRetryAt.IsZero() {
+		status = http.StatusTooManyRequests
+		setRetryAfter(w, time.Until(localRPMRetryAt))
+	}
 	if status == http.StatusTooManyRequests {
 		problemType = "rate_limit_error"
 	}
 	reason := lastErrSnippet
 	if reason == "" && len(skips) > 0 {
 		reason = "skipped: " + strings.Join(skips, "; ")
+	}
+	if !localRPMRetryAt.IsZero() {
+		reason = "local RPM limit: all available OCR sources are at capacity"
+		tries = append(tries, types.Try{Status: status, Reason: ReasonRateLimited, Error: reason})
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -999,15 +1080,16 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	})
 
 	s.recordFinalTrace(types.RequestTrace{
-		ID:          traceID,
-		Timestamp:   time.Now().Unix(),
-		Mode:        spec.TraceMode,
-		Endpoint:    spec.Endpoint,
-		ReqModel:    orderModelKey,
-		Status:      status,
-		TotalMillis: time.Since(reqStart).Milliseconds(),
-		ReqHeaders:  reqHeaders,
-		Tries:       tries,
+		ID:           traceID,
+		Timestamp:    time.Now().Unix(),
+		Mode:         spec.TraceMode,
+		Endpoint:     spec.Endpoint,
+		ReqModel:     orderModelKey,
+		Status:       status,
+		QueuedMillis: rpmQueued.Milliseconds(),
+		TotalMillis:  time.Since(reqStart).Milliseconds(),
+		ReqHeaders:   reqHeaders,
+		Tries:        tries,
 	})
 	return ErrAllRetriesExhausted
 }

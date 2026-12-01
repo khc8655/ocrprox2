@@ -108,7 +108,7 @@
     {
       "ours": "internal/scheduler/rpm.go",
       "upstream": ["internal/gateway/rpm.go"],
-      "note": "滑动窗口每 key RPM，语义同源，独立实现"
+      "note": "供应商和 Key 两级滑动窗口。OCR 来源都触及本地 RPM 时，参考上游等待最近额度恢复、超出等待预算返回 Retry-After 的行为，独立实现"
     },
     {
       "ours": "internal/scheduler/errorbody.go",
@@ -122,8 +122,8 @@
     },
     {
       "ours": "internal/scheduler/peek.go",
-      "upstream": ["internal/gateway/sse.go"],
-      "note": "SSE 首包 Peek、裸 JSON 错误行识别、keepalive，语义同源，独立实现（文档旧版误记为 internal/upstream/sse.go）"
+      "upstream": ["internal/gateway/sse.go", "internal/gateway/fallback.go"],
+      "note": "SSE 首包 Peek、裸 JSON 错误行识别、keepalive。stream_completion.go 参考 eventEmptyEnd 与 eventError，独立识别输出前空流和错误，及输出后的错误和断流"
     },
     {
       "ours": "internal/obs/trace.go",

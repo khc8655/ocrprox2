@@ -261,9 +261,39 @@ func (s *Scheduler) exhaustedQuota(w http.ResponseWriter, candidates []*Candidat
 	if earliest <= 0 {
 		return false
 	}
-	seconds := int((earliest-1)/time.Second) + 1
-	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	setRetryAfter(w, earliest)
 	return true
+}
+
+func setRetryAfter(w http.ResponseWriter, wait time.Duration) {
+	seconds := int((max(wait, time.Nanosecond)-1)/time.Second) + 1
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+}
+
+// ocrRPMReadyAt is zero if a usable source has room now or if all sources are
+// cooling down. Each source needs room in both its provider and its key window.
+func (s *Scheduler) ocrRPMReadyAt(candidates []*CandidateKey, now time.Time) time.Time {
+	var earliest time.Time
+	for _, candidate := range candidates {
+		keyID := candidate.KeyEntry.ID
+		if keyID == "" {
+			keyID = candidate.KeyEntry.Label
+		}
+		if s.cooldowns.IsCooledDown(candidate.Provider.ID, candidate.TargetModel, keyID) {
+			continue
+		}
+		at := s.providerRPMLimiter.readyAt(providerRPMKey(candidate.Provider.ID), candidate.Provider.RPMPerKey, now)
+		if keyAt := s.rpmLimiter.readyAt(candidate.KeyTag, candidate.KeyEntry.MaxRPM, now); keyAt.After(at) {
+			at = keyAt
+		}
+		if at.IsZero() {
+			return time.Time{}
+		}
+		if earliest.IsZero() || at.Before(earliest) {
+			earliest = at
+		}
+	}
+	return earliest
 }
 
 func routeFirstByteSeconds(route *types.AgentModelRoute, fallback int) int {

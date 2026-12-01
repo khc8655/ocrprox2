@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 	"sync"
 	"time"
 )
@@ -19,7 +18,6 @@ const MaxPeekBufferBytes = 4 << 20 // 4 MiB cap on pre-payload SSE peek buffer
 
 var (
 	ErrEmptyStream        = errors.New("scheduler: upstream returned empty stream without payload")
-	ErrBareJSONStream     = errors.New("scheduler: upstream returned bare JSON error in 200 stream")
 	ErrFirstByteTimeout   = errors.New("scheduler: upstream first-byte timeout exceeded")
 	ErrPeekBufferExceeded = errors.New("scheduler: upstream stream exceeded 4MB peek buffer before payload")
 )
@@ -131,6 +129,20 @@ func PeekFirstChunk(
 	}
 
 	var currentLine bytes.Buffer
+	var event string
+	atEOF := func() (*PeekResult, error) {
+		allBytes := buffered.Bytes()
+		if looksLikeBareJSON(allBytes) {
+			frame := inspectStreamEvent("", allBytes, true)
+			if frame.failure != nil {
+				return &PeekResult{IsError: true, ErrorSnippet: frame.failure.message}, frame.failure
+			}
+			if frame.content {
+				return &PeekResult{FirstChunk: allBytes, CombinedBody: bytes.NewReader(allBytes), BareJSONPayload: true}, nil
+			}
+		}
+		return &PeekResult{IsError: true, ErrorSnippet: "empty stream"}, ErrEmptyStream
+	}
 
 	for {
 		select {
@@ -155,31 +167,12 @@ func PeekFirstChunk(
 
 		case msg, ok := <-lineCh:
 			if !ok {
-				// Reader goroutine finished
-				if buffered.Len() == 0 {
-					return &PeekResult{IsError: true, ErrorSnippet: "empty stream"}, ErrEmptyStream
-				}
-				allBytes := buffered.Bytes()
-				return &PeekResult{
-					FirstChunk:      allBytes,
-					CombinedBody:    bytes.NewReader(allBytes),
-					IsError:         false,
-					BareJSONPayload: looksLikeBareJSON(allBytes),
-				}, nil
+				return atEOF()
 			}
 
 			if msg.err != nil {
 				if errors.Is(msg.err, io.EOF) {
-					if buffered.Len() == 0 {
-						return &PeekResult{IsError: true, ErrorSnippet: "empty stream"}, ErrEmptyStream
-					}
-					allBytes := buffered.Bytes()
-					return &PeekResult{
-						FirstChunk:      allBytes,
-						CombinedBody:    bytes.NewReader(allBytes),
-						IsError:         false,
-						BareJSONPayload: looksLikeBareJSON(allBytes),
-					}, nil
+					return atEOF()
 				}
 				return nil, msg.err
 			}
@@ -209,65 +202,30 @@ func PeekFirstChunk(
 			}
 
 			buffered.WriteByte('\n')
-			line := strings.TrimSpace(currentLine.String())
+			line := bytes.TrimSpace(currentLine.Bytes())
+			switch {
+			case len(line) == 0:
+				event = ""
+			case bytes.HasPrefix(line, []byte("event:")):
+				event = string(bytes.TrimSpace(line[len("event:"):]))
+			case bytes.HasPrefix(line, []byte("data:")):
+				frame := inspectStreamEvent(event, bytes.TrimSpace(line[len("data:"):]), true)
+				if frame.failure != nil {
+					return &PeekResult{IsError: true, ErrorSnippet: frame.failure.message}, frame.failure
+				}
+				if frame.content {
+					firstData := buffered.Bytes()
+					return &PeekResult{FirstChunk: firstData, CombinedBody: io.MultiReader(bytes.NewReader(firstData), reader)}, nil
+				}
+				if frame.end {
+					return &PeekResult{IsError: true, ErrorSnippet: "stream ended before any output"}, ErrEmptyStream
+				}
+			case bytes.HasPrefix(line, []byte("{")):
+				if status, message, found := errInSuccessBody(line); found {
+					return &PeekResult{IsError: true, ErrorSnippet: message}, newStreamFailure(status, message, line)
+				}
+			}
 			currentLine.Reset()
-
-			if line == "" {
-				// Empty separator line in SSE; request next line
-				select {
-				case nextCh <- struct{}{}:
-				case <-stopCh:
-					return nil, io.ErrClosedPipe
-				}
-				continue
-			}
-
-			// 1. Check for Bare JSON Error in stream
-			if strings.HasPrefix(line, `{"error"`) || strings.HasPrefix(line, `{"code"`) {
-				snippet := line
-				if len(snippet) > 240 {
-					snippet = snippet[:240]
-				}
-				return &PeekResult{
-					IsError:      true,
-					ErrorSnippet: snippet,
-				}, ErrBareJSONStream
-			}
-
-			// 2. Check for SSE data line
-			if strings.HasPrefix(line, "data:") {
-				payload := strings.TrimSpace(line[5:])
-				if payload == "[DONE]" {
-					// Immediate [DONE] with no previous content -> empty stream!
-					return &PeekResult{
-						IsError:      true,
-						ErrorSnippet: "immediate [DONE] empty stream",
-					}, ErrEmptyStream
-				}
-
-				// Validate if payload contains choices / delta / content / tool_calls / Anthropic type
-				var chunk map[string]any
-				if json.Unmarshal([]byte(payload), &chunk) == nil {
-					isPayload := false
-					if choices, ok := chunk["choices"].([]any); ok && len(choices) > 0 {
-						isPayload = true
-					} else if typ, ok := chunk["type"].(string); ok && (typ == "message_start" || typ == "content_block_start" || typ == "content_block_delta" || typ == "message_delta" || typ == "message_stop") {
-						isPayload = true
-					}
-
-					if isPayload {
-						// Payload found!
-						stop() // clean up reader goroutine
-						firstData := buffered.Bytes()
-						combined := io.MultiReader(bytes.NewReader(firstData), reader)
-						return &PeekResult{
-							FirstChunk:   firstData,
-							CombinedBody: combined,
-							IsError:      false,
-						}, nil
-					}
-				}
-			}
 
 			// Need more lines to find payload
 			select {

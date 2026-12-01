@@ -1140,7 +1140,7 @@ func (s *Scheduler) Dispatch(
 				reason, errType := ClassifyFailure(504, []byte(lastErrSnippet), kind)
 				var cooldownSec int
 				if kind == FailureKindTimeout {
-					cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+					cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 				} else if kind != FailureKindClientAbort {
 					cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, 504, durRateLimit, durServerError, durNetwork, durAuth)
 				}
@@ -1275,44 +1275,54 @@ func (s *Scheduler) Dispatch(
 				ttftMillis := time.Since(reqStart).Milliseconds()
 				tryTTFT := time.Since(tryStart).Milliseconds()
 
-				if peekErr != nil || peekRes.IsError {
-					resp.Body.Close()
-					rel()
-					lastErrSnippet = ""
-					if peekRes != nil {
-						lastErrSnippet = peekRes.ErrorSnippet
-					} else if peekErr != nil {
-						lastErrSnippet = peekErr.Error()
-					}
-					// The upstream header said 200; the body is what failed. Keep the
-					// response status in step with the try (502), or the all-failed
-					// fallthrough would answer the client with 200 + an error body.
+				recordStreamFailure := func(streamErr error, message, kind string) {
+					lastErrSnippet = message
 					lastStatus = http.StatusBadGateway
-					kind := classifyPeekError(peekErr, ctx)
-					var cooldownSec int
+					var framed *streamFailure
+					if errors.As(streamErr, &framed) {
+						lastStatus = framed.status
+						kind = FailureKindHTTP
+					}
 					if kind == FailureKindTimeout {
 						lastStatus = http.StatusGatewayTimeout
-						cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
-					} else if kind != FailureKindClientAbort {
-						cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, lastStatus, durRateLimit, durServerError, durNetwork, durAuth)
 					}
 					reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
-					tries = append(tries, types.Try{
-						Attempt:            i + 1,
-						Provider:           cand.Provider.ID,
-						KeyID:              cand.KeyEntry.Label,
-						Model:              cand.TargetModel,
-						Status:             lastStatus,
-						Millis:             tryElapsed,
-						TTFTMillis:         tryTTFT,
-						Reason:             reason,
-						ErrType:            errType,
-						Error:              compressErrorText(lastErrSnippet, usedSecrets),
-						RequestID:          ExtractRequestID(resp.Header),
-						CooldownAppliedSec: cooldownSec,
-						ErrorSnippet:       obs.ScrubStringWithSecrets(lastErrSnippet, usedSecrets...),
-						RespHeaders:        tryRespHeaders,
-					})
+					entry := types.Try{
+						Attempt:      i + 1,
+						Model:        cand.TargetModel,
+						Status:       lastStatus,
+						Millis:       time.Since(tryStart).Milliseconds(),
+						TTFTMillis:   tryTTFT,
+						Reason:       reason,
+						ErrType:      errType,
+						Error:        compressErrorText(lastErrSnippet, usedSecrets),
+						RequestID:    ExtractRequestID(resp.Header),
+						ErrorSnippet: obs.ScrubStringWithSecrets(lastErrSnippet, usedSecrets...),
+						RespHeaders:  tryRespHeaders,
+					}
+					if kind != FailureKindClientAbort {
+						entry.Provider, entry.KeyID = cand.Provider.ID, cand.KeyEntry.Label
+						switch {
+						case kind == FailureKindTimeout:
+							entry.CooldownAppliedSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
+						case lastStatus >= 500:
+							entry.CooldownAppliedSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durServerError)
+						default:
+							entry.CooldownAppliedSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
+								lastStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+						}
+					}
+					tries = append(tries, entry)
+				}
+
+				if peekErr != nil {
+					resp.Body.Close()
+					rel()
+					message := peekErr.Error()
+					if peekRes != nil {
+						message = peekRes.ErrorSnippet
+					}
+					recordStreamFailure(peekErr, message, classifyPeekError(peekErr, ctx))
 					if streamHeadersCommitted {
 						// Stream headers already flushed via keepalive: emit SSE error event and abort cleanly
 						errPayload, _ := json.Marshal(map[string]any{
@@ -1338,11 +1348,7 @@ func (s *Scheduler) Dispatch(
 							Tries:       tries,
 						})
 						done = true
-						if peekErr != nil {
-							retErr = peekErr
-						} else {
-							retErr = ErrAllRetriesExhausted
-						}
+						retErr = peekErr
 					}
 					return
 				}
@@ -1350,30 +1356,19 @@ func (s *Scheduler) Dispatch(
 				// Stream peek succeeded!
 				if !clientStream {
 					// Client asked for non-stream, but provider was stream_only: aggregate to JSON!
-					aggBytes, aggErr := adapters.AggregateStreamToJSON(peekRes.CombinedBody)
+					aggBytes := peekRes.FirstChunk
+					var aggErr error
+					if !peekRes.BareJSONPayload {
+						var completion streamCompletion
+						aggBytes, aggErr = adapters.AggregateStreamToJSON(io.TeeReader(peekRes.CombinedBody, &completion))
+						aggErr = completion.result(aggErr)
+					}
 					resp.Body.Close()
 					rel()
 					if aggErr != nil {
 						// A 200 stream that cannot be aggregated into JSON is an
 						// unusable body, not a success — record it and fail over.
-						lastStatus = http.StatusBadGateway
-						lastErrSnippet = aggErr.Error()
-						reason, errType := ClassifyFailure(502, []byte(lastErrSnippet), FailureKindBadResponse)
-						tries = append(tries, types.Try{
-							Attempt:      i + 1,
-							Provider:     cand.Provider.ID,
-							KeyID:        cand.KeyEntry.Label,
-							Model:        cand.TargetModel,
-							Status:       http.StatusBadGateway,
-							Millis:       tryElapsed,
-							TTFTMillis:   tryTTFT,
-							Reason:       reason,
-							ErrType:      errType,
-							Error:        compressErrorText(lastErrSnippet, usedSecrets),
-							RequestID:    ExtractRequestID(resp.Header),
-							ErrorSnippet: obs.ScrubStringWithSecrets(lastErrSnippet, usedSecrets...),
-							RespHeaders:  tryRespHeaders,
-						})
+						recordStreamFailure(aggErr, aggErr.Error(), classifyPeekError(aggErr, ctx))
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -1547,12 +1542,15 @@ func (s *Scheduler) Dispatch(
 				}
 
 				downBytes := 0
-				// Pipe stream
+				var completion streamCompletion
+				var streamReadErr, clientWriteErr error
 				buf := make([]byte, 32*1024)
 				for {
 					n, readErr := peekRes.CombinedBody.Read(buf)
+					streamReadErr = readErr
 					if n > 0 {
 						rawChunk := buf[:n]
+						_, _ = completion.Write(rawChunk)
 						if usageTracker != nil {
 							usageTracker.FeedChunk(rawChunk)
 						}
@@ -1563,22 +1561,24 @@ func (s *Scheduler) Dispatch(
 						}
 
 						if len(writeBytes) > 0 {
-							downBytes += len(writeBytes)
-							_, _ = w.Write(writeBytes)
+							written, err := w.Write(writeBytes)
+							downBytes += written
+							clientWriteErr = err
 							if hasFlusher {
 								flusher.Flush()
 							}
 						}
 					}
-					if readErr != nil {
+					if readErr != nil || clientWriteErr != nil || completion.failure != nil {
 						break
 					}
 				}
-				if streamFilter != nil {
+				if streamFilter != nil && clientWriteErr == nil {
 					flushBytes := streamFilter.Flush()
 					if len(flushBytes) > 0 {
-						downBytes += len(flushBytes)
-						_, _ = w.Write(flushBytes)
+						written, err := w.Write(flushBytes)
+						downBytes += written
+						clientWriteErr = err
 						if hasFlusher {
 							flusher.Flush()
 						}
@@ -1587,8 +1587,32 @@ func (s *Scheduler) Dispatch(
 				resp.Body.Close()
 				rel()
 
-				s.latency.Record(routeCandidateID(cand), time.Since(sendStart).Milliseconds())
-				s.updateStickyKey(reqModel, ident, route, globalStrategy, cand)
+				streamErr := completion.result(streamReadErr)
+				switch {
+				case clientWriteErr != nil && completion.failure == nil:
+					streamErr = clientWriteErr
+					recordStreamFailure(streamErr, streamErr.Error(), FailureKindClientAbort)
+				case streamErr != nil:
+					kind := classifyPeekError(streamErr, ctx)
+					if streamErr != errTruncatedStream && kind == FailureKindBadResponse {
+						kind = classifyTransportError(streamErr, ctx)
+					}
+					recordStreamFailure(streamErr, streamErr.Error(), kind)
+					if kind != FailureKindClientAbort {
+						s.forgetStreamAffinity(reqModel, ident, route, strategy, cand, reqStart)
+					}
+				default:
+					lastStatus = http.StatusOK
+					s.latency.Record(routeCandidateID(cand), time.Since(sendStart).Milliseconds())
+					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand)
+					if hasObs {
+						tries = append(tries, types.Try{
+							Attempt: i + 1, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
+							Model: cand.TargetModel, Status: http.StatusOK,
+							Millis: time.Since(tryStart).Milliseconds(), TTFTMillis: tryTTFT, RespHeaders: tryRespHeaders,
+						})
+					}
+				}
 
 				if usageTracker != nil {
 					usageTracker.Finish()
@@ -1598,16 +1622,6 @@ func (s *Scheduler) Dispatch(
 					if ownMillis < 0 {
 						ownMillis = 0
 					}
-					tries = append(tries, types.Try{
-						Attempt:     i + 1,
-						Provider:    cand.Provider.ID,
-						KeyID:       cand.KeyEntry.Label,
-						Model:       cand.TargetModel,
-						Status:      200,
-						Millis:      time.Since(tryStart).Milliseconds(),
-						TTFTMillis:  tryTTFT,
-						RespHeaders: tryRespHeaders,
-					})
 					s.recordFinalTrace(types.RequestTrace{
 						ID:                 traceID,
 						Timestamp:          time.Now().Unix(),
@@ -1617,7 +1631,7 @@ func (s *Scheduler) Dispatch(
 						ServedModel:        cand.TargetModel,
 						WinnerProvider:     cand.Provider.ID,
 						WinnerKey:          cand.KeyEntry.Label,
-						Status:             200,
+						Status:             lastStatus,
 						Stream:             clientStream,
 						InTokens:           usageTracker.InTokens,
 						OutTokens:          usageTracker.OutTokens,
@@ -1639,7 +1653,7 @@ func (s *Scheduler) Dispatch(
 					})
 				}
 				done = true
-				retErr = nil
+				retErr = streamErr
 				return
 			}
 
@@ -1656,7 +1670,7 @@ func (s *Scheduler) Dispatch(
 				var cooldownSec int
 				if kind == FailureKindTimeout {
 					lastStatus = http.StatusGatewayTimeout
-					cooldownSec = s.cooldowns.applyAttemptTimeout(cand.Provider.ID, keyID, durNetwork)
+					cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 				} else if kind != FailureKindClientAbort {
 					kind = FailureKindBadResponse
 				}
@@ -1941,6 +1955,25 @@ func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, rout
 		return
 	}
 	s.sessionSticky.SetModelFallback(reqModel, cand.KeyTag)
+}
+
+// Forget this conversation's failed binding, preserving another request's
+// newer success and the independent bindings of its subagents.
+func (s *Scheduler) forgetStreamAffinity(model string, ident SessionIdentity, route *types.AgentModelRoute, strategy string, cand *CandidateKey, started time.Time) {
+	mode := routeAffinity(route, strategy)
+	if s.sessionSticky == nil || mode == "off" {
+		return
+	}
+	tag := cand.KeyTag
+	if usesRouteOrder(route, strategy) && strategy != "manual" {
+		model, tag = routeAffinityKey(model, mode), routeCandidateID(cand)
+	}
+	if ident.Key != "" {
+		s.sessionSticky.sessions.forget(makeStickyCompositeKey(model, ident.Key, ident.AgentID), tag, started)
+	}
+	if mode == "auto" && ident.PrefixKey != "" && ident.AgentID == "" {
+		s.sessionSticky.prefixes.forget(makePrefixKey(model, ident.PrefixKey), tag, started)
+	}
 }
 
 func (s *Scheduler) hasObs() bool {
