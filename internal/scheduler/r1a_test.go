@@ -199,13 +199,14 @@ func TestPersistentKeyBans_LifecycleAndRestarts(t *testing.T) {
 	// Permanent ban: 410 Gone -> MUST be persisted to disk
 	cm1.ApplyCooldown("prov-1", "m1", "k-perm", 410, 60*time.Second, 30*time.Second, 15*time.Second, 86400*time.Second)
 
-	// Quota reset ban: -> MUST be persisted to disk
-	sec, _, err := cm1.ApplyQuotaCooldown("prov-2", "m2", "k-quota", "00:00+08:00")
+	// Keep the quota reset beyond the persistence threshold at any time of day.
+	resetAt := time.Now().UTC().Add(time.Hour).Format("15:04:05-07:00")
+	sec, _, err := cm1.ApplyQuotaCooldown("prov-2", "m2", "k-quota", resetAt)
 	if err != nil {
 		t.Fatalf("ApplyQuotaCooldown error: %v", err)
 	}
-	if sec <= 0 {
-		t.Errorf("expected positive remaining sec for quota reset, got %d", sec)
+	if sec < 300 {
+		t.Fatalf("quota reset needs at least 300 remaining seconds to persist, got %d", sec)
 	}
 
 	// Verify all 4 are cooled down in cm1
