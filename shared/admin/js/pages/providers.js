@@ -1281,7 +1281,10 @@
 
     if (tab === 'providers' && window.HOST.getToken()) {
       if (isHubMode()) loadNodesData();
-      else refreshProviderUsage();
+      else {
+        refreshProviderUsage();
+        refreshCooldowns();
+      }
     }
     if (tab === 'providers' && !isHubMode() && window.HOST.capabilities.vaultClient) {
       loadVaultManifest().then((manifest) => {
@@ -1422,13 +1425,6 @@
     button.textContent = update ? `更新适配至 ${presetVersionLabel(update)}` : '';
   }
 
-  // 这个供应商被多少个模型路由引用（启用中的候选）。
-  function providerUsageAvailable() {
-    return isHubMode()
-      ? (state.nodes || []).some((node) => node?.provider_use && Object.keys(node.provider_use).length)
-      : state.providerLastUsed !== null;
-  }
-
   async function refreshProviderUsage() {
     if (isHubMode()) return;
     try {
@@ -1457,15 +1453,47 @@
     return `v${String(version).trim().replace(/^v/, '')}`;
   }
 
-  function providerView(pId, p, usageAvailable) {
+  function providerView(pId, p, reportDay) {
     const keys = (p.api_keys || []).filter(Boolean);
-    const enabled = keys.filter((key) => key.enabled !== false);
-    const attention = !isHubMode() && (!enabled.length || keys.some((key, index) => key.enabled !== false &&
-      (keyHealthFlag(key) === false || findKeyCooldown(pId, key, index).sec !== 0)));
-    const lastUsed = isHubMode() ? lastUsedDateForProvider(pId) : state.providerLastUsed?.[pId] || '';
-    const group = p.enabled === false ? 'disabled' : attention ? 'attention'
-      : !usageAvailable ? 'normal' : usedWithinDays(lastUsed, 7) ? 'recent' : 'idle';
-    return { pId, p, keys, group, lastUsed };
+    const hub = isHubMode();
+    const off = p.enabled === false;
+    const lastUsed = hub ? lastUsedDateForProvider(pId) : state.providerLastUsed?.[pId] || '';
+    const view = { pId, p, keys, off, lastUsed, rank: 3, status: { dot: 'off', label: '已停用' } };
+    if (off) return view;
+    if (hub) {
+      view.status = lastUsed
+        ? { dot: 'ok', label: lastUsedWord(lastUsed) }
+        : { dot: 'off', label: reportDay ? '无成功记录' : '暂无日报' };
+      view.statusTitle = [reportDay && `最新日报 ${reportDay}`, lastUsed && `最近成功 ${lastUsed}`,
+        hubUsageWord(pId, lastUsed)].filter(Boolean).join(' · ');
+      return view;
+    }
+
+    let enabled = 0;
+    let invalid = 0;
+    let cooling = 0;
+    keys.forEach((key, index) => {
+      if (key.enabled === false) return;
+      enabled++;
+      if (keyHealthFlag(key) === false) invalid++;
+      else if (findKeyCooldown(pId, key, index).sec > 0) cooling++;
+    });
+    if (!enabled) {
+      view.rank = 0;
+      view.status = { dot: 'warn', label: '无启用 Key' };
+    } else if (invalid) {
+      view.rank = 1;
+      view.status = { dot: 'err', label: `${invalid} 把 Key 失效` };
+    } else if (cooling) {
+      view.rank = 2;
+      view.status = { dot: 'warn', label: `${cooling} 把 Key 冷却中` };
+    } else if (lastUsed) {
+      view.status = { dot: 'ok', label: lastUsedWord(lastUsed) };
+      view.statusTitle = `最近成功 ${lastUsed}`;
+    } else {
+      view.status = { dot: 'off', label: state.providerLastUsed === null ? '暂无用量数据' : '近 7 天无成功记录' };
+    }
+    return view;
   }
 
   // 使用数据：Hub 存的是 provider_use（供应商 → 最近使用日期），取各节点最大值。
@@ -1511,11 +1539,6 @@
     return Math.round((now - then) / 86400000);
   }
 
-  function usedWithinDays(dateStr, days) {
-    const d = daysSince(dateStr);
-    return d >= 0 && d < days;
-  }
-
   function lastUsedWord(dateStr) {
     const d = daysSince(dateStr);
     if (!Number.isFinite(d) || d < 0) return '';
@@ -1524,80 +1547,40 @@
     return `${d} 天前用过`;
   }
 
-  function providerFilterDefs(usageAvailable) {
-    return [['all', '全部'],
-      ...(!isHubMode() ? [['attention', '需要处理']] : []),
-      ...(usageAvailable ? [['recent', '近 7 天用过'], ['idle', '7 天内无成功记录']] : []),
-      ['disabled', '已停用']];
-  }
-
-  function mountProviderFilterChips(counts, filters) {
-    const box = $('providerFilterChips');
-    if (!box) return;
-    const PROVIDER_FILTER_DEFS = filters;
-    if (!PROVIDER_FILTER_DEFS.some(([k]) => k === state.providerFilter)) state.providerFilter = 'all';
-    const sig = PROVIDER_FILTER_DEFS.map(([k]) => counts[k]).join('|') + '|' + PROVIDER_FILTER_DEFS.length;
-    if (box.dataset.sig === sig && box.firstElementChild) {
-      box.querySelectorAll('.segp-btn').forEach((btn, i) => {
-        btn.classList.toggle('on', state.providerFilter === (PROVIDER_FILTER_DEFS[i] || [])[0]);
+  function buildProviderList(views) {
+    const list = ce('div');
+    list.className = 'gcard provider-list';
+    const head = ce('div');
+    head.className = 'provider-list-head';
+    head.setAttribute('aria-hidden', 'true');
+    head.innerHTML = `<span>供应商</span><span>接入协议</span><span>${isHubMode() ? '最近成功（节点日报）' : '状态'}</span><span>Key</span>`;
+    list.appendChild(head);
+    for (const { pId, p, keys, off, status, statusTitle } of views) {
+      const name = p.name || pId;
+      const origin = isHubMode() ? '' : p.origin === 'vault' ? 'Hub 同步' : '本地添加';
+      const update = state.presetUpdateFlags[pId];
+      const row = listRow({
+        tag: 'button',
+        cls: 'provider-row',
+        logo: name,
+        off,
+        title: lineText(name) + (origin ? ` <span class="provider-origin">${origin}</span>` : '') +
+          (update ? ` <span class="provider-update" title="可更新到 ${eh(presetVersionLabel(update))}">可更新</span>` : ''),
+        extra: lineText(providerProtocols(p).map((protocol) => PROTOCOL_LABELS[protocol]).join(' · ')),
+        status,
+        count: `${keys.length}<span class="provider-count-unit"> 把 Key</span>`,
+        onOpen: () => {
+          state.activeEditorKey = `p_${pId}`;
+          state.creatingProvider = false;
+          syncProviderDialogs();
+        },
       });
-      return;
+      row.dataset.provider = pId;
+      row.querySelector('.row-status').title = statusTitle ? `${status.label} · ${statusTitle}` : status.label;
+      row.querySelector('.row-count').title = `${keys.length} 把 Key`;
+      list.appendChild(row);
     }
-    box.dataset.sig = sig;
-    box.innerHTML = '';
-    const seg = ce('div');
-    seg.className = 'segp';
-    for (const [key, label] of PROVIDER_FILTER_DEFS) {
-      const b = ce('button');
-      b.type = 'button';
-      b.className = `segp-btn${state.providerFilter === key ? ' on' : ''}`;
-      b.textContent = `${label} ${counts[key]}`;
-      b.title = `只看${label}的供应商`;
-      clk(b, () => {
-        state.providerFilter = key;
-        renderProvidersList();
-      });
-      seg.appendChild(b);
-    }
-    box.appendChild(seg);
-  }
-
-  // Hub 与 Full 共用卡片，整卡打开详情弹框。
-  function buildProviderCard(v) {
-    const p = v.p;
-    const name = p.name || v.pId;
-    const isOff = v.group === 'disabled';
-    const el = ce('button');
-    el.type = 'button';
-    el.className = `pcard${isOff ? ' pcard--off' : ''}`;
-
-    const presetId = providerPresetId(p);
-    const meta = presetId ? presetMetaForProvider(p, presetId) : null;
-    const version = effectivePresetVersion(p, meta);
-    const update = Boolean(state.presetUpdateFlags[v.pId]);
-    const badge = presetId ? `已适配${version ? ' ' + presetVersionLabel(version) : ''}` : '通用';
-    const avatar = window.renderBrandIcon ? window.renderBrandIcon(name, { off: isOff }) : '';
-    const protocols = providerProtocols(p);
-    const used = isHubMode() ? hubUsageWord(v.pId, v.lastUsed) : lastUsedWord(v.lastUsed);
-    el.dataset.provider = v.pId;
-    el.innerHTML = `
-      <div class="pcard-top">
-        ${avatar}
-        <div class="pcard-name"><b title="${eh(name)}">${eh(name)}</b></div>
-        <span class="pcard-adapter" title="${eh(badge)}">${update ? '<span class="dot dot--warn" title="预设可更新"></span> ' : ''}${eh(badge)}</span>
-      </div>
-      <div class="pcard-foot">
-        <div class="fields protocol-pills">${protocolPills(protocols)}${providerOriginPill(p)}</div>
-        <span class="pcard-keys tabular">${v.keys.length} 把 Key</span>
-      </div>
-      ${used ? `<span class="pcard-use text-xs text-muted clip-text" title="${eh(used)}">${eh(used)}</span>` : ''}
-    `;
-    clk(el, () => {
-      state.activeEditorKey = `p_${v.pId}`;
-      state.creatingProvider = false;
-      renderProvidersList();
-    });
-    return el;
+    return list;
   }
 
   function renderProvidersList() {
@@ -1611,23 +1594,12 @@
 
     const providers = (state.config && state.config.providers) || {};
     const q = state.providerQuery || '';
-    const usageAvailable = providerUsageAvailable();
-    const filters = providerFilterDefs(usageAvailable);
-    const f = filters.some(([value]) => value === state.providerFilter) ? state.providerFilter : 'all';
-    state.providerFilter = f;
-    const allViews = Object.keys(providers).sort().map((id) => providerView(id, providers[id] || {}, usageAvailable));
-    const counts = { all: allViews.length, attention: 0, disabled: 0, recent: 0, idle: 0, normal: 0 };
-    let keyCount = 0;
-    let adapted = 0;
-    for (const view of allViews) {
-      counts[view.group]++;
-      keyCount += view.keys.length;
-      if (providerPresetId(view.p)) adapted++;
-    }
-    mountProviderFilterChips(counts, filters);
-    $('providersCount').textContent = counts.all ? `${counts.all} 个 · ${adapted} 个已适配 · ${keyCount} 把 Key` : '';
+    const hub = isHubMode();
+    const reportDay = hub ? hubReportDay() : '';
+    const allViews = Object.entries(providers).map(([id, p]) => providerView(id, p || {}, reportDay));
+    const keyCount = allViews.reduce((count, view) => count + view.keys.length, 0);
+    $('providersCount').textContent = allViews.length ? `${allViews.length} 个 · ${keyCount} 把 Key` : '';
     const views = allViews.filter((view) => {
-      if (f !== 'all' && view.group !== f) return false;
       if (!q) return true;
       const { pId, p, keys } = view;
       return [pId, p.name, p.base_url, p.anthropic_base_url, p.preset_id, ...keys.map((key) => key.label || key.id)]
@@ -1635,7 +1607,7 @@
     });
 
     if (views.length === 0) {
-      const filtered = Boolean(q) || f !== 'all';
+      const filtered = Boolean(q);
       const card = ce('div');
       card.className = 'gcard card-pad';
       const msg = ce('p');
@@ -1661,22 +1633,23 @@
       return;
     }
 
-    const groups = [['attention', '需要处理'], ['recent', '近 7 天用过'], ['idle', '近 7 天无成功记录'],
-      ['normal', '启用'], ['disabled', '已停用']];
-    for (const [key, label] of groups) {
-      const items = views.filter((view) => view.group === key);
-      if (!items.length) continue;
-      items.sort((a, b) => b.lastUsed.localeCompare(a.lastUsed) || (a.p.name || a.pId).localeCompare(b.p.name || b.pId));
-      if (f === 'all') {
-        const heading = ce('div');
-        heading.className = 'glabel';
-        heading.textContent = `${label} · ${items.length}`;
-        container.appendChild(heading);
-      }
-      const grid = ce('div');
-      grid.className = 'pgrid';
-      for (const view of items) grid.appendChild(buildProviderCard(view));
-      container.appendChild(grid);
+    const byName = (a, b) => (a.p.name || a.pId).localeCompare(b.p.name || b.pId);
+    const enabled = views.filter((view) => !view.off);
+    enabled.sort(hub ? byName : (a, b) => a.rank - b.rank || b.lastUsed.localeCompare(a.lastUsed) || byName(a, b));
+    if (enabled.length) container.appendChild(buildProviderList(enabled));
+
+    const disabled = views.filter((view) => view.off).sort(byName);
+    if (disabled.length) {
+      const details = ce('details');
+      details.className = 'provider-disabled';
+      details.open = Boolean(q) || state.providerDisabledOpen;
+      const summary = ce('summary');
+      summary.textContent = `已停用 ${disabled.length} 个`;
+      details.addEventListener('toggle', () => {
+        if (!q && details.isConnected) state.providerDisabledOpen = details.open;
+      });
+      details.append(summary, buildProviderList(disabled));
+      container.appendChild(details);
     }
     syncProviderDialogs();
   }

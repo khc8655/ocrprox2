@@ -21,7 +21,7 @@
     activeTab: 'activity',
     activeEditorKey: null,
     providerQuery: '',
-    providerFilter: 'all',
+    providerDisabledOpen: false,
     providerLastUsed: null,
     verifyingProvider: null,
     // 「新增 X」在列表顶部插入一个空白编辑器（create 模式），与普通编辑互斥：

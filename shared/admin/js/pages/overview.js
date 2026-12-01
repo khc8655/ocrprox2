@@ -450,8 +450,12 @@
       const res = await window.HOST.getCooldowns();
       if (requestId !== cooldownRefreshID || !res?.ok) return;
       state.cooldownsAll = res.cooldowns || [];
-      state.cooldowns = Object.fromEntries(state.cooldownsAll.map((entry) => [entry.target, entry.remaining_sec || 0]));
+      const next = Object.fromEntries(state.cooldownsAll.map((entry) => [entry.target, entry.remaining_sec || 0]));
+      const activeChanged = Object.keys(state.cooldowns).some((target) => state.cooldowns[target] > 0 && !(next[target] > 0)) ||
+        Object.keys(next).some((target) => next[target] > 0 && !(state.cooldowns[target] > 0));
+      state.cooldowns = next;
       renderSettingsCooldown();
+      if (activeChanged && state.activeTab === 'providers') renderProvidersList();
     } catch (_) {}
   }
 
