@@ -215,6 +215,14 @@ html, body {
   display: none !important;
 }
 
+html { scrollbar-gutter: stable; }
+
+.header-inner, .main-wrap {
+  max-inline-size: var(--page-max);
+  margin-inline: auto;
+  padding-inline: var(--gap-6);
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -230,10 +238,7 @@ html, body {
 }
 
 .header-inner {
-  max-width: var(--page-max);
-  margin: 0 auto;
   height: 52px;
-  padding: 0 var(--gap-5);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -343,9 +348,7 @@ html, body {
 /* ------------------------------------------------------------ Page layout */
 
 .main-wrap {
-  max-width: var(--page-max);
-  margin: 0 auto;
-  padding: 28px var(--gap-6) 80px;
+  padding-block: 28px 80px;
 }
 
 /* 页面头（v2.1 §3）：标题 + 灰色计数摘要，右侧至多一个主按钮，不写副标题。 */
@@ -1949,8 +1952,7 @@ button.row {
   background-color: var(--ok);
 }
 
-/* Full 接入信息与设置共享宽弹框的宽度。 */
-.console-narrow { max-width: var(--dialog-w-wide); }
+/* Full 接入信息。 */
 #gwCopyChips {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
@@ -1980,8 +1982,6 @@ button.row {
 .access-model-copy svg { color: var(--muted); flex-shrink: 0; }
 .access-model-note { margin: var(--gap-2) var(--gap-1) 0; }
 #btnCopyAllModels svg { vertical-align: middle; margin-inline-end: var(--gap-1); }
-.settings-section { margin-top: var(--gap-6); }
-#settingsContent.console-narrow #settingsGrpAccess > .glabel { margin-top: var(--gap-4); }
 #presetSyncRows:not(:empty) > .srow2:first-child,
 #systemUpdateBox:not([hidden]) + #configBackupRows > .srow2:first-child {
   border-top: 1px solid var(--line-2);
@@ -2251,10 +2251,12 @@ button.row {
 
 /* Mobile Responsive (< 768px) */
 @media (max-width: 768px) {
+  .header-inner, .main-wrap { padding-inline: var(--gap-3); }
+
   .header-inner {
     height: auto;
     min-height: 52px;
-    padding: 8px 12px;
+    padding-block: var(--gap-2);
     flex-wrap: wrap;
     row-gap: 8px;
   }
@@ -2281,7 +2283,7 @@ button.row {
   }
 
   .main-wrap {
-    padding: 14px 12px;
+    padding-block: 14px;
   }
 
   .kpi-grid, .metric-grid {
@@ -2472,8 +2474,7 @@ button.row {
   gap: 8px;
 }
 
-#modelsList > .glabel:first-child,
-#settingsGrpAccess > .glabel {
+#modelsList > .glabel:first-child {
   margin-top: 0;
 }
 
@@ -2893,13 +2894,16 @@ button.row {
 }
 
 /* 设置分节与控件行。 */
+#viewSettings > .view-header { margin-bottom: var(--gap-3); }
+
+#settingsContent .glabel { margin: var(--gap-3) var(--gap-1) var(--gap-1); }
+#settingsContent #settingsGrpAccess > .glabel { margin-top: 0; }
+
 .sect-head {
-  margin: var(--gap-6) 4px var(--gap-3);
+  margin: var(--gap-4) var(--gap-1) var(--gap-2);
 }
 
-.sect-head:first-child {
-  margin-top: var(--gap-4);
-}
+#settingsSectHubLite { margin-top: 0; }
 
 .sect-head h2 {
   margin: 0;
@@ -2917,10 +2921,10 @@ button.row {
 .srow2 {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 14px 20px;
+  gap: var(--gap-4);
+  padding: var(--gap-2) var(--gap-4);
   border-top: 1px solid var(--line-2);
-  min-height: 56px;
+  min-height: calc(var(--ctl-h) + 2 * var(--gap-2));
 }
 
 .srow2:first-child {
@@ -2957,7 +2961,7 @@ button.row {
 }
 
 .srow2-stack {
-  padding: 12px 20px;
+  padding: var(--gap-3) var(--gap-4);
   border-top: 1px solid var(--line-2);
 }
 
@@ -3221,11 +3225,13 @@ button.row {
 @media (max-width: 768px) {
   .srow2 {
     flex-wrap: wrap;
-    padding: 12px 14px;
+    gap: var(--gap-2);
+    padding-inline: var(--gap-3);
   }
   .srow2 .c {
     width: 100%;
   }
+  .srow2 .segp { flex-wrap: wrap; }
   .srow2 .c .input--wide {
     width: 100%;
     flex: 1;

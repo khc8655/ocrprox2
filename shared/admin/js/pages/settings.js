@@ -93,11 +93,10 @@
     for (const id of ['settingsSectHubLite', 'settingsSectHubSelf', 'settingsGrpCatalog', 'settingsBackupTitle']) {
       $(id).hidden = !hub;
     }
-    for (const id of ['settingsSectFullLocal', 'settingsGrpGuards', 'settingsGrpHub', 'settingsSectFullSystem']) {
+    for (const id of ['settingsGrpGuards', 'settingsGrpHub', 'settingsSectFullSystem']) {
       $(id).hidden = hub;
     }
     $('settingsAdvancedRouting').textContent = hub ? 'Lite 节点高级调度设置' : '高级调度设置';
-    $('settingsContent').classList.toggle('console-narrow', !hub);
   }
 
   // Mounts the routing-policy and concurrency-guard rows once at init; the inputs

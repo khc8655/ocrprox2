@@ -381,28 +381,26 @@
     <!-- page:access -->
     <section id="viewAccess" hidden>
       <div class="view-header"><h1 class="view-title">接入信息</h1></div>
-      <div class="console-narrow">
-        <div class="gcard" id="gwCopyChips">
-          <div class="access-copy-row">
-            <div>OpenAI 兼容 <small id="accessOpenAIModels"></small></div><span class="access-copy-value tabular clip-text" id="accessOpenAI"></span>
-            <button class="btn btn--sm btn--ghost" type="button" data-copy="openai" aria-label="复制 OpenAI 地址">复制</button>
-          </div>
-          <div class="access-copy-row">
-            <div>Anthropic / Claude <small id="accessClaudeModels"></small></div><span class="access-copy-value tabular clip-text" id="accessClaude"></span>
-            <button class="btn btn--sm btn--ghost" type="button" data-copy="claude" aria-label="复制 Claude 地址">复制</button>
-          </div>
-          <div class="access-copy-row">
-            <span>API Key</span><span class="access-copy-value clip-text" id="accessKey"></span>
-            <button class="btn btn--sm btn--ghost" type="button" data-copy="key" aria-label="复制 API Key">复制</button>
-          </div>
+      <div class="gcard" id="gwCopyChips">
+        <div class="access-copy-row">
+          <div>OpenAI 兼容 <small id="accessOpenAIModels"></small></div><span class="access-copy-value tabular clip-text" id="accessOpenAI"></span>
+          <button class="btn btn--sm btn--ghost" type="button" data-copy="openai" aria-label="复制 OpenAI 地址">复制</button>
         </div>
-        <div class="glabel">
-          <span id="gwModelCount">模型</span>
-          <button class="text-link" type="button" id="btnCopyAllModels" disabled>复制全部</button>
+        <div class="access-copy-row">
+          <div>Anthropic / Claude <small id="accessClaudeModels"></small></div><span class="access-copy-value tabular clip-text" id="accessClaude"></span>
+          <button class="btn btn--sm btn--ghost" type="button" data-copy="claude" aria-label="复制 Claude 地址">复制</button>
         </div>
-        <div class="gcard" id="gwModelChips"></div>
-        <p class="access-model-note text-xs text-muted">点击模型名复制。协议标识来自已启用的来源配置，网关按入口协议透传。</p>
+        <div class="access-copy-row">
+          <span>API Key</span><span class="access-copy-value clip-text" id="accessKey"></span>
+          <button class="btn btn--sm btn--ghost" type="button" data-copy="key" aria-label="复制 API Key">复制</button>
+        </div>
       </div>
+      <div class="glabel">
+        <span id="gwModelCount">模型</span>
+        <button class="text-link" type="button" id="btnCopyAllModels" disabled>复制全部</button>
+      </div>
+      <div class="gcard" id="gwModelChips"></div>
+      <p class="access-model-note text-xs text-muted">点击模型名复制。协议标识来自已启用的来源配置，网关按入口协议透传。</p>
     </section>
     <!-- /page:access -->
 
@@ -416,9 +414,6 @@
       </div>
 
       <div id="settingsContent">
-        <div class="sect-head" id="settingsSectFullLocal" hidden>
-          <h2>本机</h2><p>只影响这台节点。</p>
-        </div>
         <div class="sect-head" id="settingsSectHubLite" hidden>
           <h2>Lite 节点</h2>
           <p>保存后随配置下发给所有 Lite 节点，节点下次同步时生效。</p>
@@ -443,7 +438,7 @@
         </div>
 
         <div id="settingsGrpBackup">
-          <div class="sect-head settings-section" id="settingsSectFullSystem" hidden><h2>系统</h2></div>
+          <div class="sect-head" id="settingsSectFullSystem" hidden><h2>系统</h2></div>
           <div class="glabel" id="settingsBackupTitle"><span>备份与迁移</span></div>
           <div class="gcard" id="configBackupBox">
             <div id="systemUpdateBox" hidden>
@@ -459,7 +454,7 @@
             <div id="configBackupRows"></div>
           </div>
         </div>
-        <div class="sect-head settings-section"><h2>高级</h2></div>
+        <div class="sect-head"><h2>高级</h2></div>
         <div class="gcard settings-advanced-card">
           <details class="adv-details settings-advanced">
             <summary id="settingsAdvancedRouting">高级调度设置</summary>
