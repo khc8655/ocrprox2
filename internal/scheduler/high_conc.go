@@ -408,10 +408,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		}
 	}
 
-	budgetCtx, cancel := context.WithTimeout(ctx, HardBudgetTimeout)
-	defer cancel()
-
-	snap, err := s.configSource.Current(budgetCtx, false)
+	snap, err := s.configSource.Current(ctx, false)
 	if err != nil || snap == nil || snap.Config == nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -539,7 +536,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		// Queue on the preferred key, but take any candidate that frees up first:
 		// otherwise a sibling slot stays idle for as long as the preferred key's
 		// turn runs, which under a closed batch is the whole request's latency.
-		if tag, rel, ok := s.lanes.WaitAcquireChoices(budgetCtx, laneChoices, wait); ok {
+		if tag, rel, ok := s.lanes.WaitAcquireChoices(ctx, laneChoices, wait); ok {
 			return tag, rel
 		}
 		skips = append(skips, fmt.Sprintf("%s (max concurrency, queue wait exhausted)", laneChoices[0].Tag))
@@ -557,7 +554,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	var rpmQueued time.Duration
 	var rpmDenied, rechecked bool
 	for i := 0; ; i++ {
-		if budgetCtx.Err() != nil || (attemptedUpstream && options.DisableFailover) {
+		if ctx.Err() != nil || (attemptedUpstream && options.DisableFailover) {
 			break
 		}
 		if i == len(candidates) {
@@ -579,7 +576,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					wait = min(wait, spec.QueueWait)
 				}
 				rpmDeadline = now.Add(wait)
-				if deadline, ok := budgetCtx.Deadline(); ok && deadline.Before(rpmDeadline) {
+				if deadline, ok := ctx.Deadline(); ok && deadline.Before(rpmDeadline) {
 					rpmDeadline = deadline
 				}
 			}
@@ -597,12 +594,12 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				timer := time.NewTimer(time.Until(retryAt))
 				select {
 				case <-timer.C:
-				case <-budgetCtx.Done():
+				case <-ctx.Done():
 					timer.Stop()
 				}
 				rpmQueued += time.Since(now)
 			}
-			if budgetCtx.Err() != nil {
+			if ctx.Err() != nil {
 				break
 			}
 			skips = skips[:0]
@@ -715,7 +712,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 			refresher := s.getOAuthRefresher()
 			if cand.KeyEntry.AuthType == "oauth_device" && refresher != nil {
-				if refErr := refresher.EnsureValidToken(budgetCtx, cand.KeyEntry, ""); refErr != nil {
+				if refErr := refresher.EnsureValidToken(ctx, cand.KeyEntry, ""); refErr != nil {
 					lastStatus = http.StatusUnauthorized
 					lastErrSnippet = refErr.Error()
 					reason, errType := ClassifyFailure(http.StatusUnauthorized, []byte(lastErrSnippet), FailureKindHTTP)
@@ -762,7 +759,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				reqBytes = applyBatchThinking(reqBytes, cand, "/v1/chat/completions", route, s.reasoningCatalog())
 			}
 
-			attemptCtx, cancelAttempt := context.WithTimeout(budgetCtx, time.Duration(timeoutSec)*time.Second)
+			attemptCtx, cancelAttempt := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 			defer cancelAttempt()
 			upReq, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodPost, targetURL, bytes.NewReader(reqBytes))
 			if reqErr != nil {
@@ -1043,9 +1040,6 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	// "try again shortly" rather than 502 "the upstream broke".
 	if len(tries) == 0 && len(skips) > 0 {
 		status = http.StatusServiceUnavailable
-	}
-	if ctx.Err() == nil && budgetCtx.Err() != nil {
-		status = http.StatusGatewayTimeout
 	}
 	problemType := "upstream_error"
 	if s.exhaustedQuota(w, candidates) {

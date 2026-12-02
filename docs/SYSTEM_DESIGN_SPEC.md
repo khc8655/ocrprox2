@@ -201,11 +201,12 @@ internal/
     rules.go                       16 家厂商声明式 adapter_rules 流水线 (stream_only 聚合、rescue_from_text、unwrap_root 等)
     gemini.go                      Gemini 2.5/3.x Thinking 矩阵、<thought> 流式拆分、{id}:::{sig} 签名保持、Schema 递归清洗
   scheduler/                       [1:1 移植自 1代 scheduler.py + 吸收 Magpie forbiddenAlike 与多路会话粘性思想]
-    scheduler.go                   300s 硬预算、sticky_failover / round_robin / manual（含全局策略继承）、单 Key 信号量与滑动窗口 RPM
+    scheduler.go                   客户端取消与分阶段超时、sticky_failover / round_robin / manual（含全局策略继承）、单 Key 信号量与滑动窗口 RPM
     session_sticky.go              三级会话键（请求头 / prompt_cache_key / metadata → 结构化前缀哈希）+ 可缓存前缀键（system/instructions/tools 单独哈希，同项目多个 Agent 共用一把 Key）的多路粘性缓存（15m 滑动 TTL + LRU）；子代理按 Agent-Id 维度与主会话隔离（新子代理继承主会话所在 Key，回写只动自身槽位）；摊开只在 Key 达到 max_concurrency 上限后发生（未设上限的 Key 永不因负载分流），新会话在排序阶段用 LaneTracker.TryAcquire 原子占位，保证并发突发不会超配
     lanes.go                       单 Key 信号量：Busy 计数即准入依据（waiting 仅供观测，避免同一请求被计两次）；TryAcquire 一次加锁完成"挑第一个有余量的 Key 并占位"，全满时取最闲的一把
     cooldown.go                    三级冷却 (模型级 / Key级 24h / 410 Gone) + key_bans.json + forbiddenAlike 双Key同错免误封
-    peek.go                        流式首包 _peek_until_payload (拦截 200 流内错误与空流) + 45s 预提交保活
+    peek.go                        流式首包 _peek_until_payload (拦截 200 流内错误与空流)
+    stream_reply.go                跨上游尝试的客户端 SSE 保活与流式错误
   kb/                              [1:1 移植自 1代 proxy_routes.py (Full 专属)] 预读信号量 + 20MB 零拷贝分片流式 OCR + Emb/Rerank
   oauth/                           [1:1 移植自 1代 oauth_credentials.py (Full 专属)] MiniMax Device Flow + PKCE + 6h 保活
   obs/                             [全面借鉴 Magpie 三层轻量可观测体系，彻底取代 1代 stats.py & agent_metrics.py]

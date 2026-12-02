@@ -19,16 +19,18 @@ type streamFailure struct {
 func (f *streamFailure) Error() string { return f.message }
 
 type streamEvent struct {
-	content bool
-	end     bool
-	failure *streamFailure
+	content   bool
+	end       bool
+	terminal  bool
+	lifecycle bool
+	failure   *streamFailure
 }
 
 // Inspect the opening for real output and the closing for protocol completion.
 // As in Magpie's fallback.go, an error frame is an upstream failure even under 200.
 func inspectStreamEvent(event string, payload []byte, opening bool) streamEvent {
 	if bytes.Equal(payload, []byte("[DONE]")) {
-		return streamEvent{end: true}
+		return streamEvent{end: true, terminal: true}
 	}
 	if !opening && event == "" &&
 		!bytes.Contains(payload, []byte(`"error"`)) &&
@@ -83,8 +85,11 @@ func inspectStreamEvent(event string, payload []byte, opening bool) streamEvent 
 		}
 	}
 	switch event {
+	case "response.created", "response.in_progress":
+		result.lifecycle = opening
 	case "message_stop", "response.completed", "response.incomplete":
 		result.end = true
+		result.terminal = true
 		if opening {
 			result.content = result.content || responseHasStreamOutput(frame.Response)
 		}
@@ -155,11 +160,13 @@ func responseHasStreamOutput(raw json.RawMessage) bool {
 // bounded like the usage tracker. A protocol end marker distinguishes a normal
 // close from a 200 stream that simply disappeared.
 type streamCompletion struct {
-	tail    []byte
-	discard bool
-	event   string
-	ended   bool
-	failure *streamFailure
+	tail        []byte
+	discard     bool
+	event       string
+	ended       bool
+	pendingStop bool
+	terminal    bool
+	failure     *streamFailure
 }
 
 func (s *streamCompletion) Write(p []byte) (int, error) {
@@ -199,6 +206,7 @@ func (s *streamCompletion) inspectLine(line []byte) {
 	switch {
 	case len(line) == 0:
 		s.event = ""
+		s.terminal = s.terminal || s.pendingStop
 	case bytes.HasPrefix(line, []byte("event:")):
 		event := bytes.TrimSpace(line[len("event:"):])
 		switch string(event) {
@@ -210,6 +218,7 @@ func (s *streamCompletion) inspectLine(line []byte) {
 	case bytes.HasPrefix(line, []byte("data:")):
 		frame := inspectStreamEvent(s.event, bytes.TrimSpace(line[len("data:"):]), false)
 		s.ended = s.ended || frame.end
+		s.pendingStop = s.pendingStop || frame.terminal
 		s.failure = frame.failure
 	case bytes.HasPrefix(line, []byte("{")):
 		if status, message, found := errInSuccessBody(line); found {

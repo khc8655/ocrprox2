@@ -49,8 +49,8 @@
     },
     "agent_first_byte_timeout_sec": {
       "group": "timeout",
-      "label": "智能体首字节等待超时 (TTFT)",
-      "hint": "等待上游首个响应块的秒数，超时则换下一个 Key。总超时固定 300s",
+      "label": "故障切换等待",
+      "hint": "有后备来源时，流式等待首段有效内容，非流式等待完整响应。超时后按路由顺序切换",
       "type": "integer",
       "minimum": 5,
       "maximum": 300,

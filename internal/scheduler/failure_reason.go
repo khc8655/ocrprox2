@@ -308,7 +308,7 @@ func classifyTransportError(err error, clientCtx context.Context) string {
 	if errors.Is(err, context.Canceled) || (clientCtx != nil && errors.Is(clientCtx.Err(), context.Canceled)) {
 		return FailureKindClientAbort
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrFirstByteTimeout) || errors.Is(err, errUpstreamIdleTimeout) {
 		return FailureKindTimeout
 	}
 	var ne net.Error
@@ -319,14 +319,14 @@ func classifyTransportError(err error, clientCtx context.Context) string {
 }
 
 // classifyPeekError buckets a stream-peek failure. A broken/empty SSE frame is
-// bad_response; the first-byte deadline (or the total budget) is timeout; the
+// bad_response; a first-byte deadline or upstream silence is timeout; the
 // caller leaving is client_disconnected.
 func classifyPeekError(peekErr error, clientCtx context.Context) string {
 	switch {
 	case errors.Is(peekErr, context.Canceled),
 		clientCtx != nil && errors.Is(clientCtx.Err(), context.Canceled):
 		return FailureKindClientAbort
-	case errors.Is(peekErr, ErrFirstByteTimeout), errors.Is(peekErr, context.DeadlineExceeded):
+	case errors.Is(peekErr, ErrFirstByteTimeout), errors.Is(peekErr, errUpstreamIdleTimeout), errors.Is(peekErr, context.DeadlineExceeded):
 		return FailureKindTimeout
 	default:
 		return FailureKindBadResponse

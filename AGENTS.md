@@ -106,7 +106,7 @@
 
 - 读取测试资料时，只按字段提取本次操作需要的信息。输出只包含必要的非敏感字段和验证结果，禁止打印整份资料后再脱敏。
   密码、Token 等凭据在进程内读取，通过标准输入或命令支持的凭据环境变量直接交给使用它的命令。禁止把凭据写入工具调用文本、命令行参数、工具输出或日志，执行时关闭命令回显。
-- 不复活已删除的字段：`request_total_budget_sec`、`max_retries`、`max_attempts_per_provider`（总超时固定 300s）。
+- 不复活已删除的字段：`request_total_budget_sec`、`max_retries`、`max_attempts_per_provider`。推理请求的超时见 [路由契约](docs/ADMIN_UI_BACKEND_CONTRACT.md#路由选项)。
 - 不通过 `go.mod` 依赖 magpie；只复用 `docs/MAGPIE_UPSTREAM_SYNC.md` 登记过的冻结模块，并保留 `THIRD_PARTY_NOTICES`。
 - 不手改构建产物：`shared/admin/dist/`、`internal/admin/assets/index.html`、`admin/index.html`、`edge-functions/`、`edgeone-hub/lib/generated-*.js`。
 - 设置项新增/修改：`shared/config/settings.schema.json` → `runtime-profiles.json` → Go 与中枢读同名 key → 控制台 → 测试，一次改齐。

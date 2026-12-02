@@ -139,7 +139,7 @@
 | `internal/scheduler/rpm.go` | — | `gateway/rpm.go` | 滑动窗口 RPM，短时等待额度，超出预算返回 429 与 `Retry-After`。本仓 OCR 等待期间释放上游并发槽，本地 429 只计节点请求失败。 | 上游对通用请求也应用 RPM 排队 |
 | `internal/scheduler/errorbody.go` | 142 | `routing.go` `carriedStatus`、`fallback.go` `namedStatus`/`namedStatusOf` | HTTP 200 里裹错误体 → 按错误处理并换 key；命名状态码取自错误对象的数字 `code`/`status` | SSE 判定见 `stream_completion.go` |
 | `internal/scheduler/cooldown.go` | 555 | `gateway/routing.go` | `forbiddenAlike`：两把 key 同一客户端错误不误封（约 30 行思想） | 上游按状态码/retry-after/供应商窗口的细分冷却 |
-| `internal/scheduler/peek.go`、`stream_completion.go` | — | `gateway/sse.go`、`fallback.go` `eventError`/`eventEmptyEnd` | 首包 Peek、`: keepalive`、输出前识别空流与错误并按策略切换、输出后断流记失败 | 更细的供应商专用事件解析 |
+| `internal/scheduler/peek.go`、`stream_completion.go`、`stream_reply.go` | — | `gateway/sse.go`、`fallback.go` `watch`/`keepQuiet`（[v0.1.5394](https://github.com/yetone/magpie/releases/tag/v0.1.5394)） | 首包预读、跨尝试 SSE 保活、输出前切换与输出后失败记录。超时语义见[路由契约](ADMIN_UI_BACKEND_CONTRACT.md#路由选项) | 更细的供应商专用事件解析 |
 | `internal/obs/trace.go` | 72 | `gateway/trace.go`（1,206） | 最近 60 条 `Tries` 环形回放的思想 | 上游 trace 含更完整的成本/缓存字段 |
 | `internal/obs/usage.go` | 1,245 | `usage/usage.go`（1,322） | `usage.jsonl` 单句柄追加账本 + `today/7d/30d` 聚合 | 上游的 speed/advisor 等新指标 |
 | `internal/crypto/crypto.go` | 254 | `backup/backup.go` + `backup/data.go` | PBKDF2-SHA256 + AES-256-GCM 信封**算法** | **格式不兼容**：我们是 `llmproxy-encrypted`，上游是 `magpie-data`/`magpie-backup`；另有 1 代 Fernet 兼容。**无跟随义务** |

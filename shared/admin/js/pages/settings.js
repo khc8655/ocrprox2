@@ -111,7 +111,7 @@
       ].join('');
       const cooldownRows = $('cooldownRows');
       cooldownRows.insertAdjacentHTML('beforeend', [
-        settingRow('上游响应超时', '流式等首段内容，非流式等完整响应。超时后按路由规则切换 Key。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
+        settingRow('故障切换等待', '有后备来源时，流式等首段内容，非流式等完整响应。超时后按路由顺序切换。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
         settingRow('429 限流', 'Key 被上游限流（HTTP 429）后暂停调度的时长。', `<div id="cfgCooldown429Slot"></div>`),
         settingRow('5xx 错误', '上游返回 5xx 服务端异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldown5xxSlot"></div>`),
         settingRow('网络超时', '网络异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldownNetSlot"></div>`),

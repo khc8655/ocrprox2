@@ -273,7 +273,7 @@ Full 与 Lite 使用节点 Bearer Token，在北京时间零点后上报前一�
 | `model_not_found` | 404 且 body 含 `model` | 上游不存在该模型名，改 `target_model` / 别名 |
 | `context_too_long` | 400 且 body 含 `context_length` / `context length` / `too long` / `max_tokens` / `maximum context` | 上下文超限，裁剪输入 |
 | `upstream_error` | 5xx；200 但 body 自带 `error` 且声明 5xx | 上游故障，等冷却/换供应商 |
-| `timeout` | 首字超时（`ErrFirstByteTimeout`）、总预算 deadline | 上游太慢，调 `agent_first_byte_timeout_sec` |
+| `timeout` | 切换等待超时、上游响应头超时或长时间无数据 | 查看尝试记录，可设置 `agent_first_byte_timeout_sec` 控制何时切换 |
 | `network` | 拨号/DNS/TLS/SSRF 拦截等传输错误 | 网络/线路问题 |
 | `client_disconnected` | 客户端中途断开（请求 ctx 取消） | 客户端侧行为，不计上游健康 |
 | `bad_response` | 上游 200 但 body 不可用：SSE 坏包/空流/裸错误帧、非流式 body 读取截断、流聚合失败 | 上游协议异常，换 Key 重试 |
@@ -638,6 +638,8 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 ### 7.3.3 模型路由 `allow_key_fallback`
 
+#### 路由选项
+
 路由可选 `routing_options` 对象。中枢投影、模板清单和 Full 导入保留该对象。
 
 | 字段 | 行为 |
@@ -645,12 +647,14 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 | `affinity` | 会话策略默认自动复用会话和可缓存前缀，高并发默认逐请求调度。可选 `auto`、`off`、`session`、`turn`。一轮之内按消息历史或 `X-Turn-Id` 识别。空闲会话绑定按节点缓存过期 |
 | `disable_failover` | 默认开启故障切换。设为 `true` 时只尝试第一个符合冷却、并发和限流条件的上游 |
 | `rate_limit_policy` | `keep` 保持次序，`last` 把返回真实限流的来源向后排。默认保持次序 |
-| `first_byte_timeout_sec` | 每次上游尝试的等待上限。流式等首段有效内容，非流式等完整响应。省略使用入口默认值，请求总预算仍为 300 秒 |
+| `first_byte_timeout_sec` | 有后备来源时的切换等待。流式等首段有效内容，非流式等完整响应。省略使用入口默认值。OCR、向量和重排使用各通道的单次请求上限 |
 | `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考移除调用者指定的思考参数，目录确认支持 `none` 时可明确禁用。其它模型取决于厂商默认行为 |
 
 `routing_strategy` 支持 `ordered`（按来源和 Key 池顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。
 
 一次请求最多尝试每个 Key 与上游模型组合一次。尝试超时进入该 Key 的短暂冷却，同供应商的其它 Key 仍可尝试。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。仅触及本机配置的 RPM 预算时沿用本机拒绝状态。
+
+推理请求持续到完成、客户端取消或上游超时。最后一个可用来源的响应头最多等 10 分钟。上游响应体连续 30 分钟无数据时结束尝试。流式请求可以在尝试或生成期间发送 SSE 保活注释。发出保活后仍可切换来源，实际供应商通过 `X-Routed-Via` 响应尾部字段返回。最后一个可用的 Responses 来源长时间未出字时可放行已收到的开始事件，Anthropic 流启动后可发原生 `ping`。发出上游事件后继续当前来源。HTTP 状态已发送时，最终失败通过对应协议的流式错误返回。
 - `agent_models.<model>.allow_key_fallback`（默认 `false`）：当候选引用的 `key_label` 被禁用或删除时，允许回退到**同供应商**其它启用 Key。
 - 默认关闭以保持「候选按 provider+key_label 精确绑定」的语义；控制台模型编辑器可勾选开启。
 

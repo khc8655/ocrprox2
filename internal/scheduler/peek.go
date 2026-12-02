@@ -37,7 +37,7 @@ func looksLikeBareJSON(body []byte) bool {
 	return json.Unmarshal(trimmed, &probe) == nil
 }
 
-// PeekResult holds the inspected stream outcome before committing HTTP 200 to client.
+// PeekResult holds the inspected stream before forwarding upstream data.
 type PeekResult struct {
 	FirstChunk   []byte
 	CombinedBody io.Reader
@@ -68,10 +68,20 @@ func PeekFirstChunk(
 	firstByteTimeout time.Duration,
 	sendKeepalive func(),
 ) (*PeekResult, error) {
-	if keepaliveInterval <= 0 {
-		keepaliveInterval = KeepaliveInterval
-	}
+	return peekFirstChunk(ctx, r, streamPeekOptions{
+		keepaliveInterval: keepaliveInterval, firstByteTimeout: firstByteTimeout, sendKeepalive: sendKeepalive,
+	})
+}
 
+type streamPeekOptions struct {
+	keepaliveInterval time.Duration
+	firstByteTimeout  time.Duration
+	sendKeepalive     func()
+	releaseAt         time.Time
+	releaseLifecycle  func([]byte) error
+}
+
+func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions) (*PeekResult, error) {
 	reader := bufio.NewReaderSize(r, 64*1024)
 	var buffered bytes.Buffer
 
@@ -118,21 +128,43 @@ func PeekFirstChunk(
 		}
 	}()
 
-	ticker := time.NewTicker(keepaliveInterval)
-	defer ticker.Stop()
+	var keepalive <-chan time.Time
+	if options.sendKeepalive != nil {
+		interval := options.keepaliveInterval
+		if interval <= 0 {
+			interval = KeepaliveInterval
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		keepalive = ticker.C
+	}
 
 	var timeoutCh <-chan time.Time
-	if firstByteTimeout > 0 {
-		timer := time.NewTimer(firstByteTimeout)
+	if options.firstByteTimeout > 0 {
+		timer := time.NewTimer(options.firstByteTimeout)
 		defer timer.Stop()
 		timeoutCh = timer.C
+	}
+	var releaseCh <-chan time.Time
+	if options.releaseLifecycle != nil {
+		timer := time.NewTimer(time.Until(options.releaseAt))
+		defer timer.Stop()
+		releaseCh = timer.C
 	}
 
 	var currentLine bytes.Buffer
 	var event string
+	var sawLifecycle, released bool
+	publish := func() error {
+		err := options.releaseLifecycle(buffered.Bytes())
+		buffered.Reset()
+		releaseCh, options.releaseLifecycle = nil, nil
+		sawLifecycle, released = false, true
+		return err
+	}
 	atEOF := func() (*PeekResult, error) {
 		allBytes := buffered.Bytes()
-		if looksLikeBareJSON(allBytes) {
+		if !released && looksLikeBareJSON(allBytes) {
 			frame := inspectStreamEvent("", allBytes, true)
 			if frame.failure != nil {
 				return &PeekResult{IsError: true, ErrorSnippet: frame.failure.message}, frame.failure
@@ -160,9 +192,14 @@ func PeekFirstChunk(
 			}
 			return nil, ErrFirstByteTimeout
 
-		case <-ticker.C:
-			if sendKeepalive != nil {
-				sendKeepalive()
+		case <-keepalive:
+			options.sendKeepalive()
+		case <-releaseCh:
+			releaseCh = nil
+			if sawLifecycle && bytes.HasSuffix(buffered.Bytes(), []byte("\n\n")) {
+				if err := publish(); err != nil {
+					return nil, err
+				}
 			}
 
 		case msg, ok := <-lineCh:
@@ -206,6 +243,11 @@ func PeekFirstChunk(
 			switch {
 			case len(line) == 0:
 				event = ""
+				if sawLifecycle && !time.Now().Before(options.releaseAt) {
+					if err := publish(); err != nil {
+						return nil, err
+					}
+				}
 			case bytes.HasPrefix(line, []byte("event:")):
 				event = string(bytes.TrimSpace(line[len("event:"):]))
 			case bytes.HasPrefix(line, []byte("data:")):
@@ -220,6 +262,7 @@ func PeekFirstChunk(
 				if frame.end {
 					return &PeekResult{IsError: true, ErrorSnippet: "stream ended before any output"}, ErrEmptyStream
 				}
+				sawLifecycle = sawLifecycle || (options.releaseLifecycle != nil && frame.lifecycle)
 			case bytes.HasPrefix(line, []byte("{")):
 				if status, message, found := errInSuccessBody(line); found {
 					return &PeekResult{IsError: true, ErrorSnippet: message}, newStreamFailure(status, message, line)

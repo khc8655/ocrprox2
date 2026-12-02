@@ -298,7 +298,7 @@ func (s *Scheduler) ocrRPMReadyAt(candidates []*CandidateKey, now time.Time) tim
 
 func routeFirstByteSeconds(route *types.AgentModelRoute, fallback int) int {
 	if seconds := route.Options().FirstByteTimeoutSec; seconds > 0 {
-		return min(seconds, int(HardBudgetTimeout/time.Second))
+		return min(seconds, 300)
 	}
 	return fallback
 }
