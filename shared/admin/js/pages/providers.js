@@ -520,7 +520,7 @@
           if (refsNow.length > 0) {
             const ok = await confirmDialog({
               title: '删除正在被引用的 Key',
-              message: `Key [${keyLabel}] 正被以下模型或通道引用：\n${refsNow.join('\n')}\n\n删除后绑定此 Key 的来源可能无法继续处理请求。可以先取消，从 Key 菜单打开关联模型更换绑定。仍要删除？`,
+              message: `以下模型或通道正在使用 Key [${keyLabel}]：\n${refsNow.join('\n')}\n\n删除后请求可能失败。可先取消，从 Key 菜单查看并更换绑定。`,
               confirmText: '仍要删除',
             });
             if (!ok) return;

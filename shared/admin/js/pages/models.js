@@ -1940,11 +1940,11 @@
           route_exists: '本地已有同名配置，请换个名称。',
           version_conflict: '本地配置刚刚更新，请重试。',
           template_unavailable: '模板已不可用，请关闭后重新读取。',
-          source_unavailable: `来源不可用：${[result.provider, result.key_label].filter(Boolean).join(' / ')}`,
-          hub_not_configured: '请在设置中填写中枢地址和节点 Token。',
-          hub_manifest_failed: '重新读取 Hub 模板失败，请检查中枢连接后重试。',
-          hub_provider_failed: provider ? `拉取「${provider}」的供应商配置或 Key 失败，请重试。` : '拉取 Hub 供应商配置或 Key 失败，请重试。',
-          save_failed: '已读取 Hub 模板，本机保存失败，请重试。',
+          source_unavailable: `来源不可用：${[result?.provider, result?.key_label].filter(Boolean).join(' / ')}`,
+          hub_not_configured: '请先配置中枢连接。',
+          hub_manifest_failed: '读取 Hub 模板失败，请检查中枢连接。',
+          hub_provider_failed: `拉取「${provider || 'Hub 供应商'}」配置或 Key 失败。`,
+          save_failed: '本机保存失败，请重试。',
         })[result?.error] || '导入失败，请检查 Hub 连接后重试。';
         if (result?.error === 'route_exists' || result?.error === 'version_conflict') await loadData();
       }
