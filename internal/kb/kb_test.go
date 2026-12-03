@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/khc8655/llmproxy2/internal/scheduler"
 	"github.com/khc8655/llmproxy2/internal/types"
 )
 
@@ -602,6 +603,81 @@ func TestPipeline_OCR_VisionFailover(t *testing.T) {
 	}
 	if tr.Tries[1].Status != http.StatusOK || tr.Tries[1].Provider != "prov-secondary" {
 		t.Errorf("unexpected try 1: %+v", tr.Tries[1])
+	}
+}
+
+func TestPipeline_OCREmptyResponseFailover(t *testing.T) {
+	const reasoningOnly = `{"choices":[{"message":{"content":"  ","reasoning_content":"not an OCR result"},"finish_reason":"length"}]}`
+	const noPages = `{"pages":[{"index":0,"markdown":" "}],"usage":{"total_tokens":10}}`
+	const pageText = `{"pages":[{"index":0,"markdown":"Invoice total: 12"}]}`
+	const visionText = `{"text":" ","choices":[{"message":{"content":[{"type":"text","text":"Invoice total: 12"}]}}]}`
+	for _, tc := range []struct {
+		name            string
+		first, second   string
+		disableFailover bool
+		code, attempts  int
+		winner          string
+	}{
+		{"reasoning only falls back", reasoningOnly, visionText, false, 200, 2, "second"},
+		{"empty native pages fall back", noPages, pageText, false, 200, 2, "second"},
+		{"native pages with text succeed", pageText, "", false, 200, 1, "first"},
+		{"all empty returns an error", reasoningOnly, noPages, false, 502, 2, ""},
+		{"disabled failover stops", reasoningOnly, visionText, true, 502, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, tc.first)
+			}))
+			defer primary.Close()
+			secondary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, tc.second)
+			}))
+			defer secondary.Close()
+			cfg := &types.ProxyConfig{
+				Providers: map[string]*types.ProviderConfig{
+					"first":  {ID: "first", BaseURL: primary.URL, Enabled: true, APIKeys: []*types.KeyEntry{{Label: "primary", Key: "test-primary", Enabled: true}}},
+					"second": {ID: "second", BaseURL: secondary.URL, Enabled: true, APIKeys: []*types.KeyEntry{{Label: "backup", Key: "test-backup", Enabled: true}}},
+				},
+				AgentModels: map[string]*types.AgentModelRoute{
+					"ingest": {
+						Enabled: true, RoutingStrategy: "manual",
+						RoutingOptions: &types.RouteOptions{DisableFailover: tc.disableFailover},
+						Candidates: []*types.RouteCandidate{
+							{Provider: "first", TargetModel: "vision-first", Enabled: true},
+							{Provider: "second", TargetModel: "vision-second", Enabled: true},
+						},
+					},
+				},
+			}
+			if tc.first == pageText || tc.first == noPages {
+				cfg.Providers["first"].APIType = "ocr"
+			}
+			if tc.second == pageText || tc.second == noPages {
+				cfg.Providers["second"].APIType = "ocr"
+			}
+			sink := &mockObsSink{}
+			pipe := NewPipeline(&mockKBSource{config: cfg}, 4, 16, true)
+			pipe.SetObservabilitySink(sink)
+			request := httptest.NewRequest(http.MethodPost, "/v1/ocr", strings.NewReader(`{"model":"ingest","image_base64":"abc"}`))
+			record := httptest.NewRecorder()
+			pipe.HandleOCR(record, request)
+			if record.Code != tc.code || record.Header().Get("X-Routed-Via") != tc.winner {
+				t.Fatalf("status=%d winner=%q body=%s", record.Code, record.Header().Get("X-Routed-Via"), record.Body.String())
+			}
+			if tc.winner != "" && !strings.Contains(record.Body.String(), "Invoice total: 12") {
+				t.Fatal("missing OCR result in successful response")
+			}
+			traces := sink.RecentTraces(false)
+			if len(traces) != 1 || len(traces[0].Tries) != tc.attempts {
+				t.Fatalf("want one trace with %d attempts, got %+v", tc.attempts, traces)
+			}
+			if tc.winner != "first" {
+				first := traces[0].Tries[0]
+				if first.Status != http.StatusBadGateway || first.Reason != scheduler.ReasonBadResponse || first.CooldownAppliedSec != 0 {
+					t.Fatalf("unexpected empty response classification: %+v", first)
+				}
+			}
+		})
 	}
 }
 

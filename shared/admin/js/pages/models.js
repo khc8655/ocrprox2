@@ -1616,7 +1616,7 @@
   }
 
   function openModelEditDialog(mName, creating = false) {
-    const m = creating ? { enabled: true, origin: 'local', candidates: [] } : state.config?.agent_models?.[mName];
+    const m = creating ? { enabled: true, origin: isHubMode() ? 'vault' : 'local', candidates: [] } : state.config?.agent_models?.[mName];
     if (!m) return;
     // 草稿是深拷贝：取消 / 放弃不碰 state.config，保存时才整体落回去。
     const clone = JSON.parse(JSON.stringify(m));
@@ -1935,11 +1935,16 @@
         toast('已从 Hub 导入路由', 'ok');
         flashModelRow(result.name);
       } else {
+        const provider = state.vaultManifest?.providers?.[result?.provider]?.name || result?.provider;
         message = ({
           route_exists: '本地已有同名配置，请换个名称。',
           version_conflict: '本地配置刚刚更新，请重试。',
           template_unavailable: '模板已不可用，请关闭后重新读取。',
           source_unavailable: `来源不可用：${[result.provider, result.key_label].filter(Boolean).join(' / ')}`,
+          hub_not_configured: '请在设置中填写中枢地址和节点 Token。',
+          hub_manifest_failed: '重新读取 Hub 模板失败，请检查中枢连接后重试。',
+          hub_provider_failed: provider ? `拉取「${provider}」的供应商配置或 Key 失败，请重试。` : '拉取 Hub 供应商配置或 Key 失败，请重试。',
+          save_failed: '已读取 Hub 模板，本机保存失败，请重试。',
         })[result?.error] || '导入失败，请检查 Hub 连接后重试。';
         if (result?.error === 'route_exists' || result?.error === 'version_conflict') await loadData();
       }
@@ -1952,10 +1957,9 @@
   }
 
   function setupModelsPage() {
+    clk($('btnNewRoute'), () => openModelEditDialog('', true));
     if (!isHubMode()) {
-      toggle('btnNewRoute', true);
       toggle('btnImportHubRoute', true);
-      clk($('btnNewRoute'), () => openModelEditDialog('', true));
       clk($('btnImportHubRoute'), openHubRouteDialog);
       const closeImport = () => { if (!hubRouteBusy) closeDialog('hubRouteDialog'); };
       registerDialog('hubRouteDialog', closeImport);

@@ -382,15 +382,15 @@
   };
   // Which routes reference this provider/key pair? Used to warn before a key is
   // disabled or deleted, since candidates bind to an explicit provider:key_label.
-  function routesUsingKey(providerId, keyLabel) {
-    const refs = [];
+  function modelNamesUsingKey(providerId, keyLabel) {
     const agentModels = (state.config && state.config.agent_models) || {};
-    for (const [model, route] of Object.entries(agentModels)) {
-      const cands = (route && route.candidates) || [];
-      if (cands.some((c) => c && c.provider === providerId && (c.key_label === keyLabel) && c.enabled !== false)) {
-        refs.push(`模型路由 ${model}`);
-      }
-    }
+    return Object.keys(agentModels).filter((model) => agentModels[model]?.candidates?.some((source) =>
+      source?.provider === providerId && source.key_label === keyLabel && source.enabled !== false));
+  }
+
+  function routesUsingKey(providerId, keyLabel) {
+    const refs = modelNamesUsingKey(providerId, keyLabel).map((model) => `模型路由 ${model}`);
+    const agentModels = state.config?.agent_models || {};
     const kbModels = (state.config && state.config.kb_models) || {};
     for (const [kind, list] of Object.entries(kbModels)) {
       if (agentModels[kind]) continue;

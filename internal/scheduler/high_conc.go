@@ -385,8 +385,9 @@ type EndpointRequestSpec struct {
 	// BuildRequest turns the route-normalized body into the upstream call. The body
 	// argument is RawBody after applyRouteNormalization, not the caller's slice, so a
 	// builder cannot silently resurrect the thinking controls the route asked to drop.
-	BuildRequest  func(cand *CandidateKey, body []byte) (targetURL string, reqBody []byte, extraHeaders map[string]string, err error)
-	TransformBody func(cand *CandidateKey, respBody []byte) []byte
+	BuildRequest func(cand *CandidateKey, body []byte) (targetURL string, reqBody []byte, extraHeaders map[string]string, err error)
+	// TransformBody may reject an unusable success response before it is sent to the client.
+	TransformBody func(cand *CandidateKey, respBody []byte) ([]byte, error)
 }
 
 // ExecuteEndpoint executes an EndpointRequestSpec through the unified Scheduler:
@@ -932,13 +933,27 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				return
 			}
 
-			// Success! Record latency for "fast" strategy and transform response
+			if spec.TransformBody != nil {
+				transformed, transformErr := spec.TransformBody(cand, respBody)
+				if transformErr != nil {
+					lastStatus = http.StatusBadGateway
+					lastErrSnippet = transformErr.Error()
+					tries = append(tries, types.Try{
+						Attempt: len(tries) + 1, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
+						Model: cand.TargetModel, Status: lastStatus, Reason: ReasonBadResponse,
+						Millis: time.Since(tryStart).Milliseconds(), RequestID: ExtractRequestID(resp.Header),
+						Error: compressErrorText(lastErrSnippet, usedSecrets), RespHeaders: tryRespHeaders,
+					})
+					trailParts = append(trailParts, fmt.Sprintf("%s=%d", cand.KeyTag, lastStatus))
+					return
+				}
+				respBody = transformed
+			}
+
+			// Only a usable response counts toward latency and session affinity.
 			s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
 			if usesRouteOrder(route, strategy) {
 				s.updateStickyKey(orderModelKey, ident, route, fallbackStrat, cand)
-			}
-			if spec.TransformBody != nil {
-				respBody = spec.TransformBody(cand, respBody)
 			}
 
 			w.Header().Set("Content-Type", "application/json")

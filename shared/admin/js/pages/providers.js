@@ -492,6 +492,16 @@
       if (!vaultKey) {
         menuItems.push({ label: isHubMode() ? '编辑 Key' : '编辑本地 Key', onClick: () => openProviderKeyEdit(pId, k) });
       }
+      for (const model of modelNamesUsingKey(pId, keyLabel)) {
+        menuItems.push({
+          label: `查看绑定：${model}`,
+          onClick: async () => {
+            if (!await requestCloseProviderDialog()) return;
+            switchTab('models');
+            openModelEditDialog(model);
+          },
+        });
+      }
       if (!probeFree) {
         menuItems.push({
           label: '解除冷却',
@@ -510,7 +520,7 @@
           if (refsNow.length > 0) {
             const ok = await confirmDialog({
               title: '删除正在被引用的 Key',
-              message: `Key [${keyLabel}] 正被以下路由引用：\n${refsNow.join('\n')}\n\n删除后这些路由将没有可用 Key，请求可能返回 503。仍要删除？`,
+              message: `Key [${keyLabel}] 正被以下模型或通道引用：\n${refsNow.join('\n')}\n\n删除后绑定此 Key 的来源可能无法继续处理请求。可以先取消，从 Key 菜单打开关联模型更换绑定。仍要删除？`,
               confirmText: '仍要删除',
             });
             if (!ok) return;

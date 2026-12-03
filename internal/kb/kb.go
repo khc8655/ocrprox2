@@ -498,33 +498,68 @@ func isNativeOCR(targetModel string, prov *types.ProviderConfig, reqModel string
 	return false
 }
 
-func extractAssistantText(respData map[string]any) string {
-	if choices, ok := respData["choices"].([]any); ok && len(choices) > 0 {
-		if firstChoice, ok := choices[0].(map[string]any); ok {
-			if msg, ok := firstChoice["message"].(map[string]any); ok {
-				if c, ok := msg["content"].(string); ok {
-					return c
-				} else if cList, ok := msg["content"].([]any); ok {
-					var sb strings.Builder
-					for _, part := range cList {
-						if pMap, ok := part.(map[string]any); ok {
-							if txt, ok := pMap["text"].(string); ok {
-								sb.WriteString(txt)
-							}
-						}
-					}
-					return sb.String()
-				}
+func ocrText(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+	parts, _ := value.([]any)
+	var text strings.Builder
+	for _, part := range parts {
+		block, _ := part.(map[string]any)
+		if kind, _ := block["type"].(string); kind != "" && kind != "text" && kind != "output_text" {
+			continue
+		}
+		if content, ok := block["text"].(string); ok {
+			text.WriteString(content)
+		}
+	}
+	return text.String()
+}
+
+func normalizeOCRResponse(body []byte) ([]byte, error) {
+	var response map[string]any
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, errors.New("OCR upstream returned an invalid JSON response")
+	}
+
+	text := ocrText(response["text"])
+	if strings.TrimSpace(text) == "" {
+		text = ocrText(response["content"])
+	}
+	if strings.TrimSpace(text) == "" {
+		choices, _ := response["choices"].([]any)
+		for _, item := range choices {
+			choice, _ := item.(map[string]any)
+			message, _ := choice["message"].(map[string]any)
+			text = ocrText(message["content"])
+			if strings.TrimSpace(text) != "" {
+				break
 			}
 		}
 	}
-	if t, ok := respData["text"].(string); ok {
-		return t
+	if strings.TrimSpace(text) == "" {
+		// Native OCR may return page results without a top-level text field.
+		pages, _ := response["pages"].([]any)
+		for _, item := range pages {
+			page, _ := item.(map[string]any)
+			for _, field := range []string{"markdown", "text", "content"} {
+				if strings.TrimSpace(ocrText(page[field])) != "" {
+					return body, nil
+				}
+			}
+		}
+		return nil, errors.New("OCR upstream returned no recognized text")
 	}
-	if c, ok := respData["content"].(string); ok {
-		return c
+
+	if strings.TrimSpace(ocrText(response["text"])) != "" && strings.TrimSpace(ocrText(response["content"])) != "" {
+		return body, nil
 	}
-	return ""
+	for _, field := range []string{"text", "content"} {
+		if strings.TrimSpace(ocrText(response[field])) == "" {
+			response[field] = text
+		}
+	}
+	return json.Marshal(response)
 }
 
 // HandleOCR handles /v1/ocr with a pre-read concurrency guard to prevent 20MB OOM
@@ -689,27 +724,13 @@ func (p *Pipeline) HandleOCR(w http.ResponseWriter, r *http.Request) {
 			}
 			return targetURL, rawChatBytes, nil, nil
 		},
-		TransformBody: func(cand *scheduler.CandidateKey, respBodyBytes []byte) []byte {
+		TransformBody: func(cand *scheduler.CandidateKey, respBodyBytes []byte) ([]byte, error) {
 			if engine != nil {
 				if transformed, err := engine.TransformNonStreamResponse("/v1/chat/completions", respBodyBytes, cand.Provider, cand.TargetModel); err == nil {
 					respBodyBytes = transformed
 				}
 			}
-			var respData map[string]any
-			if json.Unmarshal(respBodyBytes, &respData) == nil {
-				if extracted := extractAssistantText(respData); extracted != "" {
-					if _, ok := respData["text"]; !ok {
-						respData["text"] = extracted
-					}
-					if _, ok := respData["content"]; !ok {
-						respData["content"] = extracted
-					}
-				}
-				if mutated, err := json.Marshal(respData); err == nil {
-					return mutated
-				}
-			}
-			return respBodyBytes
+			return normalizeOCRResponse(respBodyBytes)
 		},
 	}
 
@@ -831,13 +852,13 @@ func (p *Pipeline) dispatchKBRequest(category, endpoint string, w http.ResponseW
 			}
 			return upstream.JoinUpstream(cand.Provider.BaseURL, upPath), reqBytes, extraHeaders, nil
 		},
-		TransformBody: func(cand *scheduler.CandidateKey, respBody []byte) []byte {
+		TransformBody: func(cand *scheduler.CandidateKey, respBody []byte) ([]byte, error) {
 			if engine != nil {
 				if transformed, err := engine.TransformNonStreamResponse(endpoint, respBody, cand.Provider, cand.TargetModel); err == nil {
-					return transformed
+					return transformed, nil
 				}
 			}
-			return respBody
+			return respBody, nil
 		},
 	}
 

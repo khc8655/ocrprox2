@@ -77,7 +77,8 @@ func (s *Server) handleVaultRouteImport(w http.ResponseWriter, r *http.Request) 
 		keys := required[id]
 		provider, err := s.fetchHubProvider(r.Context(), hubURL, token, id, slices.Sorted(maps.Keys(keys))...)
 		if err != nil {
-			replyError(http.StatusBadGateway, "hub_provider_failed")
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "hub_provider_failed", "provider": id})
 			return
 		}
 		provider.APIKeys = slices.DeleteFunc(provider.APIKeys, func(key *types.KeyEntry) bool {

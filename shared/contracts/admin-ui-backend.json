@@ -481,7 +481,7 @@
       "roles": ["full"],
       "request": { "template": "Hub template name", "name": "optional local route name" },
       "response": { "ok": true, "name": "local route name", "_version": "integer" },
-      "errors": { "400": "invalid_request | hub_not_configured", "404": "template_unavailable", "409": "route_exists | version_conflict | source_unavailable (includes provider and key_label)", "500": "save_failed", "502": "hub_manifest_failed | hub_provider_failed", "503": "config_unavailable" },
+      "errors": { "400": "invalid_request | hub_not_configured", "404": "template_unavailable", "409": "route_exists | version_conflict | source_unavailable (includes provider and key_label)", "500": "save_failed", "502": "hub_manifest_failed | hub_provider_failed (includes provider)", "503": "config_unavailable" },
       "semantics": "Reads the template from the configured Hub using the node Token, fetches missing eligible dependencies, and atomically saves a new local route without replacing existing routes, providers or Keys. Does not return credentials."
     },
     "vault_fetch": {

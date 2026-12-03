@@ -39,8 +39,10 @@ func TestVaultRouteImport(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok":true,"providers":{
 				"zz_first":{"enabled":true,"keys":["specific","extra"]},
 				"zz_second":{"enabled":true,"keys":["fallback"]},
+				"zz_bad_gateway":{"enabled":true,"keys":["missing"]},
 				"zz_absent":{"enabled":true,"keys":["missing"]}
 			},"agent_models":{
+				"fetch_failure":{"candidates":[{"provider":"zz_bad_gateway","enabled":true}]},
 				"unavailable":{"candidates":[{"provider":"zz_first","key_label":"specific","enabled":true},{"provider":"zz_absent","key_label":"missing","enabled":true}]},
 				"original":{"routing_strategy":"round_robin","routing_options":{"affinity":"turn","first_byte_timeout_sec":21},"candidates":[
 					{"provider":"zz_first","key_label":"specific","target_model":"first-model","enabled":true,"max_concurrency":4},
@@ -80,6 +82,12 @@ func TestVaultRouteImport(t *testing.T) {
 	t.Cleanup(hub.Close)
 	srv.SetDefaultVault(hub.URL, "fixture-node-token")
 	srv.SetHTTPClient(hub.Client())
+
+	failed := doPresetReq(t, mux, http.MethodPost, endpoint, `{"template":"fetch_failure"}`)
+	if failed.Code != http.StatusBadGateway || !strings.Contains(failed.Body.String(), `"error":"hub_provider_failed"`) ||
+		!strings.Contains(failed.Body.String(), `"provider":"zz_bad_gateway"`) {
+		t.Fatalf("expected a supplier-specific fetch failure: %d %s", failed.Code, failed.Body.String())
+	}
 
 	rejected := doPresetReq(t, mux, http.MethodPost, endpoint, `{"template":"unavailable"}`)
 	if rejected.Code != http.StatusConflict || !strings.Contains(rejected.Body.String(), "source_unavailable") {

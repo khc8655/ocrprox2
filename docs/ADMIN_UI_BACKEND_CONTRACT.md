@@ -276,7 +276,7 @@ Full 与 Lite 使用节点 Bearer Token，在北京时间零点后上报前一�
 | `timeout` | 切换等待超时、上游响应头超时或长时间无数据 | 查看尝试记录，可设置 `agent_first_byte_timeout_sec` 控制何时切换 |
 | `network` | 拨号/DNS/TLS/SSRF 拦截等传输错误 | 网络/线路问题 |
 | `client_disconnected` | 客户端中途断开（请求 ctx 取消） | 客户端侧行为，不计上游健康 |
-| `bad_response` | 上游 200 但 body 不可用：SSE 坏包/空流/裸错误帧、非流式 body 读取截断、流聚合失败 | 上游协议异常，换 Key 重试 |
+| `bad_response` | 上游 200 但 body 不可用：SSE 坏包/空流/裸错误帧、非流式 body 读取截断、流聚合失败、OCR 无可用识别内容 | 按现有策略切换来源；OCR 尝试均为空响应时返回 502 |
 | `protocol_mismatch` | 客户端方言无候选可用（拨号前即拒绝，HTTP 400） | 调错入口或补 `anthropic_base_url` |
 | `no_candidate` | 全部候选在本地被跳过（Key 冷却中 / RPM 上限 / 已禁用），未发出上游请求 | 等冷却或补 Key |
 | `config_unavailable` | 配置尚不可用（未初始化 / 租约过期） | 同步配置或重装节点 |
@@ -631,7 +631,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 请求为 `{"template":"hub-name","name":"local-name"}`，`name` 省略时沿用模板名。Full 使用已配置的中枢与节点 Token 重新读取模板，按需获取缺失供应商或 Key，再原子保存为可编辑的本地路由。预览清单须包含供应商启用状态。导入保留候选顺序、策略、路由选项和 Key 回退，不更改已有供应商字段或已有 Key 的启停。模板改名时，未显式指定的上游模型仍按原名称及供应商模型别名解析。
 
-成功返回 `{"ok":true,"name":"local-name","_version":138}`。本地已有同名模型、路由或固定通道返回 `409 route_exists`，并发改变配置返回 `409 version_conflict`。模板不可用或依赖无法满足返回错误，Full 本地配置整笔不写入。该端点仅 Full 管理员可用，响应不包含凭据。
+成功返回 `{"ok":true,"name":"local-name","_version":138}`。本地已有同名模型、路由或固定通道返回 `409 route_exists`，并发改变配置返回 `409 version_conflict`。重新读取模板清单失败返回 `502 hub_manifest_failed`；拉取供应商配置或 Key 失败返回 `502 hub_provider_failed`，并在 `provider` 字段返回失败的供应商 ID。模板不可用或依赖无法满足返回错误，Full 本地配置整笔不写入。该端点仅 Full 管理员可用，响应不包含凭据。
 
 ### 7.3.2 `GET /healthz`（Hub）版本可观测
 - 返回 `version` / `semver` / `release_date`，用于判断线上 Hub 部署是否落后于仓库/节点版本。

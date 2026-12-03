@@ -231,7 +231,9 @@
       const failed = isFailedRequest(rec);
       const statusWord = status ? String(status) : '无响应';
       const statusHtml = dotWord(failed ? 'err' : 'ok', statusWord);
-      const withDetail = failed || Boolean(rec.try_failed?.length);
+      const failures = rec.try_failed?.length || 0;
+      const withDetail = failed || failures > 0;
+      const retryLabel = !failed && failures ? `<span class="text-muted"> · 重试 ${failures} 次</span>` : '';
       const provider = rec.provider || rec.try_failed?.at(-1)?.provider;
       row.innerHTML = `<td class="tabular text-muted" title="${eh(date.toLocaleString())}">${eh(date.toLocaleTimeString([], { hour12: false }))}</td>
         <td>${lineText(rec.req || '—')}</td>
@@ -241,7 +243,7 @@
         <td class="r tabular">${rec.stream && rec.ttft_ms > 0 ? requestDuration(rec.ttft_ms) : '—'}</td>
         <td class="r tabular">${requestDuration(rec.ms)}</td>
         <td class="r tabular">${requestSpeed(rec)}</td>
-        <td>${withDetail ? `<button type="button" class="overview-error-button" aria-label="查看 ${eh(rec.req || '请求')} 的失败尝试">${statusHtml}</button>` : statusHtml}</td>`;
+        <td>${withDetail ? `<button type="button" class="overview-error-button" aria-label="查看 ${eh(rec.req || '请求')} 的失败尝试">${statusHtml}${retryLabel}</button>` : statusHtml}</td>`;
       const button = row.querySelector('button');
       clk(button, () => showRequestError([rec], button));
     }
