@@ -84,7 +84,7 @@ func TestOCRWaitsForRPMWithTenConcurrentRequests(t *testing.T) {
 	}
 	cfg.Providers[second.ID] = second
 	cfg.AgentModels["m"].RoutingStrategy = "batch"
-	cfg.AgentModels["m"].Candidates = append(cfg.AgentModels["m"].Candidates, &types.RouteCandidate{Provider: second.ID, Enabled: true})
+	cfg.AgentModels["m"].Candidates = append(cfg.AgentModels["m"].Candidates, &types.RouteCandidate{Provider: second.ID, KeyLabel: "k", Enabled: true})
 	sink := newReportTestSink(t, cfg)
 	sched := NewScheduler(&mockConfigSource{config: cfg}, sink, true)
 	sched.providerRPMLimiter = NewRPMLimiter(time.Second)

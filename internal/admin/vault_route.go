@@ -111,25 +111,17 @@ func planVaultRouteSources(local *types.ProxyConfig, manifest *vaultManifest, ro
 		id, label := candidate.Provider, candidate.KeyLabel
 		hub := manifest.Providers[id]
 		provider := local.Providers[id]
-		specific := label != "" && !route.AllowKeyFallback
-		if !hub.Enabled || len(hub.Keys) == 0 || (specific && !slices.Contains(hub.Keys, label)) ||
+		if !hub.Enabled || label == "" || !slices.Contains(hub.Keys, label) ||
 			(provider != nil && (!provider.Enabled || provider.Origin != "vault")) {
 			return nil, &config.VaultRouteSourceError{Provider: id, KeyLabel: label}
 		}
-		if config.VaultRouteSourceAvailable(provider, label, route.AllowKeyFallback) {
+		if config.VaultRouteSourceAvailable(provider, label) {
 			continue
 		}
 		if required[id] == nil {
 			required[id] = make(map[string]bool)
 		}
-		for _, key := range hub.Keys {
-			if key != "" && (!specific || key == label) {
-				required[id][key] = true
-			}
-		}
-		if len(required[id]) == 0 {
-			return nil, &config.VaultRouteSourceError{Provider: id, KeyLabel: label}
-		}
+		required[id][label] = true
 	}
 	return required, nil
 }

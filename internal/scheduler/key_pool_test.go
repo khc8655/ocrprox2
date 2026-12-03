@@ -113,18 +113,20 @@ func TestKeyTimeoutMovesToAnotherKeyOnSameProvider(t *testing.T) {
 
 func orderedKeyPool(base string, count int) *types.ProxyConfig {
 	p := &types.ProviderConfig{ID: "p", Enabled: true, BaseURL: base, APIType: "openai-completions"}
+	var candidates []*types.RouteCandidate
 	for i := 1; i <= count; i++ {
 		label := fmt.Sprintf("k-%02d", i)
 		p.APIKeys = append(p.APIKeys, &types.KeyEntry{
 			ID: label, Label: label, Key: fmt.Sprintf("synthetic-%02d", i), Enabled: true,
 		})
+		candidates = append(candidates, &types.RouteCandidate{Provider: p.ID, KeyLabel: label, Enabled: true})
 	}
 	return &types.ProxyConfig{
 		Providers: map[string]*types.ProviderConfig{"p": p},
 		AgentModels: map[string]*types.AgentModelRoute{
 			"m": {
 				Enabled: true, RoutingStrategy: "ordered", RoutingOptions: &types.RouteOptions{Affinity: "off"},
-				Candidates: []*types.RouteCandidate{{Provider: "p", Enabled: true}},
+				Candidates: candidates,
 			},
 		},
 	}

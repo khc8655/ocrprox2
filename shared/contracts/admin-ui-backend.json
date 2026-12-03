@@ -457,11 +457,10 @@
             "active_key": "string",
             "no_reasoning": "boolean",
             "force_non_stream": "boolean",
-            "allow_key_fallback": "boolean",
             "candidates": [
               {
                 "provider": "string",
-                "key_label": "string",
+                "key_label": "non-empty string (explicitly bound Key label)",
                 "target_model": "string",
                 "enabled": true,
                 "weight": "integer",
@@ -472,7 +471,7 @@
           }
         }
       },
-      "semantics": "Hub metadata only. A route candidate is listed only if enabled and backed by an enabled in-scope provider and a usable Key. If a pinned label is unavailable, keep the candidate only when the route allows other Keys on the same provider. Routes without usable candidates are omitted. The independent provider list and existing provider-fetch behavior remain available."
+      "semantics": "Hub metadata only. A route candidate is listed only if enabled and backed by an enabled in-scope provider and its explicitly bound usable Key. Routes without usable candidates are omitted. The independent provider list and existing provider-fetch behavior remain available."
     },
     "vault_route_import": {
       "method": "POST",

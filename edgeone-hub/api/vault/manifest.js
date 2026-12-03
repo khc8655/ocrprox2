@@ -96,11 +96,11 @@ export async function handleVaultManifestRequest(request, env, kv) {
       .filter((c) => {
         if (!c?.enabled || !Object.hasOwn(manifest, c.provider)) return false;
         const provider = manifest[c.provider];
-        return provider.enabled && (!c.key_label || mRoute.allow_key_fallback || provider.keys.includes(c.key_label));
+        return provider.enabled && Boolean(c.key_label) && provider.keys.includes(c.key_label);
       })
       .map((c) => ({
         provider: c.provider,
-        key_label: c.key_label || '',
+        key_label: c.key_label,
         target_model: c.target_model || '',
         enabled: true,
         weight: Number(c.weight) || 0,
@@ -117,7 +117,6 @@ export async function handleVaultManifestRequest(request, env, kv) {
       active_key: mRoute.active_key || '',
       no_reasoning: Boolean(mRoute.no_reasoning),
       force_non_stream: Boolean(mRoute.force_non_stream),
-      allow_key_fallback: Boolean(mRoute.allow_key_fallback),
       ...(mRoute.routing_options ? { routing_options: mRoute.routing_options } : {}),
       candidates,
     };

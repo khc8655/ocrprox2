@@ -111,7 +111,7 @@ type AgentModelRoute struct {
 // RouteCandidate 模型候选池条目
 type RouteCandidate struct {
 	Provider    string `json:"provider"`
-	KeyLabel    string `json:"key_label"`              // 对应 KeyEntry.Label
+	KeyLabel    string `json:"key_label"`              // 显式绑定 KeyEntry.Label
 	TargetModel string `json:"target_model,omitempty"` // 显式指定上游真实模型名（为空则走 ModelAliases 或原名）
 	Enabled     bool   `json:"enabled"`
 	Weight      int    `json:"weight,omitempty"`

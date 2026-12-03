@@ -2189,12 +2189,11 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
         active_key: 'prov_alpha:alpha-k1',
         no_reasoning: true,
         force_non_stream: true,
-        allow_key_fallback: true,
         candidates: [
           { provider: 'prov_alpha', key_label: 'alpha-k1', target_model: 'alpha-prod', enabled: true, weight: 3, max_concurrency: 8 },
         ],
       },
-      'route metadata shape is exactly {routing_strategy, active_key, no_reasoning, force_non_stream, allow_key_fallback, candidates}'
+      'route metadata shape is exactly {routing_strategy, active_key, no_reasoning, force_non_stream, candidates}'
     );
 
     const scoped = await issueFullNode(kv, 'zz_route_meta', { providers: ['*'], models: ['*'] });
@@ -2217,7 +2216,7 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
       for (const route of Object.values(mf.agent_models)) {
         assert.deepEqual(
           Object.keys(route).sort(),
-          ['active_key', 'allow_key_fallback', 'candidates', 'force_non_stream', 'no_reasoning', 'routing_strategy'],
+          ['active_key', 'candidates', 'force_non_stream', 'no_reasoning', 'routing_strategy'],
           'routes expose exactly the metadata allowlist'
         );
         for (const cand of route.candidates) {
@@ -2232,6 +2231,24 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
     }
   });
 
+  test('legacy empty Key bindings materialize before the next provider Key is added', async () => {
+    const kv = new MockKV();
+    const legacy = vaultConfig({
+      'zz-migrated': { enabled: true, candidates: [{ provider: 'prov_alpha', enabled: true, max_concurrency: 2 }] },
+    });
+    await kv.put(CONFIG_KV_KEY, JSON.stringify(legacy));
+    const config = await loadConfig(kv);
+    const keys = ['alpha-k1', 'alpha-k2'];
+    assert.deepEqual(config.agent_models['zz-migrated'].candidates.map((source) => source.key_label), keys);
+    config.providers.prov_alpha.api_keys.push({ label: 'alpha-added', key: 'synthetic-added', enabled: true });
+    const saved = await saveConfigWithCAS(config, kv);
+    assert.deepEqual(saved.agent_models['zz-migrated'].candidates.map((source) => source.key_label), keys);
+    for (const role of ['lite', 'full']) {
+      const routed = projectConfigForNode({ role }, saved);
+      assert.deepEqual(routed.agent_models['zz-migrated'].candidates.map((source) => source.key_label), keys);
+    }
+  });
+
   test('templates follow provider activation, Key eligibility, and Hub defaults', async () => {
     const kv = new MockKV();
     const candidate = (provider, key_label) => ({ provider, key_label, enabled: true, reasoning_effort: 'low' });
@@ -2239,6 +2256,7 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
       'zz-disabled': { enabled: true, candidates: [candidate('prov_beta', 'beta-k1')] },
       'zz-missing': { enabled: true, candidates: [candidate('prov_alpha', 'alpha-deleted')] },
       'zz-fallback': { enabled: true, allow_key_fallback: true, candidates: [candidate('prov_alpha', 'alpha-deleted')] },
+      'zz-pinned': { enabled: true, candidates: [candidate('prov_alpha', 'alpha-k1')] },
     });
     config.settings = { agent_routing_strategy: 'batch' };
     config.providers.prov_beta.enabled = false;
@@ -2246,10 +2264,10 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
     const manifest = await (await handleVaultManifestRequest(makeAdminReq('GET', '/api/vault/manifest'), TEST_ENV, kv)).json();
     const projection = projectConfigForNode({ role: 'lite' }, config);
     assert.deepEqual(Object.keys(manifest.agent_models), Object.keys(projection.agent_models));
-    assert.deepEqual(Object.keys(manifest.agent_models), ['zz-fallback']);
+    assert.deepEqual(Object.keys(manifest.agent_models), ['zz-pinned']);
     assert.equal(manifest.providers.prov_beta.enabled, false, 'provider list still exposes disabled suppliers');
-    assert.equal(manifest.agent_models['zz-fallback'].routing_strategy, 'batch');
-    assert.equal(manifest.agent_models['zz-fallback'].candidates[0].reasoning_effort, 'low');
+    assert.equal(manifest.agent_models['zz-pinned'].routing_strategy, 'batch');
+    assert.equal(manifest.agent_models['zz-pinned'].candidates[0].reasoning_effort, 'low');
   });
 });
 
@@ -3286,7 +3304,7 @@ test('Lite projects compatible protocols and excludes routes pinned to unavailab
     },
     {},
   );
-  assert.deepEqual(Object.keys(projected.agent_models).sort(), ['fallback', 'ready']);
+  assert.deepEqual(Object.keys(projected.agent_models), ['ready']);
   assert.deepEqual(projected.providers.shared.protocols, ['vertex_openai']);
   assert.equal(projected.settings.ocr_max_inflight, undefined);
 });

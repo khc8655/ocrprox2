@@ -60,18 +60,18 @@ func addMissingVaultKeys(provider *types.ProviderConfig, keys []*types.KeyEntry)
 }
 
 // VaultRouteSourceAvailable mirrors the scheduler's static Key eligibility.
-func VaultRouteSourceAvailable(provider *types.ProviderConfig, label string, fallback bool) bool {
-	return provider != nil && provider.Enabled && provider.Origin == "vault" &&
+func VaultRouteSourceAvailable(provider *types.ProviderConfig, label string) bool {
+	return label != "" && provider != nil && provider.Enabled && provider.Origin == "vault" &&
 		slices.ContainsFunc(provider.APIKeys, func(key *types.KeyEntry) bool {
 			return key != nil && key.Enabled && key.Key != "" && !IsMaskedSecret(key.Key) &&
-				(label == "" || key.Label == label || fallback)
+				key.Label == label
 		})
 }
 
 func (r *vaultRouteImport) apply(cfg *types.ProxyConfig) error {
 	for _, candidate := range r.route.Candidates {
 		provider := cfg.Providers[candidate.Provider]
-		if !VaultRouteSourceAvailable(provider, candidate.KeyLabel, r.route.AllowKeyFallback) {
+		if !VaultRouteSourceAvailable(provider, candidate.KeyLabel) {
 			return &VaultRouteSourceError{Provider: candidate.Provider, KeyLabel: candidate.KeyLabel}
 		}
 		if candidate.TargetModel == "" && r.name != r.template {

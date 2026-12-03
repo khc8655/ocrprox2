@@ -232,7 +232,8 @@ func TestScheduler_ExecuteEndpoint_RoundRobin_And_AuthFailover(t *testing.T) {
 				Enabled:         true,
 				RoutingStrategy: "round_robin",
 				Candidates: []*types.RouteCandidate{
-					{Provider: "p1", KeyLabel: "", TargetModel: "text-emb", Enabled: true}, // expands all keys!
+					{Provider: "p1", KeyLabel: "k1", TargetModel: "text-emb", Enabled: true},
+					{Provider: "p1", KeyLabel: "k2", TargetModel: "text-emb", Enabled: true},
 				},
 			},
 		},

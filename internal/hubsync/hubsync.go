@@ -373,6 +373,8 @@ func (s *HubSource) syncWithHub(_ context.Context, currentSnap *types.RuntimeSna
 			graceHeader = fmt.Sprint(env.GraceUntil)
 		}
 
+		cfg.BindLegacyKeys()
+
 		leaseUntil := parseLeaseHeader(leaseHeader, DefaultLeaseDuration)
 		if leaseHeader == "" && env.LeaseTTL > 0 {
 			leaseUntil = time.Now().Add(time.Duration(env.LeaseTTL) * time.Second)

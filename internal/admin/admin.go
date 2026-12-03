@@ -1298,38 +1298,10 @@ func (s *Server) handleTestAgentModel(w http.ResponseWriter, r *http.Request) {
 
 			var apiKey string
 			resolvedKey := cand.KeyLabel
-			if cand.KeyLabel != "" {
-				for _, k := range prov.APIKeys {
-					if k != nil && (k.Label == cand.KeyLabel || k.ID == cand.KeyLabel) {
-						apiKey = k.Key
-						break
-					}
-				}
-			} else {
-				// P0-06: cand.KeyLabel == "" ("留空=全部启用Key") -> pick first enabled non-empty key
-				for _, k := range prov.APIKeys {
-					if k != nil && k.Enabled && k.Key != "" && !config.IsMaskedSecret(k.Key) {
-						apiKey = k.Key
-						if k.Label != "" {
-							resolvedKey = k.Label
-						} else {
-							resolvedKey = k.ID
-						}
-						break
-					}
-				}
-				if apiKey == "" {
-					for _, k := range prov.APIKeys {
-						if k != nil && k.Key != "" && !config.IsMaskedSecret(k.Key) {
-							apiKey = k.Key
-							if k.Label != "" {
-								resolvedKey = k.Label
-							} else {
-								resolvedKey = k.ID
-							}
-							break
-						}
-					}
+			for _, k := range prov.APIKeys {
+				if k != nil && resolvedKey != "" && k.Label == resolvedKey {
+					apiKey = k.Key
+					break
 				}
 			}
 			if apiKey == "" || config.IsMaskedSecret(apiKey) {

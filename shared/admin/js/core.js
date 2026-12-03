@@ -274,6 +274,18 @@
     try {
       const res = await window.HOST.fetchVaultManifest();
       if (res && res.ok && res.providers && typeof res.providers === 'object') {
+        // Older Hubs can still return sources without labels. Preview the same
+        // concrete bindings that the Full import will save.
+        for (const route of Object.values(res.agent_models || {})) {
+          if (!Array.isArray(route?.candidates)) continue;
+          route.candidates = route.candidates.filter(Boolean).flatMap((source) => {
+            if (source.key_label) return [source];
+            const labels = res.providers[source.provider]?.keys;
+            return Array.isArray(labels)
+              ? labels.filter(Boolean).map((key_label) => ({ ...source, key_label }))
+              : [];
+          });
+        }
         state.vaultManifest = res;
         return state.vaultManifest;
       }

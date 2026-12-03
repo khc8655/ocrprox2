@@ -78,7 +78,7 @@ const validCandidates = (mRoute.candidates || []).filter((c) => {
 if (!c || !c.enabled) return false;
 const provider = projectedProviders[c.provider];
 if (!provider?.enabled) return false;
-return !c.key_label || mRoute.allow_key_fallback || provider.api_keys.some((key) => key.label === c.key_label);
+return Boolean(c.key_label) && provider.api_keys.some((key) => key.label === c.key_label);
 });
 if (validCandidates.length > 0) {
 const projectedRoute = {
@@ -89,7 +89,6 @@ candidates: validCandidates,
 };
 if (mRoute.no_reasoning) projectedRoute.no_reasoning = true;
 if (mRoute.force_non_stream) projectedRoute.force_non_stream = true;
-if (mRoute.allow_key_fallback) projectedRoute.allow_key_fallback = true;
 if (mRoute.routing_options) projectedRoute.routing_options = mRoute.routing_options;
 projectedModels[mName] = projectedRoute;
 }
@@ -113,10 +112,11 @@ for (const cat of FIXED_KB_CHANNELS) {
 if (!allowAllModels && !scopeModels.includes(cat)) continue;
 if (Array.isArray(sourceKb[cat]) && sourceKb[cat].length > 0) {
 const validKb = sourceKb[cat]
-.filter((c) => c && c.enabled !== false && Boolean(projectedProviders[c.provider]))
+.filter((c) => c?.key_label && c.enabled !== false && projectedProviders[c.provider]?.enabled &&
+projectedProviders[c.provider].api_keys.some((key) => key.label === c.key_label))
 .map((c) => ({
 provider: c.provider,
-key_label: c.key_label || c.key || '',
+key_label: c.key_label,
 model: c.model || c.target_model || '',
 ...(c.max_concurrency ? { max_concurrency: Number(c.max_concurrency) } : {}),
 enabled: true,
@@ -125,7 +125,7 @@ if (validKb.length > 0) projectedKbModels[cat] = validKb;
 } else if (projectedModels[cat]?.candidates?.length > 0) {
 projectedKbModels[cat] = projectedModels[cat].candidates.map((c) => ({
 provider: c.provider,
-key_label: c.key_label || '',
+key_label: c.key_label,
 model: c.target_model || c.model || '',
 ...(c.max_concurrency ? { max_concurrency: Number(c.max_concurrency) } : {}),
 enabled: true,

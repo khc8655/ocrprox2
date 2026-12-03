@@ -3140,55 +3140,7 @@ button.row {
   text-overflow: ellipsis;
 }
 
-/* 添加模型：Key 芯片（06-add-model.png） */
-.kchips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.kchip {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: inherit;
-  font-size: var(--fs-note);
-  border: 1px solid var(--line);
-  border-radius: var(--r-ctl);
-  padding: 4px 10px;
-  color: var(--fg-2);
-  background-color: var(--surface);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.chip, .kchip, .probe-pill { max-width: 100%; }
-
-.kchip:hover {
-  border-color: var(--faint);
-}
-
-.kchip.on {
-  border-color: var(--accent);
-  color: var(--accent);
-  background-color: var(--accent-soft);
-}
-
-.kchip .ord {
-  font-size: 11px;
-  background-color: var(--accent);
-  color: var(--accent-fg);
-  border-radius: 3px;
-  padding: 0 4px;
-  line-height: 1.4;
-}
-
-.kchip .dot {
-  width: 6px;
-  height: 6px;
-}
+.chip, .probe-pill { max-width: 100%; }
 
 /* 添加模型：上游模型筛选列表框（06-add-model.png） */
 .mlistbox {

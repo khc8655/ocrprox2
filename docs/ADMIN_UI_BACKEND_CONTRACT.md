@@ -597,7 +597,6 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
       "active_key": "minimax:hk-pool-01",
       "no_reasoning": false,
       "force_non_stream": false,
-      "allow_key_fallback": false,
       "candidates": [
         { "provider": "minimax", "key_label": "hk-pool-01", "target_model": "MiniMax-M2.5", "enabled": true, "weight": 3, "max_concurrency": 8 }
       ]
@@ -608,7 +607,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 - `providers` 只收录 vault 供应商（`origin="local"` 物理阻断），`keys` 为启用且有 Key 材料（与运行时投影同口径）的**标签**数组；节点 Token 额外受 `scope.providers` 过滤。
 - `preset_id` / `preset_version` 与 `rule_hash` 同为中枢托管元数据：`preset_version` 是预设库里该预设的 `version`（未绑定为空串），节点拉取时记录到 `ProviderConfig.preset_version`，供 `GET /api/admin/providers/preset-status` 判断是否落后于中枢（见 §7.3.6）。
 - `rule_hash` 由中枢按解析后的 `adapter_rules` 内容实时计算（与 `/api/vault/fetch` 下发的同一哈希）：节点存储拉取时的哈希，清单哈希与之不一致即规则漂移，控制台出现「中枢规则已更新」提示。
-- `agent_models` 为按需路由模板，按节点 Token 的供应商和模型范围过滤。只有供应商与候选已启用且有可用 Key 时，候选才进入模板。指定 Key 不可用时须显式允许同供应商回退。没有有效候选的路由不下发。供应商清单包含 `enabled`，原有供应商拉取行为照常。
+- `agent_models` 为按需路由模板，按节点 Token 的供应商和模型范围过滤。候选只有在供应商、候选和绑定的 Key 均启用且凭据有效时才进入模板。没有有效候选的路由不下发。供应商清单包含 `enabled`，原有供应商拉取行为照常。
 - 候选携带 Key 标签（`key_label`）与单候选并发上限 `max_concurrency`（与运行时投影、节点 `RouteCandidate` 字段名一致），绝不携带明文 Key 材料。
 - 未单独指定策略的模板携带 Hub 的有效默认策略，导入后保留该策略。
 - full 节点支持 `POST`（`hub_url`/`node_token` 走请求体，token 不进 URL 日志）；`GET` + 查询串为兼容形态。
@@ -629,14 +628,14 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 #### 7.3.1.3 Full 导入路由 `POST /api/admin/routes/import`
 
-请求为 `{"template":"hub-name","name":"local-name"}`，`name` 省略时沿用模板名。Full 使用已配置的中枢与节点 Token 重新读取模板，按需获取缺失供应商或 Key，再原子保存为可编辑的本地路由。预览清单须包含供应商启用状态。导入保留候选顺序、策略、路由选项和 Key 回退，不更改已有供应商字段或已有 Key 的启停。模板改名时，未显式指定的上游模型仍按原名称及供应商模型别名解析。
+请求为 `{"template":"hub-name","name":"local-name"}`，`name` 省略时沿用模板名。Full 使用已配置的中枢与节点 Token 重新读取模板，按需获取缺失供应商或 Key，再原子保存为可编辑的本地路由。预览清单须包含供应商启用状态。导入保留候选顺序、显式 Key 绑定、策略和路由选项，不更改已有供应商字段或已有 Key 的启停。模板改名时，未显式指定的上游模型仍按原名称及供应商模型别名解析。
 
 成功返回 `{"ok":true,"name":"local-name","_version":138}`。本地已有同名模型、路由或固定通道返回 `409 route_exists`，并发改变配置返回 `409 version_conflict`。重新读取模板清单失败返回 `502 hub_manifest_failed`；拉取供应商配置或 Key 失败返回 `502 hub_provider_failed`，并在 `provider` 字段返回失败的供应商 ID。模板不可用或依赖无法满足返回错误，Full 本地配置整笔不写入。该端点仅 Full 管理员可用，响应不包含凭据。
 
 ### 7.3.2 `GET /healthz`（Hub）版本可观测
 - 返回 `version` / `semver` / `release_date`，用于判断线上 Hub 部署是否落后于仓库/节点版本。
 
-### 7.3.3 模型路由 `allow_key_fallback`
+### 7.3.3 模型路由
 
 #### 路由选项
 
@@ -650,13 +649,15 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 | `first_byte_timeout_sec` | 有后备来源时的切换等待。流式等首段有效内容，非流式等完整响应。省略使用入口默认值。OCR、向量和重排使用各通道的单次请求上限 |
 | `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考移除调用者指定的思考参数，目录确认支持 `none` 时可明确禁用。其它模型取决于厂商默认行为 |
 
-`routing_strategy` 支持 `ordered`（按来源和 Key 池顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。
+`routing_strategy` 支持 `ordered`（按显式来源顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。
 
 一次请求最多尝试每个 Key 与上游模型组合一次。尝试超时进入该 Key 的短暂冷却，同供应商的其它 Key 仍可尝试。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。仅触及本机配置的 RPM 预算时沿用本机拒绝状态。
 
 推理请求持续到完成、客户端取消或上游超时。最后一个可用来源的响应头最多等 10 分钟。上游响应体连续 30 分钟无数据时结束尝试。流式请求可以在尝试或生成期间发送 SSE 保活注释。发出保活后仍可切换来源，实际供应商通过 `X-Routed-Via` 响应尾部字段返回。最后一个可用的 Responses 来源长时间未出字时可放行已收到的开始事件，Anthropic 流启动后可发原生 `ping`。发出上游事件后继续当前来源。HTTP 状态已发送时，最终失败通过对应协议的流式错误返回。
-- `agent_models.<model>.allow_key_fallback`（默认 `false`）：当候选引用的 `key_label` 被禁用或删除时，允许回退到**同供应商**其它启用 Key。
-- 默认关闭以保持「候选按 provider+key_label 精确绑定」的语义；控制台模型编辑器可勾选开启。
+
+每个来源绑定一个 `provider`、上游模型和非空 `key_label`。Key 停用、删除或失效时，按策略尝试其它已配置的来源。供应商新增 Key 后，需要将它选入模型或路由才参与调度。
+
+兼容旧配置时，原来没有 Key 标签的来源在读取或导入配置时按当时供应商已启用的 Key 拆成显式来源，并随下次保存持久化。原先已指定的标签保持原样，旧的自动 Key 回退标志忽略。缺少可迁移 Key 的旧空绑定移除，模型仍可编辑并添加来源。
 
 ### 7.3.4 供应商 `rpm_per_key` 整体限流语义（v3.3 起）
 - `providers.<id>.rpm_per_key` 是**该供应商整体 RPM 上限（调度器按供应商维度限流），0=不限**——不再是 Key 级限流的回退值。`>0` 时调度器在派发前先对整个供应商做一次滑动窗口检查（独立 `RPMLimiter` 实例 `providerRPMLimiter` 的桶 `provider:<provider_id>`，与 Key 级桶 `provider:key_label` 分属两个实例，命名空间不相交由构造保证，见 `internal/scheduler/rpm.go` 的 `providerRPMKey()`）：窗口满则该供应商**全部 Key** 一律不再派发——排序期 `isCandidateHealthy` 判不健康（不占通道槽）、`Dispatch` 与 `ExecuteEndpoint` 的候选遍历两处 `TryAcquire` 显式跳过，跳过原因记 `<provider_id> (provider RPM limit)`（同一供应商多个候选去重，不重复追加）。

@@ -35,7 +35,7 @@ func TestRoutePolicyTurnAffinityRotatesSources(t *testing.T) {
 	route := &types.AgentModelRoute{
 		Enabled: true, RoutingStrategy: "round_robin", RoutingOptions: &types.RouteOptions{Affinity: "turn"},
 		Candidates: []*types.RouteCandidate{
-			{Provider: "p", TargetModel: "first", Enabled: true},
+			{Provider: "p", KeyLabel: "k1", TargetModel: "first", Enabled: true},
 			{Provider: "p", TargetModel: "second", KeyLabel: "k1", Enabled: true},
 		},
 	}
@@ -111,8 +111,8 @@ func TestRoutePolicyFailoverAndRateLimitOrder(t *testing.T) {
 				Enabled: true, RoutingStrategy: "ordered",
 				RoutingOptions: &types.RouteOptions{Affinity: "off", RateLimitPolicy: tc.policy, DisableFailover: tc.disable},
 				Candidates: []*types.RouteCandidate{
-					{Provider: "p1", TargetModel: "first", Enabled: true},
-					{Provider: "p2", TargetModel: "second", Enabled: true},
+					{Provider: "p1", KeyLabel: "key", TargetModel: "first", Enabled: true},
+					{Provider: "p2", KeyLabel: "key", TargetModel: "second", Enabled: true},
 				},
 			}
 			cfg.AgentModels = map[string]*types.AgentModelRoute{"m": route}
@@ -206,7 +206,7 @@ func TestRoutePolicyFirstByteTimeoutFailsOver(t *testing.T) {
 			ID: provider.id, BaseURL: provider.url, Enabled: true, APIType: "openai-completions",
 			APIKeys: []*types.KeyEntry{{ID: "k", Label: "k", Key: "synthetic", Enabled: true}},
 		}
-		route.Candidates = append(route.Candidates, &types.RouteCandidate{Provider: provider.id, Enabled: true})
+		route.Candidates = append(route.Candidates, &types.RouteCandidate{Provider: provider.id, KeyLabel: "k", Enabled: true})
 	}
 	cfg.AgentModels = map[string]*types.AgentModelRoute{"m": route}
 	s := NewScheduler(&mockConfigSource{config: cfg}, nil, true)

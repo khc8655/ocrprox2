@@ -92,16 +92,14 @@ type OAuthMeta struct {
 
 // AgentModelRoute 统一路由模式下的模型路由绑定（兼容 1 代 agent_models 与固定 4 KB 模型槽位）
 type AgentModelRoute struct {
-	Enabled         bool          `json:"enabled"`
-	Origin          string        `json:"origin,omitempty"`           // "vault" (中枢同步模板) | "local" (节点本地路由)
-	ActiveKey       string        `json:"active_key,omitempty"`       // 格式: "{provider}:{key_label}"（sticky_failover 首选粘性 Key）
-	RoutingStrategy string        `json:"routing_strategy,omitempty"` // ordered, round_robin, batch, or a legacy strategy
-	RoutingOptions  *RouteOptions `json:"routing_options,omitempty"`
-	NoReasoning     bool          `json:"no_reasoning,omitempty"`     // 强制剥离思考/推理参数（KB RAG chat 推荐开启）
-	ForceNonStream  bool          `json:"force_non_stream,omitempty"` // 强制改写 stream=false 非流式输出
-	// AllowKeyFallback: 当候选引用的 key_label 被禁用/删除时，回退到同供应商其它启用 Key（默认关闭，保持精确绑定语义）。
-	AllowKeyFallback bool              `json:"allow_key_fallback,omitempty"`
-	Candidates       []*RouteCandidate `json:"candidates"`
+	Enabled         bool              `json:"enabled"`
+	Origin          string            `json:"origin,omitempty"`           // "vault" (中枢同步模板) | "local" (节点本地路由)
+	ActiveKey       string            `json:"active_key,omitempty"`       // 格式: "{provider}:{key_label}"（sticky_failover 首选粘性 Key）
+	RoutingStrategy string            `json:"routing_strategy,omitempty"` // ordered, round_robin, batch, or a legacy strategy
+	RoutingOptions  *RouteOptions     `json:"routing_options,omitempty"`
+	NoReasoning     bool              `json:"no_reasoning,omitempty"`     // 强制剥离思考/推理参数（KB RAG chat 推荐开启）
+	ForceNonStream  bool              `json:"force_non_stream,omitempty"` // 强制改写 stream=false 非流式输出
+	Candidates      []*RouteCandidate `json:"candidates"`
 }
 
 type RouteOptions struct {
@@ -122,7 +120,7 @@ func (r *AgentModelRoute) Options() RouteOptions {
 // RouteCandidate 模型候选池条目
 type RouteCandidate struct {
 	Provider    string `json:"provider"`
-	KeyLabel    string `json:"key_label"`              // 对应 KeyEntry.Label（为空表示展开该供应商下全部启用 Key）
+	KeyLabel    string `json:"key_label"`              // 显式绑定 KeyEntry.Label
 	TargetModel string `json:"target_model,omitempty"` // 显式指定上游真实模型名（为空则走 ModelAliases 或原名）
 	Enabled     bool   `json:"enabled"`
 	Weight      int    `json:"weight,omitempty"`          // weighted 策略权重（默认 1）

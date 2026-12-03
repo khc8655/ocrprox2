@@ -6,11 +6,77 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/khc8655/llmproxy2/internal/crypto"
 	"github.com/khc8655/llmproxy2/internal/types"
 )
+
+func TestLocalSource_BindsLegacyRouteAndKBKeys(t *testing.T) {
+	dir := t.TempDir()
+	pass := "synthetic-pass"
+	legacy := []byte(`{
+		"_version": 7,
+		"providers": {"p": {"enabled": true, "api_keys": [
+			{"label":"first","key":"synthetic-one","enabled":true},
+			{"label":"off","key":"synthetic-two","enabled":false},
+			{"label":"second","key":"synthetic-three","enabled":true}
+		]}},
+		"agent_models": {"m": {"enabled":true,"allow_key_fallback":true,"candidates":[
+			{"provider":"p","target_model":"upstream","enabled":true,"max_concurrency":2}
+		]}},
+		"kb_models": {"ocr": [{"provider":"p","model":"vision","enabled":true}]}
+	}`)
+	sealed, err := crypto.Encrypt(legacy, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ConfigFileName), sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source, err := NewLocalSource(dir, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := source.Current(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(cfg *types.ProxyConfig) {
+		t.Helper()
+		var routeKeys, kbKeys []string
+		for _, candidate := range cfg.AgentModels["m"].Candidates {
+			routeKeys = append(routeKeys, candidate.KeyLabel)
+			if candidate.TargetModel != "upstream" || candidate.MaxConc != 2 {
+				t.Fatal("migration changed route source settings")
+			}
+		}
+		for _, candidate := range cfg.KBModels["ocr"] {
+			kbKeys = append(kbKeys, candidate.KeyLabel)
+		}
+		want := []string{"first", "second"}
+		if !slices.Equal(routeKeys, want) || !slices.Equal(kbKeys, want) {
+			t.Fatalf("unexpected legacy bindings: route=%v kb=%v", routeKeys, kbKeys)
+		}
+	}
+	verify(snap.Config)
+
+	submitted := *snap.Config
+	provider := *submitted.Providers["p"]
+	provider.APIKeys = append(slices.Clone(provider.APIKeys), &types.KeyEntry{
+		Label: "later", Key: "synthetic-later", Enabled: true,
+	})
+	submitted.Providers = map[string]*types.ProviderConfig{"p": &provider}
+	if _, err := source.SaveConfig(&submitted); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := source.Current(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify(reloaded.Config)
+}
 
 // TestLocalSource_LoadLegacyProxyKeysConfig covers #8 backwards compatibility: a
 // proxy_config.enc written before multi-client keys were removed still carries

@@ -643,8 +643,8 @@ func TestPipeline_OCREmptyResponseFailover(t *testing.T) {
 						Enabled: true, RoutingStrategy: "manual",
 						RoutingOptions: &types.RouteOptions{DisableFailover: tc.disableFailover},
 						Candidates: []*types.RouteCandidate{
-							{Provider: "first", TargetModel: "vision-first", Enabled: true},
-							{Provider: "second", TargetModel: "vision-second", Enabled: true},
+							{Provider: "first", KeyLabel: "primary", TargetModel: "vision-first", Enabled: true},
+							{Provider: "second", KeyLabel: "backup", TargetModel: "vision-second", Enabled: true},
 						},
 					},
 				},
@@ -1012,7 +1012,8 @@ func (d *dynamicMockKBSource) HealthState() (status string, state string, leaseV
 
 func TestPipeline_OCRBatchRotatesTenModelsAndSharesProviderRPM(t *testing.T) {
 	const count = 10
-	arrivals := make(chan string, count+1)
+	type arrival struct{ model, key string }
+	arrivals := make(chan arrival, count+1)
 	release := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
@@ -1025,7 +1026,7 @@ func TestPipeline_OCRBatchRotatesTenModelsAndSharesProviderRPM(t *testing.T) {
 			t.Error("batch OCR forwarded an unsupported thinking parameter")
 		}
 		model, _ := payload["model"].(string)
-		arrivals <- model
+		arrivals <- arrival{model, r.Header.Get("Authorization")}
 		<-release
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"read"}}]}`))
@@ -1040,9 +1041,12 @@ func TestPipeline_OCRBatchRotatesTenModelsAndSharesProviderRPM(t *testing.T) {
 	}()
 
 	route := &types.AgentModelRoute{Enabled: true, RoutingStrategy: "batch", NoReasoning: true}
+	var keys []*types.KeyEntry
 	for i := 1; i <= count; i++ {
+		label := fmt.Sprintf("key-%d", i)
+		keys = append(keys, &types.KeyEntry{Label: label, Key: "synthetic-" + label, Enabled: true})
 		route.Candidates = append(route.Candidates, &types.RouteCandidate{
-			Provider: "vision", TargetModel: fmt.Sprintf("vision-%d", i), Enabled: true, MaxConc: 1,
+			Provider: "vision", KeyLabel: label, TargetModel: fmt.Sprintf("vision-%d", i), Enabled: true, MaxConc: 1,
 		})
 	}
 	source := &mockKBSource{config: &types.ProxyConfig{
@@ -1050,7 +1054,7 @@ func TestPipeline_OCRBatchRotatesTenModelsAndSharesProviderRPM(t *testing.T) {
 		Providers: map[string]*types.ProviderConfig{
 			"vision": {
 				ID: "vision", Enabled: true, BaseURL: upstream.URL, APIType: "openai-completions", RPMPerKey: count,
-				APIKeys: []*types.KeyEntry{{Label: "shared", Key: "synthetic-secret", Enabled: true}},
+				APIKeys: keys,
 			},
 		},
 	}}
@@ -1067,14 +1071,16 @@ func TestPipeline_OCRBatchRotatesTenModelsAndSharesProviderRPM(t *testing.T) {
 		go func() { responses <- request() }()
 	}
 	seen := make(map[string]bool)
+	usedKeys := make(map[string]bool)
 	deadline := time.After(5 * time.Second)
 	for i := 0; i < count; i++ {
 		select {
-		case model := <-arrivals:
-			if seen[model] || model == "" {
-				t.Fatalf("upstream model repeated or empty: %q", model)
+		case got := <-arrivals:
+			if seen[got.model] || got.model == "" || usedKeys[got.key] || got.key == "" {
+				t.Fatalf("upstream model or credential repeated or empty for %q", got.model)
 			}
-			seen[model] = true
+			seen[got.model] = true
+			usedKeys[got.key] = true
 		case response := <-responses:
 			t.Fatalf("request stopped before all ten were admitted: %d %s", response.Code, response.Body)
 		case <-deadline:
@@ -1097,8 +1103,8 @@ func TestPipeline_OCRBatchRotatesTenModelsAndSharesProviderRPM(t *testing.T) {
 		t.Fatalf("eleventh request should respect the provider's shared limit: %d %s", extra.Code, extra.Body)
 	}
 	select {
-	case model := <-arrivals:
-		t.Fatalf("saturated provider still received request for %s", model)
+	case got := <-arrivals:
+		t.Fatalf("saturated provider still received request for %s", got.model)
 	default:
 	}
 }

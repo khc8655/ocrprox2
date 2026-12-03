@@ -234,6 +234,13 @@ func (s *Server) fetchHubVaultManifest(ctx context.Context, hubURL, nodeToken st
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("hub manifest is not valid JSON: %w", err)
 	}
+	for _, route := range parsed.AgentModels {
+		if route != nil {
+			route.Candidates = types.BindLegacyRouteKeys(route.Candidates, func(provider string) []string {
+				return parsed.Providers[provider].Keys
+			})
+		}
+	}
 	return &parsed, nil
 }
 

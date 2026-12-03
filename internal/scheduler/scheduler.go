@@ -242,17 +242,16 @@ func (c *CandidateKey) laneTag() string {
 func DescribeRouteCandidates(route *types.AgentModelRoute, providers map[string]*types.ProviderConfig) []string {
 	var notes []string
 	for _, cand := range route.Candidates {
-		label := cand.KeyLabel
-		if label == "" {
-			label = "*"
+		if cand == nil {
+			continue
 		}
-		desc := cand.Provider + "/" + label
+		desc := cand.Provider + "/" + cand.KeyLabel
 		if !cand.Enabled {
 			notes = append(notes, desc+" (candidate disabled)")
 			continue
 		}
 		p, ok := providers[cand.Provider]
-		if !ok {
+		if !ok || p == nil {
 			notes = append(notes, desc+" (provider missing)")
 			continue
 		}
@@ -261,16 +260,7 @@ func DescribeRouteCandidates(route *types.AgentModelRoute, providers map[string]
 			continue
 		}
 		if cand.KeyLabel == "" {
-			usable := false
-			for _, k := range p.APIKeys {
-				if k != nil && k.Enabled && k.Key != "" {
-					usable = true
-					break
-				}
-			}
-			if !usable {
-				notes = append(notes, desc+" (no enabled key)")
-			}
+			notes = append(notes, desc+" (key label required)")
 			continue
 		}
 		found, usable := false, false
@@ -350,28 +340,24 @@ func (s *Scheduler) orderCandidates(
 	var candidates []*CandidateKey
 
 	for _, cand := range route.Candidates {
-		if !cand.Enabled {
+		if cand == nil || !cand.Enabled || cand.KeyLabel == "" {
 			continue
 		}
-		p, exists := providers[cand.Provider]
-		if !exists || !p.Enabled {
+		p := providers[cand.Provider]
+		if p == nil || !p.Enabled {
 			continue
 		}
 
 		for _, k := range p.APIKeys {
-			if !k.Enabled || k.Key == "" {
+			if k == nil || k.Label != cand.KeyLabel || !k.Enabled || k.Key == "" {
 				continue
 			}
-			if cand.KeyLabel != "" && k.Label != cand.KeyLabel {
-				continue
-			}
-
 			targetModel := cand.TargetModel
-			if targetModel == "" && p.ModelAliases != nil {
+			if targetModel == "" {
 				targetModel = p.ModelAliases[reqModel]
 			}
 			if targetModel == "" {
-				if rules := adapters.ResolveAdapterRules(p); rules != nil && rules.ModelAliases != nil {
+				if rules := adapters.ResolveAdapterRules(p); rules != nil {
 					targetModel = rules.ModelAliases[reqModel]
 				}
 			}
@@ -388,61 +374,7 @@ func (s *Scheduler) orderCandidates(
 				MaxConc:         cand.MaxConc,
 				ReasoningEffort: cand.ReasoningEffort,
 			})
-		}
-	}
-
-	// Optional fallback: a candidate pinned to a key_label that is disabled or
-	// removed can borrow another enabled key from the same provider. Off by default
-	// so explicit key bindings keep their exact semantics.
-	if route.AllowKeyFallback {
-		added := make(map[string]bool, len(candidates))
-		for _, c := range candidates {
-			added[c.KeyTag] = true
-		}
-		for _, cand := range route.Candidates {
-			if !cand.Enabled || cand.KeyLabel == "" {
-				continue
-			}
-			p, exists := providers[cand.Provider]
-			if !exists || p == nil || !p.Enabled {
-				continue
-			}
-			refUsable := false
-			for _, c := range candidates {
-				if c.Provider == p && c.KeyEntry != nil && c.KeyEntry.Label == cand.KeyLabel {
-					refUsable = true
-					break
-				}
-			}
-			if refUsable {
-				continue
-			}
-			for _, k := range p.APIKeys {
-				if k == nil || !k.Enabled || k.Key == "" {
-					continue
-				}
-				tag := cand.Provider + ":" + k.Label
-				if added[tag] {
-					continue
-				}
-				targetModel := cand.TargetModel
-				if targetModel == "" && p.ModelAliases != nil {
-					targetModel = p.ModelAliases[reqModel]
-				}
-				if targetModel == "" {
-					targetModel = reqModel
-				}
-				candidates = append(candidates, &CandidateKey{
-					Provider:        p,
-					KeyEntry:        k,
-					TargetModel:     targetModel,
-					KeyTag:          tag,
-					Weight:          cand.Weight,
-					MaxConc:         cand.MaxConc,
-					ReasoningEffort: cand.ReasoningEffort,
-				})
-				added[tag] = true
-			}
+			break
 		}
 	}
 

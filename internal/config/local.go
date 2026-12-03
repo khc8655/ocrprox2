@@ -840,6 +840,8 @@ func (s *LocalSource) saveConfigLocked(newCfg *types.ProxyConfig, fromVaultSync 
 		}
 	}
 
+	newCfg.BindLegacyKeys()
+
 	// Increment version
 	if currentCfg != nil {
 		newCfg.Version = currentCfg.Version + 1
@@ -1185,9 +1187,10 @@ func (s *LocalSource) loadFromDisk() (*types.RuntimeSnapshot, error) {
 		return nil, fmt.Errorf("config: json unmarshal: %w", err)
 	}
 	normalizeProviderIDs(&cfg)
+	cfg.BindLegacyKeys()
 	// One-time migration for the removed one-click full sync: AgentModelRoutes materialized
 	// from the Hub (Origin == "vault") become local routes, so they are no longer treated as
-	// hub-owned state. kb_models stay untouched.
+	// hub-owned state.
 	for _, route := range cfg.AgentModels {
 		if route != nil && route.Origin == "vault" {
 			route.Origin = "local"

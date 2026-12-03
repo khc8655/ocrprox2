@@ -184,8 +184,8 @@ func TestDispatch_MixedRouteOnlyCallsCompatibleProviders(t *testing.T) {
 			"mixed": {
 				Enabled: true, RoutingStrategy: "sticky_failover",
 				Candidates: []*types.RouteCandidate{
-					{Provider: "openai", Enabled: true},
-					{Provider: "anthropic", Enabled: true},
+					{Provider: "openai", KeyLabel: "k1", Enabled: true},
+					{Provider: "anthropic", KeyLabel: "k1", Enabled: true},
 				},
 			},
 		},

@@ -101,7 +101,6 @@
         ...(m.routing_options ? { routing_options: m.routing_options } : {}),
         ...(m.no_reasoning ? { no_reasoning: true } : {}),
         ...(m.force_non_stream ? { force_non_stream: true } : {}),
-        ...(m.allow_key_fallback ? { allow_key_fallback: true } : {}),
         enabled: m.enabled !== false,
         candidates,
       };

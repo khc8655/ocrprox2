@@ -77,6 +77,21 @@ return incomingConfig;
 }
 export function sanitizeStoredConfig(config) {
 if (!config || typeof config !== 'object') return config;
+const bindLegacyKeys = (sources) => sources.filter(Boolean).flatMap((source) => {
+if (source.key_label) return [source];
+const keys = config.providers?.[source.provider]?.api_keys;
+if (!Array.isArray(keys)) return [];
+return keys.filter((key) => key?.enabled && key.label && key.key)
+.map((key) => ({ ...source, key_label: key.label }));
+});
+for (const route of Object.values(config.agent_models || {})) {
+if (!route || typeof route !== 'object') continue;
+delete route.allow_key_fallback;
+if (Array.isArray(route.candidates)) route.candidates = bindLegacyKeys(route.candidates);
+}
+for (const [category, sources] of Object.entries(config.kb_models || {})) {
+if (Array.isArray(sources)) config.kb_models[category] = bindLegacyKeys(sources);
+}
 if (config.settings && typeof config.settings === 'object') {
 const settings = { ...config.settings };
 delete settings.proxy_keys;

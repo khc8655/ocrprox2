@@ -101,13 +101,28 @@ export function applyKernelGuard(incomingConfig, storedConfig) {
 }
 
 /**
- * Drop settings fields that were removed from the config contract. A KV written by
- * an older Hub can still carry them; handing them back verbatim keeps them alive
- * through every console save (the console POSTs back what GET returned) and through
- * every node projection. Go ignores the fields, so this is hygiene, not auth.
+ * Normalize config written by older Hubs before using it in the console
+ * or projecting it to nodes.
  */
 export function sanitizeStoredConfig(config) {
   if (!config || typeof config !== 'object') return config;
+  // Materialize old wildcard bindings before displaying or storing the config.
+  // Once saved, new provider Keys require their own explicit sources.
+  const bindLegacyKeys = (sources) => sources.filter(Boolean).flatMap((source) => {
+    if (source.key_label) return [source];
+    const keys = config.providers?.[source.provider]?.api_keys;
+    if (!Array.isArray(keys)) return [];
+    return keys.filter((key) => key?.enabled && key.label && key.key)
+      .map((key) => ({ ...source, key_label: key.label }));
+  });
+  for (const route of Object.values(config.agent_models || {})) {
+    if (!route || typeof route !== 'object') continue;
+    delete route.allow_key_fallback;
+    if (Array.isArray(route.candidates)) route.candidates = bindLegacyKeys(route.candidates);
+  }
+  for (const [category, sources] of Object.entries(config.kb_models || {})) {
+    if (Array.isArray(sources)) config.kb_models[category] = bindLegacyKeys(sources);
+  }
   if (config.settings && typeof config.settings === 'object') {
     const settings = { ...config.settings };
     delete settings.proxy_keys;
