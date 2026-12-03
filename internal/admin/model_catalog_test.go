@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/khc8655/llmproxy2/internal/auth"
 	"github.com/khc8655/llmproxy2/internal/config"
 	"github.com/khc8655/llmproxy2/internal/modelcatalog"
+	"github.com/khc8655/llmproxy2/internal/scheduler"
+	"github.com/khc8655/llmproxy2/internal/types"
 )
 
 // catalogServer wires an admin Server whose vault credentials point at hubURL
@@ -23,7 +26,7 @@ func catalogServer(t *testing.T, hubURL string, dir string) (*Server, *http.Serv
 	if err != nil {
 		t.Fatalf("NewLocalSource: %v", err)
 	}
-	srv := NewServer(authMgr, src, nil, nil)
+	srv := NewServer(authMgr, src, nil, scheduler.NewScheduler(src, nil, true))
 	srv.SetAdminPassword("ap")
 	srv.SetDefaultVault(hubURL, "stk_node_test")
 	srv.SetModelCatalogStore(modelcatalog.NewStore(dir))
@@ -50,6 +53,77 @@ const hubCatalogText = `{"schema":1,"source":"models.dev","fetched_at":"2026-04-
 	`"providers":{"deepseek":{"deepseek-v4-pro":{"limit":{"context":1048576,"output":393216},` +
 	`"reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high","max"]}],` +
 	`"family":"deepseek-thinking","release_date":"2026-08-13"},"deepseek-chat":{}}}}`
+
+func TestModelCatalog_SyncUpdatesSchedulerThinkingControl(t *testing.T) {
+	var supportsNone atomic.Bool
+	efforts := make(chan string, 1)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/admin/model-catalog/data" {
+			levels := `["low"]`
+			if supportsNone.Load() {
+				levels = `["none","low"]`
+			}
+			_, _ = w.Write([]byte(`{"schema":1,"providers":{"zz_catalog":{"zz_catalog_model":{"reasoning":true,"reasoning_options":[{"type":"effort","values":` + levels + `}]}}}}`))
+			return
+		}
+		var body struct {
+			Effort string `json:"reasoning_effort"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode inference request: %v", err)
+		}
+		efforts <- body.Effort
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"answer"}}]}`))
+	}))
+	defer hub.Close()
+	srv, mux := catalogServer(t, hub.URL, t.TempDir())
+	srv.SetAllowPrivate(true)
+
+	if _, err := srv.localSrc.SaveConfig(&types.ProxyConfig{
+		Providers: map[string]*types.ProviderConfig{"zz_catalog": {
+			ID: "zz_catalog", Enabled: true, BaseURL: hub.URL,
+			APIKeys: []*types.KeyEntry{{Label: "fixture", Key: "synthetic-key", Enabled: true}},
+		}},
+		AgentModels: map[string]*types.AgentModelRoute{"chat1": {
+			Enabled: true, RoutingStrategy: "batch", NoReasoning: true,
+			Candidates: []*types.RouteCandidate{{Provider: "zz_catalog", KeyLabel: "fixture", TargetModel: "zz_catalog_model", Enabled: true}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, check := range []struct {
+		sync, supportsNone bool
+		want               string
+	}{
+		{false, false, ""},
+		{true, true, "none"},
+		{true, false, ""},
+	} {
+		if check.sync {
+			supportsNone.Store(check.supportsNone)
+			rec := doCatalogReq(t, mux, http.MethodPost, "/api/admin/model-catalog/sync", "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("catalog sync: %d %s", rec.Code, rec.Body)
+			}
+		}
+		const endpoint = "/v1/chat/completions"
+		req := httptest.NewRequest(http.MethodPost, endpoint, nil)
+		rec := httptest.NewRecorder()
+		body := []byte(`{"model":"chat1","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`)
+		if err := srv.scheduler.Dispatch(req.Context(), endpoint, body, "chat1", false, rec, req); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("Chat dispatch: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		select {
+		case got := <-efforts:
+			if got != check.want {
+				t.Fatalf("upstream reasoning_effort = %q, want %q", got, check.want)
+			}
+		default:
+			t.Fatal("upstream request missing")
+		}
+	}
+}
 
 func TestModelCatalog_StatusOnFreshNode(t *testing.T) {
 	dir := t.TempDir()

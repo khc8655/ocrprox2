@@ -510,7 +510,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ```
 - `found:false` = **目录未收录**（不是「无能力」），调用方应回退预设规则。`efforts:null` = 无离散档位——仅开关（`toggle:true`）与 token 预算（`budget`）模型各有自己的字段，绝不伪装成档位。
 - 解析顺序与 Go `internal/modelcatalog` 一致：overrides（逐字段）→ provider-map 映射的 models.dev provider（先所有候选精确匹配，再一轮大小写不敏感匹配）→ 未收录。同族兜底：`reasoning:true` 且完全没有 `reasoning_options` 时，取同 provider + 同 family、`release_date` 不晚于目标（空视为不晚于）的最新兄弟模型的 effort 档位。
-- Full 侧另有 `GET /api/admin/model-catalog`（节点自身目录状态，`source: bundled|cache`）与 `POST /api/admin/model-catalog/sync`（用已存 Vault 配置里的 Hub 地址 + 节点 Token 拉取；调用方不能指定 Hub 地址）。
+- Full 侧另有 `GET /api/admin/model-catalog`（节点自身目录状态，`source: bundled|cache`）与 `POST /api/admin/model-catalog/sync`（用已存 Vault 配置里的 Hub 地址 + 节点 Token 拉取；调用方不能指定 Hub 地址）。控制台和调度器读取同一份活动目录，同步成功后下一次选模型档位即使用新能力。Lite 使用随版本内置的目录。
 
 ### 6.12 路由候选的思考档位 `reasoning_effort`
 已有路由候选的 `reasoning_effort: string`（`types.RouteCandidate`，`omitempty`）继续生效。空值跟随客户端，已配置的档位按模型目录映射。
@@ -647,11 +647,13 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 | `disable_failover` | 默认开启故障切换。设为 `true` 时只尝试第一个符合冷却、并发和限流条件的上游 |
 | `rate_limit_policy` | `keep` 保持次序，`last` 把返回真实限流的来源向后排。默认保持次序 |
 | `first_byte_timeout_sec` | 有后备来源时的切换等待。流式等首段有效内容，非流式等完整响应。省略使用入口默认值。OCR、向量和重排使用各通道的单次请求上限 |
-| `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考移除调用者指定的思考参数，目录确认支持 `none` 时可明确禁用。其它模型取决于厂商默认行为 |
+| `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考清理调用者的思考参数，包括 `enable_thinking` 与 `chat_template_kwargs.enable_thinking`。适配规则显式写入的 `enable_thinking: false` 优先生效。支持 `none` 的高并发来源也可明确禁用，其它来源取决于厂商默认行为 |
 
 `routing_strategy` 支持 `ordered`（按显式来源顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。
 
 一次请求最多尝试每个 Key 与上游模型组合一次。尝试超时进入该 Key 的短暂冷却，同供应商的其它 Key 仍可尝试。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。仅触及本机配置的 RPM 预算时沿用本机拒绝状态。
+
+非流式 Chat Completions 收到 HTTP 200，但所有候选答案都只有思考且无正文或工具调用时，该次尝试记为 `502 bad_response`，按路由的故障切换设置处理。有效的工具调用、拒答和音频响应均可独立构成答案。仅有此类空答且用尽配置的后备来源时返回 502。
 
 推理请求持续到完成、客户端取消或上游超时。最后一个可用来源的响应头最多等 10 分钟。上游响应体连续 30 分钟无数据时结束尝试。流式请求可以在尝试或生成期间发送 SSE 保活注释。发出保活后仍可切换来源，实际供应商通过 `X-Routed-Via` 响应尾部字段返回。最后一个可用的 Responses 来源长时间未出字时可放行已收到的开始事件，Anthropic 流启动后可发原生 `ping`。发出上游事件后继续当前来源。HTTP 状态已发送时，最终失败通过对应协议的流式错误返回。
 

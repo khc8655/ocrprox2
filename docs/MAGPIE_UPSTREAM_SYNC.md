@@ -131,13 +131,14 @@
 
 ### 3.4 C 类：语义同源（只读上游提交，改我们自己的实现）
 
-这 9 个模块**没有任何一行是从上游拷来的**，但它们的行为契约来自上游同名能力。升级时**禁止**整文件拷贝（既违反铁律，也会把上游的桌面端假设带进来），只允许「读提交说明 → 判断是否适用于我们的场景 → 改我们的实现 → 补测试」。
+这些模块**没有任何一行是从上游拷来的**，但它们的行为契约来自上游同名能力。升级时**禁止**整文件拷贝（既违反铁律，也会把上游的桌面端假设带进来），只允许「读提交说明 → 判断是否适用于我们的场景 → 改我们的实现 → 补测试」。
 
 | 本仓模块 | 行数 | 上游锚点 | 同源的部分 | 尚未对齐的部分 |
 |---|---:|---|---|---|
 | `internal/scheduler/lanes.go` | 373 | `gateway/concurrency.go`（633） | `Lane{Busy,Waiting,Limit}` 结构；`tryTake`/`take`/`await` 的「满则排队、排队不算失败」语义；`signal` 唤醒；**`laneMate`/`waitMate`**：排队的请求每次被唤醒都重走整张候选表，取第一个有余量的 key（2026-11-21 补齐，30 请求闭集实测 1.815s → 121ms） | 上游按 lane 的 FIFO 队列与位次保留；上游 `QueueLimit`/`QueueWait` 超限即 429 + `Retry-After`，我们只有单请求 `QueueWait` 上限、无队列长度上限 |
 | `internal/scheduler/rpm.go` | — | `gateway/rpm.go` | 滑动窗口 RPM，短时等待额度，超出预算返回 429 与 `Retry-After`。本仓 OCR 等待期间释放上游并发槽，本地 429 只计节点请求失败。 | 上游对通用请求也应用 RPM 排队 |
 | `internal/scheduler/errorbody.go` | 142 | `routing.go` `carriedStatus`、`fallback.go` `namedStatus`/`namedStatusOf` | HTTP 200 里裹错误体 → 按错误处理并换 key；命名状态码取自错误对象的数字 `code`/`status` | SSE 判定见 `stream_completion.go` |
+| `internal/scheduler/reasoning.go` | — | [`decide.go` `withFixedEffort`](https://github.com/yetone/magpie/blob/d953890edf50550279d4305e5bce406d9514fb04/internal/gateway/decide.go#L1043)、[`classify.go` `classifyEffort`](https://github.com/yetone/magpie/blob/d953890edf50550279d4305e5bce406d9514fb04/internal/gateway/classify.go#L657) | 根据模型支持的能力与接口方言写入思考档位。厂商兼容开关由相应适配规则显式配置 | 对方分类器的最低档与参数被拒后的同模型重试 |
 | `internal/scheduler/cooldown.go` | 555 | `gateway/routing.go` | `forbiddenAlike`：两把 key 同一客户端错误不误封（约 30 行思想） | 上游按状态码/retry-after/供应商窗口的细分冷却 |
 | `internal/scheduler/peek.go`、`stream_completion.go`、`stream_reply.go` | — | `gateway/sse.go`、`fallback.go` `watch`/`keepQuiet`（[v0.1.5394](https://github.com/yetone/magpie/releases/tag/v0.1.5394)） | 首包预读、跨尝试 SSE 保活、输出前切换与输出后失败记录。超时语义见[路由契约](ADMIN_UI_BACKEND_CONTRACT.md#路由选项) | 更细的供应商专用事件解析 |
 | `internal/obs/trace.go` | 72 | `gateway/trace.go`（1,206） | 最近 60 条 `Tries` 环形回放的思想 | 上游 trace 含更完整的成本/缓存字段 |

@@ -113,6 +113,33 @@ func parseJSONInt(v any) (int, bool) {
 	return 0, false
 }
 
+// StripThinkingControls removes caller-selected reasoning without discarding
+// unrelated chat template options. The post-adapter pass keeps an explicit
+// vendor toggle that the adapter inserted after the caller's fields were removed.
+func StripThinkingControls(body map[string]any, keepDisabledToggle bool) bool {
+	changed := false
+	for _, field := range []string{"reasoning_effort", "reasoning", "thinking", "thinking_config"} {
+		if _, ok := body[field]; ok {
+			delete(body, field)
+			changed = true
+		}
+	}
+	if val, ok := body["enable_thinking"]; ok && (!keepDisabledToggle || val != false) {
+		delete(body, "enable_thinking")
+		changed = true
+	}
+	if kwargs, ok := body["chat_template_kwargs"].(map[string]any); ok {
+		if val, ok := kwargs["enable_thinking"]; ok && (!keepDisabledToggle || val != false) {
+			delete(kwargs, "enable_thinking")
+			if len(kwargs) == 0 {
+				delete(body, "chat_template_kwargs")
+			}
+			changed = true
+		}
+	}
+	return changed
+}
+
 // PrepareRequest adapts client request body and headers according to provider rules.
 func (e *DefaultEngine) PrepareRequest(
 	endpoint string,

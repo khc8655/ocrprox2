@@ -23,20 +23,39 @@ import (
 // Only JSON objects are inspected, and only top-level fields: a successful
 // reply that mentions "error" inside its content is left alone.
 func errInSuccessBody(body []byte) (status int, snippet string, isErr bool) {
+	status, snippet, kind := successBodyFailure(body, false)
+	return status, snippet, kind != ""
+}
+
+func nonStreamBodyFailure(body []byte, endpoint string) (status int, snippet, kind string) {
+	return successBodyFailure(body, strings.HasSuffix(endpoint, "/v1/chat/completions"))
+}
+
+type successEnvelope struct {
+	Error   json.RawMessage `json:"error"`
+	Type    json.RawMessage `json:"type"`
+	Code    json.RawMessage `json:"code"`
+	Message string          `json:"message"`
+	Status  string          `json:"status"`
+}
+
+func successBodyFailure(body []byte, chat bool) (status int, snippet, kind string) {
 	b := bytes.TrimSpace(body)
 	if len(b) == 0 || b[0] != '{' {
-		return 0, "", false
+		return 0, "", ""
 	}
 
-	var v struct {
-		Error   json.RawMessage `json:"error"`
-		Type    json.RawMessage `json:"type"`
-		Code    json.RawMessage `json:"code"`
-		Message string          `json:"message"`
-		Status  string          `json:"status"`
+	var v successEnvelope
+	var output chatOutput
+	var dst any = &v
+	if chat {
+		dst = &struct {
+			*successEnvelope
+			*chatOutput
+		}{&v, &output}
 	}
-	if err := json.Unmarshal(b, &v); err != nil {
-		return 0, "", false
+	if err := json.Unmarshal(b, dst); err != nil {
+		return 0, "", ""
 	}
 
 	msg := ""
@@ -52,7 +71,10 @@ func errInSuccessBody(body []byte) (status int, snippet string, isErr bool) {
 		status = topLevelStatus(v.Code)
 		msg = v.Message
 	default:
-		return 0, "", false
+		if chat && output.reasoningOnly() {
+			return 502, "upstream chat returned reasoning without an answer or tool call", FailureKindBadResponse
+		}
+		return 0, "", ""
 	}
 
 	if status < 400 || status > 599 {
@@ -67,7 +89,7 @@ func errInSuccessBody(body []byte) (status int, snippet string, isErr bool) {
 	if len(msg) > 512 {
 		msg = msg[:512]
 	}
-	return status, msg, true
+	return status, msg, FailureKindHTTP
 }
 
 // carriesError says an "error" member holds an error rather than the null a

@@ -335,7 +335,7 @@ func ResolveRoute(cfg *types.ProxyConfig, category, reqModel string) (*types.Age
 	}, true
 }
 
-func applyRouteNormalization(body []byte, noReasoning, forceNonStream bool) ([]byte, bool) {
+func applyRouteNormalization(body []byte, noReasoning, forceNonStream, keepDisabledToggle bool) ([]byte, bool) {
 	if (!noReasoning && !forceNonStream) || len(body) == 0 {
 		return body, false
 	}
@@ -345,12 +345,7 @@ func applyRouteNormalization(body []byte, noReasoning, forceNonStream bool) ([]b
 	}
 	changed := false
 	if noReasoning {
-		for _, k := range []string{"reasoning_effort", "thinking", "reasoning", "thinking_config"} {
-			if _, ok := m[k]; ok {
-				delete(m, k)
-				changed = true
-			}
-		}
+		changed = adapters.StripThinkingControls(m, keepDisabledToggle)
 	}
 	if forceNonStream {
 		if st, ok := m["stream"].(bool); ok && st {
@@ -436,7 +431,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	// be honoured only by Dispatch, so an ingestion route configured to drop thinking
 	// controls still sent them — the OCR vision branch rebuilds its own body, and the
 	// builder here now receives this normalized one.
-	normBody, _ := applyRouteNormalization(spec.RawBody, route.NoReasoning, route.ForceNonStream)
+	normBody, _ := applyRouteNormalization(spec.RawBody, route.NoReasoning, route.ForceNonStream, false)
 
 	fallbackStrat := spec.ForceStrategy
 	if fallbackStrat == "" {
@@ -752,7 +747,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				return
 			}
 			if route.NoReasoning && usesRouteOrder(route, strategy) {
-				reqBytes, _ = applyRouteNormalization(reqBytes, true, false)
+				reqBytes, _ = applyRouteNormalization(reqBytes, true, false, true)
 			}
 			if (options.MinimumVisionEffort || route.NoReasoning) && usesRouteOrder(route, strategy) &&
 				(strategy == "batch" || strategy == "least_busy") && spec.Category == "ocr" &&
@@ -891,12 +886,15 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			// after its headers are out. Counted as success it would hand the caller an
 			// error object — for ingestion that means storing a failure as the answer.
 			// It fails as the status the body names, so the walk moves on.
-			if errStatus, errSnippet, isErr := errInSuccessBody(respBody); isErr {
+			if errStatus, errSnippet, kind := nonStreamBodyFailure(respBody, spec.Endpoint); kind != "" {
 				lastStatus = errStatus
 				lastErrSnippet = errSnippet
-				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), FailureKindHTTP)
-				cooldownSec := s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
-					errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), kind)
+				var cooldownSec int
+				if kind == FailureKindHTTP {
+					cooldownSec = s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
+						errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				}
 				currAttempt := TryAttempt{
 					Provider:     cand.Provider.ID,
 					KeyID:        keyID,
@@ -910,7 +908,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					KeyID:              cand.KeyEntry.Label,
 					Model:              cand.TargetModel,
 					Status:             errStatus,
-					Millis:             tryElapsed,
+					Millis:             time.Since(tryStart).Milliseconds(),
 					Reason:             reason,
 					ErrType:            errType,
 					Error:              compressErrorText(errSnippet, usedSecrets),
@@ -920,7 +918,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					RespHeaders:        tryRespHeaders,
 				})
 				trailParts = append(trailParts, fmt.Sprintf("%s=%d", cand.KeyTag, errStatus))
-				if CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
+				if kind == FailureKindHTTP && CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
 					passthrough4xx = &struct {
 						status  int
 						body    []byte
@@ -929,7 +927,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					abortLoop = true
 					return
 				}
-				attempts = append(attempts, currAttempt)
+				if kind == FailureKindHTTP {
+					attempts = append(attempts, currAttempt)
+				}
 				return
 			}
 

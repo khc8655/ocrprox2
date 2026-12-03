@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/khc8655/llmproxy2/internal/adapters"
 	"github.com/khc8655/llmproxy2/internal/scheduler"
 	"github.com/khc8655/llmproxy2/internal/types"
 	"github.com/khc8655/llmproxy2/internal/upstream"
@@ -825,12 +826,7 @@ func (p *Pipeline) dispatchKBRequest(category, endpoint string, w http.ResponseW
 					mutatedFlag = true
 				}
 				if category == "chat" {
-					for _, k := range []string{"reasoning_effort", "thinking", "reasoning", "thinking_config"} {
-						if _, has := parsed[k]; has {
-							delete(parsed, k)
-							mutatedFlag = true
-						}
-					}
+					mutatedFlag = adapters.StripThinkingControls(parsed, false) || mutatedFlag
 					if st, ok := parsed["stream"].(bool); ok && st {
 						parsed["stream"] = false
 						mutatedFlag = true

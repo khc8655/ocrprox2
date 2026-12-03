@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +14,147 @@ import (
 
 	"github.com/khc8655/llmproxy2/internal/types"
 )
+
+const reasoningOnlyReply = `{"choices":[{"message":{"content":" ","reasoning_content":"internal thinking"},"finish_reason":"length"}]}`
+const normalToolReply = `{"choices":[{"message":{"content":null,"reasoning_content":"selecting a tool","tool_calls":[{"id":"call_test","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`
+
+func TestNonStreamChatBodyFailure(t *testing.T) {
+	tests := []struct {
+		name, endpoint, body string
+		want                 string
+	}{
+		{"reasoning only", "/v1/chat/completions", reasoningOnlyReply, FailureKindBadResponse},
+		{"vendor reasoning", "/api/v1/chat/completions", `{"choices":[{"message":{"content":null,"reasoning":"working"}}]}`, FailureKindBadResponse},
+		{"reasoning usage only", "/v1/chat/completions", `{"choices":[{"message":{"content":""}}],"usage":{"completion_tokens_details":{"reasoning_tokens":128}}}`, FailureKindBadResponse},
+		{"thinking block only", "/v1/chat/completions", `{"choices":[{"message":{"content":[{"type":"thinking","thinking":"working"},{"type":"text","text":" "}]}}]}`, FailureKindBadResponse},
+		{"tool call", "/v1/chat/completions", normalToolReply, ""},
+		{"legacy function call", "/v1/chat/completions", `{"choices":[{"message":{"content":null,"reasoning":"working","function_call":{"name":"lookup","arguments":"{}"}}}]}`, ""},
+		{"later choice with content", "/v1/chat/completions", `{"choices":[{"message":{"reasoning":"working"}},{"message":{"content":"answer"}}]}`, ""},
+		{"text content block", "/v1/chat/completions", `{"choices":[{"message":{"reasoning":"working","content":[{"type":"text","text":"answer"}]}}]}`, ""},
+		{"refusal", "/v1/chat/completions", `{"choices":[{"message":{"content":null,"refusal":"Unable to help","reasoning":"working"}}]}`, ""},
+		{"audio reply", "/v1/chat/completions", `{"choices":[{"message":{"content":null,"audio":{"data":"AQID"},"reasoning":"working"}}]}`, ""},
+		{"no evidence of reasoning", "/v1/chat/completions", `{"choices":[{"message":{"content":null,"reasoning":false}}]}`, ""},
+		{"other endpoint", "/v1/ocr", reasoningOnlyReply, ""},
+		{"upstream error wins", "/v1/chat/completions", `{"error":{"code":429},"choices":[{"message":{"reasoning":"partial"}}]}`, FailureKindHTTP},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status, _, kind := nonStreamBodyFailure([]byte(tt.body), tt.endpoint)
+			if kind != tt.want || kind == FailureKindBadResponse && status != http.StatusBadGateway {
+				t.Fatalf("status %d, failure kind %q, want %q", status, kind, tt.want)
+			}
+		})
+	}
+}
+
+func TestNonStreamChatReasoningOnlyFailover(t *testing.T) {
+	const textReply = `{"choices":[{"message":{"content":"usable answer"}}]}`
+	for _, fixedChat := range []bool{false, true} {
+		for _, tt := range []struct {
+			name, firstReply, lastReply, backupProvider string
+			disableFailover                             bool
+			wantStatus                                  int
+			wantKeys                                    []string
+		}{
+			{"next Key", reasoningOnlyReply, textReply, "first", false, 200, []string{"key-1", "key-2"}},
+			{"next supplier", reasoningOnlyReply, textReply, "backup", false, 200, []string{"key-1", "key-2"}},
+			{"all exhausted", reasoningOnlyReply, reasoningOnlyReply, "backup", false, 502, []string{"key-1", "key-2"}},
+			{"failover off", reasoningOnlyReply, textReply, "backup", true, 502, []string{"key-1"}},
+			{"tool call is final", normalToolReply, textReply, "backup", false, 200, []string{"key-1"}},
+		} {
+			name := tt.name
+			if fixedChat {
+				name = "fixed chat/" + name
+			}
+			t.Run(name, func(t *testing.T) {
+				hits := make(chan string, 2)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+					hits <- key
+					var request struct {
+						EnableThinking *bool `json:"enable_thinking"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Errorf("decode upstream request: %v", err)
+					} else if key == "key-1" || tt.backupProvider == "first" {
+						if request.EnableThinking == nil || *request.EnableThinking {
+							t.Error("the adapter's disable switch did not reach the upstream")
+						}
+					} else if request.EnableThinking != nil {
+						t.Error("the client enabling thinking reached the upstream")
+					}
+					reply := tt.lastReply
+					if key == "key-1" {
+						reply = tt.firstReply
+					}
+					_, _ = w.Write([]byte(reply))
+				}))
+				defer server.Close()
+				providers := make(map[string]*types.ProviderConfig)
+				var candidates []*types.RouteCandidate
+				for i, id := range []string{"first", tt.backupProvider} {
+					if providers[id] == nil {
+						providers[id] = &types.ProviderConfig{ID: id, BaseURL: server.URL, Enabled: true}
+					}
+					label := []string{"key-1", "key-2"}[i]
+					providers[id].APIKeys = append(providers[id].APIKeys, &types.KeyEntry{
+						Label: label, Key: label, Enabled: true,
+					})
+					candidates = append(candidates, &types.RouteCandidate{Provider: id, KeyLabel: label, Enabled: true})
+				}
+				providers["first"].AdapterRules = &types.AdapterRules{
+					OverrideParams: map[string]any{"enable_thinking": false},
+				}
+				model := "chat1"
+				if fixedChat {
+					model = "chat"
+				}
+				cfg := &types.ProxyConfig{Providers: providers, AgentModels: map[string]*types.AgentModelRoute{
+					model: {Enabled: true, RoutingStrategy: "batch", NoReasoning: true, Candidates: candidates,
+						RoutingOptions: &types.RouteOptions{Affinity: "off", DisableFailover: tt.disableFailover}},
+				}}
+				sink := &mockObsSink{}
+				sched := NewScheduler(&mockConfigSource{config: cfg}, sink, true)
+				const endpoint = "/v1/chat/completions"
+				body := []byte(`{"model":"` + model + `","enable_thinking":true,"messages":[{"role":"user","content":"hi"}]}`)
+				req := httptest.NewRequest(http.MethodPost, endpoint, nil)
+				rec := httptest.NewRecorder()
+				if fixedChat {
+					_ = sched.ExecuteEndpoint(req.Context(), EndpointRequestSpec{Endpoint: endpoint, Category: "chat", ReqModel: model, RawBody: body}, rec, req)
+				} else {
+					_ = sched.Dispatch(req.Context(), endpoint, body, model, false, rec, req)
+				}
+				close(hits)
+				var gotKeys []string
+				for key := range hits {
+					gotKeys = append(gotKeys, key)
+				}
+				if rec.Code != tt.wantStatus || !slices.Equal(gotKeys, tt.wantKeys) {
+					t.Fatalf("status %d, attempted keys %v, body %s", rec.Code, gotKeys, rec.Body)
+				}
+				if tt.firstReply == normalToolReply {
+					var got, want any
+					if json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
+						json.Unmarshal([]byte(normalToolReply), &want) != nil || !reflect.DeepEqual(got, want) {
+						t.Fatalf("tool response changed: %s", rec.Body)
+					}
+					return
+				}
+				traces := sink.RecentTraces(false)
+				if len(traces) != 1 || len(traces[0].Tries) != len(tt.wantKeys) ||
+					traces[0].Tries[0].Status != http.StatusBadGateway || traces[0].Tries[0].Reason != ReasonBadResponse {
+					t.Fatalf("expected the reasoning-only attempt to be recorded as a bad response: %+v", traces)
+				}
+				if tt.wantStatus == 200 && !strings.Contains(rec.Body.String(), "usable answer") {
+					t.Fatalf("missing backup answer: %s", rec.Body)
+				}
+				if strings.Contains(rec.Body.String(), "internal thinking") {
+					t.Fatalf("failed upstream reasoning leaked into response: %s", rec.Body)
+				}
+			})
+		}
+	}
+}
 
 func TestErrInSuccessBody(t *testing.T) {
 	tests := []struct {
@@ -163,7 +306,7 @@ func TestExecuteEndpoint_AppliesRouteNormalization(t *testing.T) {
 	sched := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
-	raw := []byte(`{"model":"embedding","input":"hello","thinking":{"type":"enabled"},"reasoning_effort":"high","stream":true}`)
+	raw := []byte(`{"model":"embedding","input":"hello","thinking":{"type":"enabled"},"reasoning_effort":"high","enable_thinking":true,"chat_template_kwargs":{"enable_thinking":true,"custom_option":"keep"},"stream":true}`)
 	var seenByBuilder []byte
 	err := sched.ExecuteEndpoint(context.Background(), EndpointRequestSpec{
 		Endpoint:      "/v1/embeddings",
@@ -182,10 +325,14 @@ func TestExecuteEndpoint_AppliesRouteNormalization(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	for _, k := range []string{"thinking", "reasoning_effort"} {
+	for _, k := range []string{"thinking", "reasoning_effort", "enable_thinking"} {
 		if _, ok := gotBody.Load().(map[string]any)[k]; ok {
 			t.Errorf("upstream body still carries %q", k)
 		}
+	}
+	template, _ := gotBody.Load().(map[string]any)["chat_template_kwargs"].(map[string]any)
+	if _, exists := template["enable_thinking"]; exists || template["custom_option"] != "keep" {
+		t.Fatalf("unexpected client template options: %v", template)
 	}
 	if strings.Contains(string(seenByBuilder), "thinking") {
 		t.Errorf("BuildRequest saw an unnormalized body: %s", seenByBuilder)

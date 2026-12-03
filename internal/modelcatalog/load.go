@@ -384,6 +384,7 @@ type Status struct {
 type Store struct {
 	dir    string
 	load   sync.Once
+	saveMu sync.Mutex
 	active atomic.Pointer[Catalog]
 	status atomic.Pointer[Status]
 }
@@ -506,6 +507,11 @@ func (s *Store) SaveFromHub(text []byte) (Status, error) {
 	if err := cat.attachMaps(bundledProviderMap, bundledOverrides); err != nil {
 		return Status{}, fmt.Errorf("%w: %v", ErrCatalogInvalid, err)
 	}
+	// Finish lazy initialization before publishing a new catalog and keep the
+	// persisted and active catalog in the same order across concurrent syncs.
+	s.Current()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return Status{}, err
 	}

@@ -60,39 +60,27 @@ type Scheduler struct {
 	oauthRefresher     OAuthRefresher
 	keepaliveInterval  time.Duration
 	bodyIdleTimeout    time.Duration
-	// catalog resolves per-model reasoning capabilities for candidates that pin
-	// an effort. Loaded lazily from the embedded copy on first use.
-	catalog *modelcatalog.Catalog
+	// Full shares its Hub-synced catalog with the console.
+	catalogStore *modelcatalog.Store
 }
 
-// SetModelCatalog injects the model capability catalog (the admin server owns
-// the synced one); nil keeps the lazily-loaded embedded copy.
-func (s *Scheduler) SetModelCatalog(c *modelcatalog.Catalog) {
+// SetModelCatalogStore lets capabilities follow the active catalog after a Hub sync.
+func (s *Scheduler) SetModelCatalogStore(store *modelcatalog.Store) {
 	s.mu.Lock()
-	s.catalog = c
+	s.catalogStore = store
 	s.mu.Unlock()
 }
 
-// reasoningCatalog returns the catalog, loading the embedded copy on first use so
-// a deployment that never pins an effort never pays for the parse.
+// The bundled catalog is loaded lazily when Lite first needs a capability.
 func (s *Scheduler) reasoningCatalog() *modelcatalog.Catalog {
 	s.mu.Lock()
-	c := s.catalog
+	store := s.catalogStore
 	s.mu.Unlock()
-	if c != nil {
-		return c
+	if store != nil {
+		return store.Current()
 	}
-	cat, err := modelcatalog.Bundled()
-	if err != nil {
-		return nil
-	}
-	s.mu.Lock()
-	if s.catalog == nil {
-		s.catalog = cat
-	}
-	c = s.catalog
-	s.mu.Unlock()
-	return c
+	catalog, _ := modelcatalog.Bundled()
+	return catalog
 }
 
 // NewScheduler creates a Scheduler.
@@ -736,7 +724,7 @@ func (s *Scheduler) Dispatch(
 	}
 
 	if route.NoReasoning || route.ForceNonStream {
-		if normBody, changed := applyRouteNormalization(reqBody, route.NoReasoning, route.ForceNonStream); changed {
+		if normBody, changed := applyRouteNormalization(reqBody, route.NoReasoning, route.ForceNonStream, false); changed {
 			reqBody = normBody
 		}
 		if route.ForceNonStream {
@@ -993,7 +981,7 @@ func (s *Scheduler) Dispatch(
 			// The route editor lets the operator pin a thinking level per
 			// candidate; honour it on the wire instead of only storing it.
 			if route.NoReasoning && usesRouteOrder(route, strategy) {
-				mutatedBody, _ = applyRouteNormalization(mutatedBody, true, false)
+				mutatedBody, _ = applyRouteNormalization(mutatedBody, true, false, true)
 			}
 			if cand.ReasoningEffort != "" && !route.NoReasoning {
 				mutatedBody = applyCandidateReasoning(mutatedBody, cand, cand.Provider, s.reasoningCatalog())
@@ -1610,12 +1598,15 @@ func (s *Scheduler) Dispatch(
 			// A 200 can still be an error the upstream wrote into the body after its
 			// headers were out. Read as success it would be returned to the caller as
 			// the answer; it fails as the status it names instead.
-			if errStatus, errSnippet, isErr := errInSuccessBody(respBody); isErr {
+			if errStatus, errSnippet, kind := nonStreamBodyFailure(respBody, endpoint); kind != "" {
 				lastStatus = errStatus
 				lastErrSnippet = errSnippet
-				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), FailureKindHTTP)
-				cooldownSec := s.applyUpstreamCooldown(route, reqModel, cand, keyID,
-					errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), kind)
+				var cooldownSec int
+				if kind == FailureKindHTTP {
+					cooldownSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
+						errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				}
 				currAttempt := TryAttempt{
 					Provider:     cand.Provider.ID,
 					KeyID:        keyID,
@@ -1629,7 +1620,7 @@ func (s *Scheduler) Dispatch(
 					KeyID:              cand.KeyEntry.Label,
 					Model:              cand.TargetModel,
 					Status:             errStatus,
-					Millis:             tryElapsed,
+					Millis:             time.Since(tryStart).Milliseconds(),
 					Reason:             reason,
 					ErrType:            errType,
 					Error:              compressErrorText(errSnippet, usedSecrets),
@@ -1639,7 +1630,7 @@ func (s *Scheduler) Dispatch(
 					RespHeaders:        tryRespHeaders,
 				})
 
-				if CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
+				if kind == FailureKindHTTP && CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
 					scrubbedErr := obs.ScrubWithSecrets(respBody, usedSecrets...)
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(errStatus)
@@ -1675,7 +1666,9 @@ func (s *Scheduler) Dispatch(
 					return
 				}
 
-				attempts = append(attempts, currAttempt)
+				if kind == FailureKindHTTP {
+					attempts = append(attempts, currAttempt)
+				}
 				return
 			}
 

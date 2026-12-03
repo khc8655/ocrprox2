@@ -39,6 +39,9 @@ const maxCatalogPullBytes = modelcatalog.MaxCatalogBytes + 1
 // rather than panicking.
 func (s *Server) SetModelCatalogStore(store *modelcatalog.Store) {
 	s.catalogStore = store
+	if s.scheduler != nil {
+		s.scheduler.SetModelCatalogStore(store)
+	}
 }
 
 // catalogHubURL is the Hub base URL for a catalog pull. It reuses the vault

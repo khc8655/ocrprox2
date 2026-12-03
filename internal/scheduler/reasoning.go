@@ -130,6 +130,12 @@ func applyBatchThinking(body []byte, candidate *CandidateKey, endpoint string, r
 	if json.Unmarshal(body, &payload) != nil || payload == nil {
 		return body
 	}
+	if route.NoReasoning {
+		kwargs, _ := payload["chat_template_kwargs"].(map[string]any)
+		if payload["enable_thinking"] == false || kwargs["enable_thinking"] == false {
+			return body
+		}
+	}
 	vision := route.Options().MinimumVisionEffort && (containsImage(payload["messages"]) || containsImage(payload["input"]))
 	if protocol == ProtoAnthropic {
 		if !vision {
