@@ -1,11 +1,12 @@
 {
-  "version": "v20261203-03",
-  "semver": "3.6.5",
-  "release_date": "2026-12-03",
+  "version": "v20261204-01",
+  "semver": "3.6.6",
+  "release_date": "2026-12-04",
   "commit": "release",
-  "title": "LLMProxy2 3.6.5 — 模型来源显式绑定 Key",
+  "title": "LLMProxy2 3.6.6 — Chat 思考空答切换与 Hub 模型能力",
   "changelog": [
-    "Hub、Full 和 Lite 统一按供应商、上游模型和指定 Key 配置来源，去掉自动选 Key 和自动回退。",
-    "顺序、会话和高并发策略只在已配置来源之间切换。旧自动池迁移为已有启用 Key 的显式来源。"
+    "非流式 Chat 收到仅有思考的 HTTP 200 时按路由策略切换来源，保留正常工具调用。",
+    "关闭思考时清理调用方的 enable_thinking 参数，并保留适配规则显式设置的关闭开关。",
+    "Full 调度器直接使用 Hub 同步后的活动模型能力目录，下一次请求即使用更新后的能力。"
   ]
 }
