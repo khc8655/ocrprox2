@@ -470,7 +470,6 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	if timeoutSec <= 0 {
 		timeoutSec = 60
 	}
-	timeoutSec = routeFirstByteSeconds(route, timeoutSec)
 	client := s.getClient(timeoutSec)
 	options := route.Options()
 
@@ -489,56 +488,35 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		}
 	)
 
-	// One admission decision up front: take the first lane still under its
-	// max_concurrency, and when there is none, wait for the preferred lane instead of
-	// piling onto a full one. An uncapped lane is always claimable, so a nil claim
-	// here means every candidate is capped and full.
-	//
-	// The claimed slot is used by whichever attempt reaches that lane and released
-	// when that attempt finishes; lanes reached in a different order are claimed on
-	// arrival. Every release is once-guarded, so the outer release below is harmless.
-	claimOpening := func(rpmDeadline time.Time) (string, func()) {
-		laneChoices := make([]LaneChoice, 0, len(candidates))
-		for _, c := range candidates {
-			cid := c.KeyEntry.ID
-			if cid == "" {
-				cid = c.KeyEntry.Label
-			}
-			if s.cooldowns.IsCooledDown(c.Provider.ID, c.TargetModel, cid) ||
-				((strategy == "batch" || spec.Category == "ocr") && !s.isCandidateHealthy(c)) {
-				continue
-			}
-			laneChoices = append(laneChoices, LaneChoice{Tag: c.laneTag(), Cap: c.MaxConc})
-		}
-		if tag, rel, ok := s.lanes.TryAcquireFirst(laneChoices); ok {
-			return tag, rel
-		}
-		if len(laneChoices) == 0 {
-			return "", nil
-		}
-		wait := spec.QueueWait
-		if wait <= 0 {
-			wait = laneQueueWait
-		}
-		if !rpmDeadline.IsZero() {
-			remaining := time.Until(rpmDeadline)
-			if remaining <= 0 {
-				return "", nil
-			}
-			if wait <= 0 || wait > remaining {
-				wait = remaining
-			}
-		}
-		// Queue on the preferred key, but take any candidate that frees up first:
-		// otherwise a sibling slot stays idle for as long as the preferred key's
-		// turn runs, which under a closed batch is the whole request's latency.
-		if tag, rel, ok := s.lanes.WaitAcquireChoices(ctx, laneChoices, wait); ok {
-			return tag, rel
-		}
-		skips = append(skips, fmt.Sprintf("%s (max concurrency, queue wait exhausted)", laneChoices[0].Tag))
-		return "", nil
+	wait := spec.QueueWait
+	if wait <= 0 {
+		wait = laneQueueWait
 	}
-	claimTag, claimRel := claimOpening(time.Time{})
+	checkRPM := strategy == "batch" || spec.Category == "ocr"
+	var openingQueued time.Duration
+	claimOpening := func(wait time.Duration) (string, func(), error) {
+		queueStart := time.Now()
+		tag, release, err := s.claimOpening(ctx, candidates, wait, checkRPM)
+		openingQueued += time.Since(queueStart)
+		return tag, release, err
+	}
+	rejectOpening := func(err error, queued time.Duration) {
+		if ctx.Err() != nil {
+			return
+		}
+		writeLaneQueueRejection(w, err)
+		s.recordFinalTrace(types.RequestTrace{
+			ID: traceID, Timestamp: time.Now().Unix(), Mode: spec.TraceMode, Endpoint: spec.Endpoint,
+			ReqModel: orderModelKey, Status: http.StatusTooManyRequests, ReqHeaders: reqHeaders,
+			QueuedMillis: queued.Milliseconds(), TotalMillis: time.Since(reqStart).Milliseconds(),
+			Tries: []types.Try{{Status: http.StatusTooManyRequests, Reason: ReasonNoCandidate, Error: err.Error()}},
+		})
+	}
+	claimTag, claimRel, queueErr := claimOpening(wait)
+	if queueErr != nil {
+		rejectOpening(queueErr, openingQueued)
+		return queueErr
+	}
 	defer func() {
 		if claimRel != nil {
 			claimRel()
@@ -600,7 +578,13 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			}
 			skips = skips[:0]
 			rpmDenied = false
-			claimTag, claimRel = claimOpening(rpmDeadline)
+			if remaining := time.Until(rpmDeadline); remaining > 0 {
+				claimTag, claimRel, queueErr = claimOpening(remaining)
+				if queueErr != nil {
+					rejectOpening(queueErr, openingQueued+rpmQueued)
+					return queueErr
+				}
+			}
 			i = -1
 			continue
 		}
@@ -767,7 +751,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			}
 			applyUpstreamHeaders(upReq, r, spec.Endpoint, cand.Provider, rawKey, extraHeaders)
 
-			queuedMillis := (time.Since(queuedStart) + rpmQueued).Milliseconds()
+			queuedMillis := (time.Since(queuedStart) + openingQueued + rpmQueued).Milliseconds()
 			cancelWait()
 
 			sendStart := time.Now()
@@ -1095,7 +1079,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		Endpoint:     spec.Endpoint,
 		ReqModel:     orderModelKey,
 		Status:       status,
-		QueuedMillis: rpmQueued.Milliseconds(),
+		QueuedMillis: (openingQueued + rpmQueued).Milliseconds(),
 		TotalMillis:  time.Since(reqStart).Milliseconds(),
 		ReqHeaders:   reqHeaders,
 		Tries:        tries,

@@ -14,21 +14,60 @@ import (
 	"github.com/khc8655/llmproxy2/internal/types"
 )
 
-func (s *Scheduler) claimBatchOpening(ctx context.Context, candidates []*CandidateKey) (string, func()) {
+func (s *Scheduler) claimOpening(ctx context.Context, candidates []*CandidateKey, wait time.Duration, checkRPM bool) (string, func(), error) {
 	choices := make([]LaneChoice, 0, len(candidates))
-	for _, candidate := range candidates {
-		if s.isCandidateHealthy(candidate) {
+	available := func() ([]LaneChoice, time.Time) {
+		choices = choices[:0]
+		now := time.Now()
+		var nextReady time.Time
+		for _, candidate := range candidates {
+			keyID := candidate.KeyEntry.ID
+			if keyID == "" {
+				keyID = candidate.KeyEntry.Label
+			}
+			provider := candidate.Provider
+			at, eligible := s.cooldowns.readyAt(provider.ID, candidate.TargetModel, keyID, now)
+			if !eligible {
+				continue
+			}
+			if checkRPM {
+				if providerAt := s.providerRPMLimiter.readyAt(providerRPMKey(provider.ID), provider.RPMPerKey, now); providerAt.After(at) {
+					at = providerAt
+				}
+				if keyAt := s.rpmLimiter.readyAt(candidate.KeyTag, candidate.KeyEntry.MaxRPM, now); keyAt.After(at) {
+					at = keyAt
+				}
+			}
+			if !at.IsZero() {
+				if nextReady.IsZero() || at.Before(nextReady) {
+					nextReady = at
+				}
+				continue
+			}
 			choices = append(choices, LaneChoice{Tag: candidate.laneTag(), Cap: candidate.MaxConc})
 		}
+		return choices, nextReady
 	}
-	if len(choices) == 0 {
-		return "", nil
+
+	ready, _ := available()
+	if len(ready) == 0 {
+		// Preserve the existing exhausted-quota and short OCR RPM paths when
+		// the request arrives with no eligible sources.
+		return "", nil, nil
 	}
-	if tag, release, ok := s.lanes.TryAcquireFirst(choices); ok {
-		return tag, release
+	if tag, release, ok := s.lanes.TryAcquireFirst(ready); ok {
+		return tag, release, nil
 	}
-	tag, release, _ := s.lanes.WaitAcquireChoices(ctx, choices, laneQueueWait)
-	return tag, release
+	return s.lanes.waitAcquireChoices(ctx, ready, wait, available)
+}
+
+func writeLaneQueueRejection(w http.ResponseWriter, err error) {
+	setRetryAfter(w, time.Second)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{"message": err.Error(), "type": "rate_limit_error"},
+	})
 }
 
 func effectiveStrategy(route *types.AgentModelRoute, fallback string) string {

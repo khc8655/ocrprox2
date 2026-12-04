@@ -241,24 +241,39 @@ func (m *CooldownManager) RemainingFor(provider, model, keyID string) time.Durat
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	now := time.Now()
-	longest := time.Duration(0)
+	return max(0, time.Until(m.temporaryUntilLocked(provider, model, keyID))).Round(time.Second)
+}
+
+// readyAt returns zero for an immediately eligible source and false for a
+// permanently disabled Key. The exact expiry lets queues wake without polling.
+func (m *CooldownManager) readyAt(provider, model, keyID string, now time.Time) (time.Time, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	if len(m.permanent) > 0 && m.permanent[KeyTarget(provider, keyID)] {
+		return time.Time{}, false
+	}
+	if len(m.cooldowns) > 0 {
+		if until := m.temporaryUntilLocked(provider, model, keyID); until.After(now) {
+			return until, true
+		}
+	}
+	return time.Time{}, true
+}
+
+func (m *CooldownManager) temporaryUntilLocked(provider, model, keyID string) time.Time {
+	var latest time.Time
 	for _, target := range []string{
 		KeyTarget(provider, keyID),
 		KeyModelTarget(provider, keyID, model),
 		KeyModelTarget(provider, keyID, ""),
 		ModelTarget(provider, model),
 	} {
-		if until, ok := m.cooldowns[target]; ok {
-			if d := until.Sub(now); d > longest {
-				longest = d
-			}
+		if until := m.cooldowns[target]; until.After(latest) {
+			latest = until
 		}
 	}
-	if longest > 0 {
-		return longest.Round(time.Second)
-	}
-	return 0
+	return latest
 }
 
 func (m *CooldownManager) rateLimitRemaining(provider, model, keyID string) time.Duration {

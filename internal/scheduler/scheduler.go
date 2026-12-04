@@ -599,7 +599,7 @@ func (s *Scheduler) candidateLoad(c *CandidateKey) int {
 	if s == nil || s.lanes == nil || c == nil {
 		return 0
 	}
-	return s.lanes.BusyCount(c.KeyTag)
+	return s.lanes.BusyCount(c.laneTag())
 }
 
 // sanitizeHeaders redacts sensitive auth tokens and cleans up headers for observability.
@@ -786,8 +786,21 @@ func (s *Scheduler) Dispatch(
 	ident := routeIdentity(r, reqBody, route, strategy)
 	order := s.orderCandidates(route, snap.Config.Providers, reqModel, globalStrategy, ident, true)
 	candidates := order.List
+	var openingQueued time.Duration
 	if strategy == "batch" && s.anyCandidateCapped(candidates) {
-		order.Claim, order.ClaimRelease = s.claimBatchOpening(ctx, candidates)
+		queueStart := time.Now()
+		tag, release, err := s.claimOpening(ctx, candidates, laneQueueWait, true)
+		openingQueued = time.Since(queueStart)
+		if err != nil {
+			if ctx.Err() == nil {
+				lastStatus = http.StatusTooManyRequests
+				writeLaneQueueRejection(w, err)
+				tries = append(tries, s.recordLocalFailure(traceID, endpoint, reqModel, lastStatus,
+					ReasonNoCandidate, err.Error(), clientStream, reqStart, reqHeaders, usedSecrets))
+			}
+			return err
+		}
+		order.Claim, order.ClaimRelease = tag, release
 	}
 	// The claim is a real lane slot, taken while ordering so a burst cannot all
 	// see the same free slot. The attempt loop reuses it for the claimed key; if
@@ -1013,7 +1026,7 @@ func (s *Scheduler) Dispatch(
 			applyUpstreamHeaders(upReq, r, endpoint, cand.Provider, rawKey, extraHeaders)
 
 			// Concurrency tracking: acquire busy slot with MaxConc (guaranteed release via defer)
-			queuedMillis := time.Since(queuedStart).Milliseconds()
+			queuedMillis := (time.Since(queuedStart) + openingQueued).Milliseconds()
 			cancelWait()
 
 			var releaseBusy func()
@@ -1038,16 +1051,24 @@ func (s *Scheduler) Dispatch(
 			if ctx.Err() != nil {
 				return
 			}
-			var fallbackWait time.Duration
-			if !options.DisableFailover {
+			hasFallback := func() bool {
 				for _, next := range candidates[i+1:] {
 					if (strategy == "batch" && s.candidateHasRoom(next)) || (strategy != "batch" && s.isCandidateHealthy(next)) {
-						fallbackWait = durFirstByte
-						break
+						return true
 					}
 				}
+				return false
 			}
-			stopFirstWait := stopAfter(fallbackWait, func() { cancelAttempt(ErrFirstByteTimeout) })
+			var fallbackWait time.Duration
+			if !options.DisableFailover && hasFallback() {
+				fallbackWait = durFirstByte
+			}
+			stopFirstWait := stopAfter(fallbackWait, func() {
+				// A backup that was free when we started may have filled up.
+				if strategy != "batch" || hasFallback() {
+					cancelAttempt(ErrFirstByteTimeout)
+				}
+			})
 			defer stopFirstWait()
 			sendStart := time.Now()
 			onWire = true

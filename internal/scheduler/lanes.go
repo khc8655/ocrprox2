@@ -2,8 +2,18 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
+)
+
+// Bound requests parked behind upstream slots. Each parked request can retain
+// a parsed body until it is admitted, especially on the inference endpoints.
+const maxLaneQueueDepth = 32
+
+var (
+	errLaneQueueFull    = errors.New("local upstream concurrency queue is full")
+	errLaneQueueTimeout = errors.New("local upstream concurrency queue wait expired")
 )
 
 // Lane represents concurrency state for a key or provider lane.
@@ -25,9 +35,10 @@ type Lane struct {
 // of 1 would leave a wake-up behind with no waiter to take it, and a waiter
 // that arrives just after a release would sleep through a free slot.
 type LaneTracker struct {
-	mu    sync.RWMutex
-	lanes map[string]*laneState
-	freed chan struct{}
+	mu     sync.RWMutex
+	lanes  map[string]*laneState
+	freed  chan struct{}
+	queued int
 }
 
 type laneState struct {
@@ -149,16 +160,15 @@ func (lt *LaneTracker) TryAcquireFirst(choices []LaneChoice) (string, func(), bo
 	}
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
+	return lt.tryAcquireFirstLocked(choices)
+}
 
+func (lt *LaneTracker) tryAcquireFirstLocked(choices []LaneChoice) (string, func(), bool) {
 	for _, ch := range choices {
 		if ch.Tag == "" {
 			continue
 		}
-		n := 0
-		if st := lt.lanes[ch.Tag]; st != nil {
-			n = st.busy
-		}
-		if ch.Cap <= 0 || n < ch.Cap {
+		if ch.Cap <= 0 || lt.busyLocked(ch.Tag) < ch.Cap {
 			return ch.Tag, lt.acquireLocked(ch.Tag, ch.Cap), true
 		}
 	}
@@ -209,8 +219,15 @@ func (lt *LaneTracker) WaitAcquire(ctx context.Context, who string, limit int, m
 // observability only; the slot it eventually takes is the same `busy` count every
 // other admission uses, so one limit still has exactly one counter.
 func (lt *LaneTracker) WaitAcquireChoices(ctx context.Context, choices []LaneChoice, maxWait time.Duration) (string, func(), bool) {
+	tag, release, _ := lt.waitAcquireChoices(ctx, choices, maxWait, nil)
+	return tag, release, release != nil
+}
+
+// refresh returns newly eligible lanes and the next time eligibility can
+// change without any slot being released. It runs outside the lane lock.
+func (lt *LaneTracker) waitAcquireChoices(ctx context.Context, choices []LaneChoice, maxWait time.Duration, refresh func() ([]LaneChoice, time.Time)) (string, func(), error) {
 	if lt == nil || len(choices) == 0 {
-		return "", nil, false
+		return "", nil, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -223,44 +240,83 @@ func (lt *LaneTracker) WaitAcquireChoices(ctx context.Context, choices []LaneCho
 		}
 	}
 	if pref == "" {
-		return "", nil, false
+		return "", nil, nil
 	}
 
-	var deadline <-chan time.Time
+	waitCtx := ctx
 	if maxWait > 0 {
-		t := time.NewTimer(maxWait)
-		defer t.Stop()
-		deadline = t.C
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, maxWait)
+		defer cancel()
 	}
+
+	var queued *laneState
+	defer func() {
+		if queued != nil {
+			lt.mu.Lock()
+			lt.queued--
+			queued.waiting--
+			lt.cleanupLocked(pref, queued)
+			lt.mu.Unlock()
+		}
+	}()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 
 	for {
 		lt.mu.Lock()
-		for _, ch := range choices {
-			if ch.Tag == "" {
-				continue
-			}
-			if ch.Cap <= 0 || lt.busyLocked(ch.Tag) < ch.Cap {
-				rel := lt.acquireLocked(ch.Tag, ch.Cap)
-				lt.mu.Unlock()
-				return ch.Tag, rel, true
-			}
-		}
-		st := lt.stateLocked(pref)
-		st.waiting++
+		// Capture the release signal before refreshing eligibility. A slot
+		// released before we park will close this channel and force a recheck.
 		wake := lt.freed
+		var readyAt time.Time
+		if refresh != nil {
+			lt.mu.Unlock()
+			choices, readyAt = refresh()
+			lt.mu.Lock()
+		}
+		if waitCtx.Err() != nil {
+			lt.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return "", nil, err
+			}
+			return "", nil, errLaneQueueTimeout
+		}
+		if tag, release, ok := lt.tryAcquireFirstLocked(choices); ok {
+			lt.mu.Unlock()
+			return tag, release, nil
+		}
+		if queued == nil {
+			if lt.queued >= maxLaneQueueDepth {
+				lt.mu.Unlock()
+				return "", nil, errLaneQueueFull
+			}
+			lt.queued++
+			queued = lt.stateLocked(pref)
+			queued.waiting++
+		}
 		lt.mu.Unlock()
 
+		var ready <-chan time.Time
+		if !readyAt.IsZero() {
+			delay := time.Until(readyAt)
+			if timer == nil {
+				timer = time.NewTimer(delay)
+			} else {
+				timer.Reset(delay)
+			}
+			ready = timer.C
+		}
 		select {
 		case <-wake:
-			// The increment above is paired here before re-checking, so a wake
-			// storm cannot inflate the count: `waiting` is observability only.
-			lt.stopWaiting(pref, st)
-		case <-ctx.Done():
-			lt.stopWaiting(pref, st)
-			return "", nil, false
-		case <-deadline:
-			lt.stopWaiting(pref, st)
-			return "", nil, false
+		case <-ready:
+		case <-waitCtx.Done():
+		}
+		if ready != nil {
+			timer.Stop()
 		}
 	}
 }
@@ -282,16 +338,6 @@ func (lt *LaneTracker) stateLocked(who string) *laneState {
 		lt.lanes[who] = st
 	}
 	return st
-}
-
-func (lt *LaneTracker) stopWaiting(who string, st *laneState) {
-	lt.mu.Lock()
-	st.waiting--
-	if st.waiting < 0 {
-		st.waiting = 0
-	}
-	lt.cleanupLocked(who, st)
-	lt.mu.Unlock()
 }
 
 // acquireLocked increments busy for who, recording limit when it is set.

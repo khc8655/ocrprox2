@@ -646,12 +646,14 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 | `affinity` | 会话策略默认自动复用会话和可缓存前缀，高并发默认逐请求调度。可选 `auto`、`off`、`session`、`turn`。一轮之内按消息历史或 `X-Turn-Id` 识别。空闲会话绑定按节点缓存过期 |
 | `disable_failover` | 默认开启故障切换。设为 `true` 时只尝试第一个符合冷却、并发和限流条件的上游 |
 | `rate_limit_policy` | `keep` 保持次序，`last` 把返回真实限流的来源向后排。默认保持次序 |
-| `first_byte_timeout_sec` | 有后备来源时的切换等待。流式等首段有效内容，非流式等完整响应。省略使用入口默认值。OCR、向量和重排使用各通道的单次请求上限 |
+| `first_byte_timeout_sec` | 推理入口有可用后备来源时的切换等待。流式等首段有效内容，非流式等完整响应。省略使用入口默认值。独立 OCR、向量和重排入口始终使用各通道自己的单次请求时限 |
 | `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考清理调用者的思考参数，包括 `enable_thinking` 与 `chat_template_kwargs.enable_thinking`。适配规则显式写入的 `enable_thinking: false` 优先生效。支持 `none` 的高并发来源也可明确禁用，其它来源取决于厂商默认行为 |
 
 `routing_strategy` 支持 `ordered`（按显式来源顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。
 
 一次请求最多尝试每个 Key 与上游模型组合一次。尝试超时进入该 Key 的短暂冷却，同供应商的其它 Key 仍可尝试。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。仅触及本机配置的 RPM 预算时沿用本机拒绝状态。
+
+供应商并发位的等待队列在 Full 和 Lite 节点内共享。队列已满或等到该入口的排队时限时，返回本机 `429` 和 `Retry-After`，只计入请求失败。等待中的请求可使用冷却或 RPM 窗口结束后恢复的来源。
 
 非流式 Chat Completions 收到 HTTP 200，但所有候选答案都只有思考且无正文或工具调用时，该次尝试记为 `502 bad_response`，按路由的故障切换设置处理。有效的工具调用、拒答和音频响应均可独立构成答案。仅有此类空答且用尽配置的后备来源时返回 502。
 

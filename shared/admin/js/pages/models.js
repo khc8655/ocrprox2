@@ -1119,7 +1119,7 @@
         <summary>等待与限流</summary>
         <div class="form-2col adv-body">
           <label>被限流时</label><div id="ed_route_rate"></div>
-          <label for="ed_route_timeout" title="有后备来源时，流式等首段内容，非流式等完整响应。">切换等待</label><div class="fields">
+          <label for="ed_route_timeout" title="聊天等推理入口有可用后备来源时，流式等首段内容，非流式等完整响应。独立 OCR、向量和重排使用各自的时限。">切换等待</label><div class="fields">
             <input class="input input--short" id="ed_route_timeout" type="number" min="1" max="300" step="1"
               value="${eh(options.first_byte_timeout_sec || '')}" placeholder="默认"> <span class="text-xs text-muted">秒</span>
           </div>

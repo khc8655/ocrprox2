@@ -6367,7 +6367,7 @@ ${purpose === 'ordered' ? '<label>分配顺序</label><div id="ed_route_distribu
 <label>智能粘性</label><div class="fields"><input type="hidden" id="ed_route_sticky"><div id="ed_route_affinity"></div></div>
 ${modelSwitchRow('ed_route_failover', '故障切换', '来源失败后尝试下一个可用来源')}
 ${purpose === 'batch' ? modelSwitchRow('ed_route_vision', '最低识图思考', '使用目录已确认支持的最低档位') : ''}
-<details class="adv-details"><summary>等待与限流</summary><div class="form-2col adv-body"><label>被限流时</label><div id="ed_route_rate"></div><label for="ed_route_timeout" title="有后备来源时，流式等首段内容，非流式等完整响应。">切换等待</label><div class="fields"><input class="input input--short" id="ed_route_timeout" type="number" min="1" max="300" step="1"
+<details class="adv-details"><summary>等待与限流</summary><div class="form-2col adv-body"><label>被限流时</label><div id="ed_route_rate"></div><label for="ed_route_timeout" title="聊天等推理入口有可用后备来源时，流式等首段内容，非流式等完整响应。独立 OCR、向量和重排使用各自的时限。">切换等待</label><div class="fields"><input class="input input--short" id="ed_route_timeout" type="number" min="1" max="300" step="1"
 value="${eh(options.first_byte_timeout_sec || '')}" placeholder="默认"> <span class="text-xs text-muted">秒</span></div></div></details></div>`;
 if (purpose === 'ordered') {
 $('ed_route_distribution').appendChild(makeSegPicker({

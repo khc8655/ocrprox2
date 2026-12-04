@@ -452,7 +452,7 @@
               "affinity": "optional enum (auto, off, session, turn; omitted = strategy default)",
               "disable_failover": "optional boolean (default false)",
               "rate_limit_policy": "optional enum (keep, last; omitted = keep)",
-              "first_byte_timeout_sec": "optional integer (1..300; omitted = inherit; inference fallback wait when another candidate is available)",
+              "first_byte_timeout_sec": "optional integer (1..300; omitted = inherit; inference fallback wait when another candidate is available; fixed OCR, embedding and rerank endpoints use their own per-attempt deadlines)",
               "minimum_vision_effort": "optional boolean (default false)"
             },
             "active_key": "string",
