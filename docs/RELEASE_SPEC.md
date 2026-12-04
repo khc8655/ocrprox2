@@ -23,17 +23,15 @@
 
 ```bash
 VERSION=$(jq -r .version version.json)
+SEMVER=$(jq -r .semver version.json)
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "dev")
-LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}"
+LDFLAGS="-s -w -X main.version=${VERSION} -X main.AppVersion=${SEMVER} -X main.commit=${COMMIT}"
 
 # 1. Linux AMD64 (主流 x86_64 NAT VM / 标准云主机)
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/llmproxy-linux-amd64 ./cmd/llmproxy
 
 # 2. Linux ARM64 (Oracle ARM / 树莓派 / ARM NAT 小鸡)
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/llmproxy-linux-arm64 ./cmd/llmproxy
-
-# 3. macOS ARM64 (本地开发与调试)
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/llmproxy-darwin-arm64 ./cmd/llmproxy
 ```
 
 ### 制品基线指标（硬门禁）
@@ -106,6 +104,6 @@ git add -A && git commit -m "release: vYYYYMMDD-NN <简明摘要>" && git tag vY
 
 ### Step 5：Tag 推送与跨平台编译发版（Tag Push & Go Release）
 Tag 已在 Step 4 的同一条命令里打好并推送（必须与 `version.json` 的 `version` 一致）。推送后：
-- **GitHub Actions 自动化流水线**：推送到 Tag 后，`.github/workflows/ci-release.yml` 触发流水线，在纯净容器中自动交叉编译 `linux-amd64`、`linux-arm64`、`darwin-arm64` 静态二进制，计算 `SHA256SUMS`，并自动发布 GitHub Release 制品。
-- **核对产物**：CI 变绿后下载 Release，`shasum -a 256 -c SHA256SUMS`，运行二进制看 `--version` 与提交号。
+- **GitHub Actions 自动化流水线**：推送到 Tag 后，`.github/workflows/ci-release.yml` 构建 Linux amd64 和 arm64 静态二进制，发布前校验两份文件的 SHA256，并在 Linux 构建机运行 amd64 产物的 `--version`，核对版本和提交号。
+- **核对产物**：CI 变绿后下载 Release，用 `shasum -a 256 -c SHA256SUMS` 核对已发布的文件。需要在节点上验证时，在对应架构的 Linux 环境运行 `--version`。macOS 本机调试使用 [本机测试环境](TESTING_SPEC.md#本机环境界面与端到端手测) 的原生构建。
 - **容器镜像发布（`docker-release` job）**：`build-release` 完成后，按 `linux/amd64` 与 `linux/arm64` 分别构建推送 `ghcr.io/khc8655/ocrprox2`，再用 `docker buildx imagetools create` 组装多架构 manifest（`main` → `latest`，`v*` Tag → 版本号）。Gatekeeper 的 G1~G6 通过是前置条件（`needs: build-release` → `needs: verify-gates`）。

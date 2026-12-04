@@ -60,17 +60,34 @@ jobs:
       - name: Cross-compile Release Binaries
         run: npm run build:release
 
+      - name: Verify Linux Release Binaries
+        working-directory: dist
+        run: |
+          sha256sum --strict -c SHA256SUMS
+          version=$(node -p "require('../version.json').version")
+          semver=$(node -p "require('../version.json').semver")
+          commit=$(git rev-parse --short HEAD)
+          actual=$(./llmproxy-linux-amd64 --version)
+          printf '%s\n' "$actual"
+          test "$actual" = "llmproxy ${version} (semver ${semver}, commit ${commit})"
+
       - name: Upload Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: llmproxy2-release-binaries
-          path: dist/*
+          path: |
+            dist/llmproxy-linux-amd64
+            dist/llmproxy-linux-arm64
+            dist/SHA256SUMS
 
       - name: Publish GitHub Release (v* Tags Only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: |
+            dist/llmproxy-linux-amd64
+            dist/llmproxy-linux-arm64
+            dist/SHA256SUMS
           name: Release ${{ github.ref_name }}
           generate_release_notes: true
         env:

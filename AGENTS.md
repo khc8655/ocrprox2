@@ -33,7 +33,7 @@
 3. **一条命令完成提交、打 tag、推送**，前一步失败后面就不执行：
    `git add -A && git commit -m "release: vX (semver) 摘要" && git tag vX && git push origin main && git push origin vX`
    打 tag 前确认 `git log -1` 是这次的 `release:` 提交（曾经出过 tag 打在上一版的事故）。
-4. 等 CI 的 tag 构建变绿，下载产物核对 `SHA256SUMS` 和 `--version`。
+4. 等 CI 的 tag 构建变绿，确认 Linux 构建机的 `--version` 检查通过，再下载 Linux amd64 / arm64 产物核对 `SHA256SUMS`。
 
 线上中枢的实机冒烟（T4）只在改了 `edgeone-hub/` 且用户要求时做。
 

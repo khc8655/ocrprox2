@@ -308,5 +308,5 @@ mkdir -p "$(pwd)/llmproxy-data" && docker run -d --name llmproxy-full --restart 
 
 本仓库已配置完善的 GitHub Actions 工作流（[`.github/workflows/ci-release.yml`](.github/workflows/ci-release.yml)）：
 - **每次 Push (`main`) 与 Pull Request**：自动触发 `verify-gates` 任务，运行 G1~G6 全量门禁（T1 契约守卫、EdgeOne Hub 单测、Go `-race` 并发竞争检测、T3 真实进程黑盒 E2E、敏感私钥与凭据扫描）；
-- **推送版本 Tag (`v*` 如 `v20261119-04`)**：自动交叉编译全架构 Linux (amd64 / arm64) 与 macOS (arm64) 静态二进制，生成 SHA256 校验清单，并通过 `softprops/action-gh-release@v2` 自动发布至 GitHub Releases；
+- **推送版本 Tag (`v*` 如 `v20261119-04`)**：构建和发布 Linux amd64 / arm64 静态二进制及 SHA256 校验清单；
 - **容器镜像发布（`docker-release` job）**：分 `linux/amd64` 与 `linux/arm64` 构建推送到 `ghcr.io/khc8655/ocrprox2`，再用 `docker/buildx imagetools` 组装多架构 manifest——`main` 分支推 `latest` 标签，`v*` Tag 推版本号标签。

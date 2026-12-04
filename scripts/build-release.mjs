@@ -99,7 +99,6 @@ const ldflags = `-s -w -X main.version=${version} -X main.AppVersion=${semver} -
 const targets = [
   { os: 'linux', arch: 'amd64', filename: 'llmproxy-linux-amd64' },
   { os: 'linux', arch: 'arm64', filename: 'llmproxy-linux-arm64' },
-  { os: 'darwin', arch: 'arm64', filename: 'llmproxy-darwin-arm64' },
 ];
 
 const checksums = [];
