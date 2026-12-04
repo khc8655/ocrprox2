@@ -15,6 +15,7 @@ import (
 
 	providerpkg "github.com/khc8655/llmproxy2/internal/provider"
 	"github.com/khc8655/llmproxy2/internal/types"
+	"github.com/khc8655/llmproxy2/internal/upstream"
 )
 
 const (
@@ -87,9 +88,7 @@ func resolveEffectiveModel(targetModel, currentModel string, prov *types.Provide
 	}
 
 	if rules != nil && rules.EnsureGooglePrefix {
-		if strings.HasPrefix(strings.ToLower(effective), "gemini-") {
-			effective = "google/" + effective
-		}
+		effective = upstream.VertexGeminiModel(effective)
 	}
 	return effective
 }

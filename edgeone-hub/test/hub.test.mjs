@@ -1365,6 +1365,33 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     assert.equal(seenUrls[0], 'https://api.openai.com/v1/models');
   });
 
+  test('Vertex model discovery uses the publisher catalog and Bearer credentials', async () => {
+    const reqBody = {
+      provider: 'vertex',
+      base_url: 'https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/endpoints/openapi',
+      api_key: '0123456789abcdef',
+    };
+    const response = await handleProbeModels(makeAdminReq('POST', '/api/admin/probe-models', reqBody), TEST_ENV, async (url, init) => {
+      assert.equal(url, 'https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100');
+      assert.equal(init.method, 'GET');
+      assert.equal(init.headers.authorization, 'Bearer 0123456789abcdef');
+      assert.equal(init.headers['x-goog-api-key'], undefined);
+      return Response.json({ publisherModels: [
+        { name: 'publishers/google/models/gemini-3.8-flash' },
+        { name: 'publishers/google/models/gemma-example' },
+        { name: 'publishers/google/models/gemini-3.8-flash' },
+      ] });
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, models: ['google/gemini-3.8-flash'] });
+
+    const template = { ...reqBody, base_url: reqBody.base_url.replace('test-project', '{project_id}') };
+    let requested = false;
+    const missingProject = await handleProbeModels(makeAdminReq('POST', '/api/admin/probe-models', template), TEST_ENV, () => { requested = true; });
+    assert.equal(missingProject.status, 400);
+    assert.equal(requested, false);
+  });
+
   test('F-02 & SEC-16: generated-presets.js emits flat v2 AdapterRules and node shell/usage inputs are sanitized', async () => {
     const vertexRules = PRESET_MAP.vertex?.adapter_rules;
     assert.ok(vertexRules, 'vertex preset must have adapter_rules');

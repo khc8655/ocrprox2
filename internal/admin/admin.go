@@ -1052,6 +1052,7 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	model = probeModelID(baseURL, model)
 	var targetURL string
 	var reqBodyBytes []byte
 
@@ -1122,11 +1123,6 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 	for hk, hv := range probeHeaders {
 		upReq.Header.Set(hk, hv)
 	}
-	if strings.EqualFold(providerName, "vertex") && probeHeaders["x-goog-api-key"] == "" && prov.AdapterRules == nil {
-		upReq.Header.Del("Authorization")
-		upReq.Header.Set("x-goog-api-key", apiKey)
-	}
-
 	client := s.outboundClient(20 * time.Second)
 
 	start := time.Now()
@@ -1320,6 +1316,7 @@ func (s *Server) handleTestAgentModel(w http.ResponseWriter, r *http.Request) {
 				targetModel = modelName
 			}
 			pBaseURL, probeHeaders, isAnthropic := resolveProbeTargetAndHeaders("", "", apiKey, prov)
+			targetModel = probeModelID(pBaseURL, targetModel)
 			var targetURL string
 			var testBody []byte
 			if isAnthropic {
@@ -1358,11 +1355,6 @@ func (s *Server) handleTestAgentModel(w http.ResponseWriter, r *http.Request) {
 			for hk, hv := range probeHeaders {
 				upReq.Header.Set(hk, hv)
 			}
-			if strings.EqualFold(cand.Provider, "vertex") && probeHeaders["x-goog-api-key"] == "" && prov.AdapterRules == nil {
-				upReq.Header.Del("Authorization")
-				upReq.Header.Set("x-goog-api-key", apiKey)
-			}
-
 			client := s.outboundClient(15 * time.Second)
 
 			start := time.Now()
@@ -1628,8 +1620,6 @@ func resolveProbeTargetAndHeaders(reqBaseURL, reqAPIType, rawKey string, prov *t
 		headers["anthropic-version"] = "2023-06-01"
 	} else if prov != nil && prov.AdapterRules != nil && strings.TrimSpace(prov.AdapterRules.AuthHeader) != "" {
 		headers[strings.TrimSpace(prov.AdapterRules.AuthHeader)] = prov.AdapterRules.AuthPrefix + rawKey
-	} else if strings.Contains(lowerURL, "aiplatform.googleapis.com") {
-		headers["x-goog-api-key"] = rawKey
 	} else {
 		headers["Authorization"] = "Bearer " + rawKey
 	}
@@ -1731,7 +1721,7 @@ func (s *Server) handleVerifyKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result = s.verifyCredential(r.Context(), upstream.JoinUpstream(baseURL, "models"), headers, req.APIKey, req.IncludeModels)
+	result = s.verifyCredential(r.Context(), baseURL, headers, req.APIKey, req.IncludeModels)
 	if selected {
 		result.LastTest = &types.KeyLastTest{
 			OK:        result.Valid,
@@ -1751,11 +1741,17 @@ func (s *Server) handleVerifyKey(w http.ResponseWriter, r *http.Request) {
 	writeResult(http.StatusOK)
 }
 
-func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers map[string]string, secret string, includeModels bool) verifyKeyResponse {
+func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers map[string]string, secret string, includeModels bool) verifyKeyResponse {
 	result := verifyKeyResponse{OK: true, Verdict: "unknown"}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
+	targetURL, vertex := modelListTarget(baseURL)
+	if vertex && strings.ContainsAny(baseURL, "{}") {
+		result.Status = http.StatusBadRequest
+		result.Error = "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"
+		return result
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		result.Status = http.StatusInternalServerError
@@ -1780,7 +1776,7 @@ func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		var list upstreamModelList
-		if readErr != nil || json.Unmarshal(body, &list) != nil || (list.Data == nil && list.Models == nil) {
+		if readErr != nil || json.Unmarshal(body, &list) != nil || !list.recognized(vertex) {
 			result.Reason = scheduler.ReasonBadResponse
 			result.Error = "upstream did not return a model list"
 			return result
@@ -1789,9 +1785,15 @@ func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers
 		if count == 0 {
 			count = len(list.Models)
 		}
+		var models []string
+		if vertex || includeModels {
+			models = list.ids(vertex)
+		}
+		if vertex {
+			count = len(models)
+		}
 		result.ModelsCount = &count
 		if includeModels {
-			models := list.ids()
 			for i, model := range models {
 				models[i] = strings.ReplaceAll(model, secret, "[REDACTED]")
 			}
@@ -1825,12 +1827,47 @@ func (s *Server) verifyCredential(ctx context.Context, targetURL string, headers
 }
 
 type upstreamModelList struct {
-	Data   []json.RawMessage `json:"data"`
-	Models []json.RawMessage `json:"models"`
+	Data            []json.RawMessage `json:"data"`
+	Models          []json.RawMessage `json:"models"`
+	PublisherModels []struct {
+		Name string `json:"name"`
+	} `json:"publisherModels"`
 }
 
-func (list upstreamModelList) ids() []string {
+func modelListTarget(baseURL string) (string, bool) {
+	if upstream.IsVertexOpenAI(baseURL) {
+		return "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100", true
+	}
+	return upstream.JoinUpstream(baseURL, "models"), false
+}
+
+func probeModelID(baseURL, model string) string {
+	if upstream.IsVertexOpenAI(baseURL) {
+		return upstream.VertexGeminiModel(model)
+	}
+	return model
+}
+
+func (list upstreamModelList) recognized(vertex bool) bool {
+	if vertex {
+		return list.PublisherModels != nil
+	}
+	return list.Data != nil || list.Models != nil
+}
+
+func (list upstreamModelList) ids(vertex bool) []string {
 	models := make([]string, 0, len(list.Data))
+	if vertex {
+		seen := make(map[string]bool)
+		for _, item := range list.PublisherModels {
+			id, ok := strings.CutPrefix(item.Name, "publishers/google/models/")
+			if ok && strings.HasPrefix(id, "gemini-") && !strings.Contains(id, "/") && !seen[id] {
+				models = append(models, upstream.VertexGeminiModel(id))
+				seen[id] = true
+			}
+		}
+		return models
+	}
 	for _, raw := range list.Data {
 		var item struct {
 			ID string `json:"id"`
@@ -1908,7 +1945,12 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetURL := upstream.JoinUpstream(resolvedBaseURL, "models")
+	targetURL, vertex := modelListTarget(resolvedBaseURL)
+	if vertex && strings.ContainsAny(resolvedBaseURL, "{}") {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"})
+		return
+	}
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -1939,7 +1981,7 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var list upstreamModelList
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&list); err != nil || (vertex && !list.recognized(vertex)) {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "failed to decode upstream json"})
 		return
@@ -1947,7 +1989,7 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":     true,
-		"models": list.ids(),
+		"models": list.ids(vertex),
 	})
 }
 

@@ -337,7 +337,7 @@
       },
       "response": {
         "ok": true,
-        "models": "array of strings (upstream GET /models ids; OpenAI {data:[{id}]} and Google {models:[{name}]} shapes both parse, the models/ prefix is stripped)"
+        "models": "array of strings (upstream GET /models ids; OpenAI {data:[{id}]} and Google {models:[{name}]} both parse; official Vertex OpenAI endpoints use Model Garden {publisherModels:[{name}]} and return google/gemini-* IDs)"
       },
       "errors": {
         "400": "invalid json / base_url required / (hub) api_key_required, cannot_probe_with_masked_key, unsafe_upstream_url",
@@ -376,7 +376,7 @@
         "last_test": "object (optional, stored key verification result including verdict)",
         "persisted": "boolean (optional, whether last_test was saved)"
       },
-      "semantics": "Validates credentials using authenticated GET /models without inference. A stored key selector uses the stored provider endpoint and persists the credential verdict for that key.",
+      "semantics": "Validates credentials using an authenticated model-list GET without inference. Official Vertex OpenAI endpoints use the Model Garden publisher catalog with an OAuth access token. A stored key selector uses the stored provider endpoint and persists the credential verdict for that key.",
       "$note": "中枢不做 Key 探测（2026-11-29）：hub 端实现已删除，仅 Full 节点保留。"
     },
     "test_key": {

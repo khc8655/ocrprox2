@@ -41,6 +41,27 @@ export function resolveModelsUrl(baseUrl) {
   return `${trimmed}${modelsPath}`;
 }
 
+export function isVertexOpenAI(baseUrl) {
+  let endpoint;
+  try {
+    endpoint = new URL(baseUrl);
+  } catch (_) {
+    return false;
+  }
+  const host = endpoint.hostname;
+  return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.port &&
+    (host === 'aiplatform.googleapis.com' || host.endsWith('-aiplatform.googleapis.com')) &&
+    /^\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+\/endpoints\/openapi\/?$/.test(endpoint.pathname);
+}
+
+export function vertexGeminiIds(publisherModels) {
+  const ids = publisherModels.flatMap((model) => {
+    const id = typeof model?.name === 'string' && /^publishers\/google\/models\/(gemini-[^/]+)$/.exec(model.name)?.[1];
+    return id ? [`google/${id}`] : [];
+  });
+  return [...new Set(ids)].sort();
+}
+
 /**
  * Scrubs sensitive tokens (passed API keys, Bearer tokens, sk- keys) from error strings.
  */

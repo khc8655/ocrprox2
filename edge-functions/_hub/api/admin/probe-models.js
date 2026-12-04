@@ -1,6 +1,6 @@
 import { checkAdminAuth, isMaskedSecret, resolveKvBinding, resolveEnv, loadConfig, findUnmaskedKey } from '../../lib/config.js';
 import { getPresetMap } from '../../lib/presets.js';
-import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl } from '../../lib/models.js';
+import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, isVertexOpenAI, vertexGeminiIds } from '../../lib/models.js';
 const isMaskedKey = isMaskedSecret;
 export async function handleProbeModels(request, env, fetchImplOrOpts) {
 const authErr = checkAdminAuth(request, env);
@@ -67,7 +67,16 @@ JSON.stringify({ ok: false, error: 'base_url_required' }),
 { status: 400, headers: { 'content-type': 'application/json' } }
 );
 }
-const targetUrl = resolveModelsUrl(baseUrl);
+const vertex = isVertexOpenAI(baseUrl);
+if (vertex && /[{}]/.test(baseUrl)) {
+return new Response(
+JSON.stringify({ ok: false, error: '请在 Vertex AI 接口地址中填入实际项目 ID 和区域' }),
+{ status: 400, headers: { 'content-type': 'application/json' } }
+);
+}
+const targetUrl = vertex
+? 'https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100'
+: resolveModelsUrl(baseUrl);
 if (!isSafePublicHttpUrl(targetUrl)) {
 return new Response(
 JSON.stringify({ ok: false, valid: false, error: 'unsafe_upstream_url' }),
@@ -84,7 +93,7 @@ const headers = {
 accept: 'application/json',
 authorization: authHeader,
 };
-if (provider === 'anthropic' || provider === 'claude' || apiType === 'anthropic-messages') {
+if (!vertex && (provider === 'anthropic' || provider === 'claude' || apiType === 'anthropic-messages')) {
 headers['x-api-key'] = cleanKey.replace(/^Bearer\s+/i, '');
 headers['anthropic-version'] = '2023-06-01';
 }
@@ -142,7 +151,13 @@ JSON.stringify({ ok: false, error: 'invalid_json_from_upstream' }),
 { status: 502, headers: { 'content-type': 'application/json' } }
 );
 }
-const models = extractModelIds(data);
+if (vertex && !Array.isArray(data?.publisherModels)) {
+return new Response(
+JSON.stringify({ ok: false, error: 'invalid_json_from_upstream' }),
+{ status: 502, headers: { 'content-type': 'application/json' } }
+);
+}
+const models = vertex ? vertexGeminiIds(data.publisherModels) : extractModelIds(data);
 return new Response(
 JSON.stringify({
 ok: true,

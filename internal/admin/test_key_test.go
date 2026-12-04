@@ -71,6 +71,71 @@ func postTestKey(t *testing.T, mux *http.ServeMux, body string) (*httptest.Respo
 	return rec, parsed
 }
 
+type probeTransport func(*http.Request) (*http.Response, error)
+
+func (f probeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAdminServer_GoogleAdaptersUseSeparateCatalogAndInferencePaths(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, listURL, listBody, wireModel string
+	}{
+		{"studio", "https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai/models", `{"data":[{"id":"gemini-3.8-flash"}]}`, "gemini-3.8-flash"},
+		{"vertex", "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/endpoints/openapi", "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100", `{"publisherModels":[{"name":"publishers/google/models/gemini-3.8-flash"},{"name":"publishers/google/models/gemma-example"},{"name":"publishers/google/models/gemini-3.8-flash"}]}`, "google/gemini-3.8-flash"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, _, mux, _ := newTestKeyServer(t, tc.base)
+			var methods []string
+			srv.SetHTTPClient(&http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
+				methods = append(methods, r.Method)
+				if r.Header.Get("Authorization") != "Bearer "+testKeySecret || r.Header.Get("x-goog-api-key") != "" {
+					t.Error("expected Bearer authentication")
+				}
+				rec := httptest.NewRecorder()
+				switch r.Method {
+				case http.MethodGet:
+					if r.URL.String() != tc.listURL {
+						t.Errorf("catalog URL = %s, want %s", r.URL, tc.listURL)
+					}
+					_, _ = rec.WriteString(tc.listBody)
+				case http.MethodPost:
+					var payload struct {
+						Model    string                     `json:"model"`
+						Messages []struct{ Content string } `json:"messages"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != tc.wireModel || len(payload.Messages) != 1 || payload.Messages[0].Content != "你好" {
+						t.Errorf("unexpected model probe payload: %+v (%v)", payload, err)
+					}
+					if r.URL.String() != tc.base+"/chat/completions" {
+						t.Errorf("unexpected inference URL: %s", r.URL)
+					}
+					_, _ = rec.WriteString(`{"choices":[{"message":{"content":"你好"}}]}`)
+				default:
+					t.Errorf("unexpected method: %s", r.Method)
+				}
+				return rec.Result(), nil
+			})})
+
+			for _, endpoint := range []string{"verify-key", "probe-models"} {
+				req := httptest.NewRequest(http.MethodPost, "/api/admin/"+endpoint, strings.NewReader(`{"provider":"mock-prov","key_id":"k1","include_models":true}`))
+				req.Header.Set("Authorization", "Bearer admin-pass")
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				var result verifyKeyResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || !result.OK || result.Models == nil || len(*result.Models) != 1 || (*result.Models)[0] != tc.wireModel {
+					t.Fatalf("%s returned %d %s", endpoint, rec.Code, rec.Body.String())
+				}
+				if endpoint == "verify-key" && (!result.Valid || !result.Persisted) {
+					t.Fatalf("credential check did not pass and persist: %+v", result)
+				}
+			}
+			_, result := postTestKey(t, mux, `{"provider":"mock-prov","key_id":"k1","model":"gemini-3.8-flash"}`)
+			if !result.Valid || result.ReplyText != "你好" || strings.Join(methods, ",") != "GET,GET,POST" {
+				t.Fatalf("model probe result = %+v, methods = %v", result, methods)
+			}
+		})
+	}
+}
+
 func TestAdminServer_VerifyKeyAndModelTestAreIndependent(t *testing.T) {
 	const rejectedKey = "0123456789abcdef"
 	const unknownKey = "abcdef0123456789"

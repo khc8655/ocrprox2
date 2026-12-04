@@ -3,11 +3,32 @@
 package upstream
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 )
 
 var apiVersionRegex = regexp.MustCompile(`/v\d+[^/]*/|/v\d+(\.[^/]+)?(/.*)?$`)
+
+var vertexProjectEndpoint = regexp.MustCompile(`^/v1(?:beta1)?/projects/[^/]+/locations/[^/]+/endpoints/openapi/?$`)
+
+// IsVertexOpenAI identifies Google's project-scoped Gemini chat endpoint.
+func IsVertexOpenAI(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return (host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com")) && vertexProjectEndpoint.MatchString(u.Path)
+}
+
+// VertexGeminiModel converts a Gemini ID to the publisher-qualified chat ID.
+func VertexGeminiModel(model string) string {
+	if strings.HasPrefix(strings.ToLower(model), "gemini-") {
+		return "google/" + model
+	}
+	return model
+}
 
 // JoinUpstream builds upstream URL, handling version paths and custom base URLs automatically.
 // Ported 1:1 from Gen 1 upstream.py.

@@ -165,7 +165,7 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	payload, _ := json.Marshal(map[string]any{
-		"model": model,
+		"model": probeModelID(baseURL, model),
 		"messages": []map[string]any{
 			{"role": "user", "content": testKeyUserContent},
 		},
