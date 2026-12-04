@@ -50,6 +50,7 @@
 `npm run check` = 构建 + T1 + 中枢单测 + `go vet` + `go test`（只测 `cmd/` 与 `internal/`，不碰 `scratch/`）。全量 race 和 T3 黑盒只在发版门禁里跑一次，不要重复跑。
 
 界面改动按 [UI 规范第 4 节](docs/UI_DESIGN_SPEC.md#4-落地与验收) 决定是否需要浏览器点验或截图。
+需要点验的 UI 流程交给 Luna 子代理在 Ego 浏览器里点击操作，由主代理核对实际保存结果。
 需要启动服务时，见[本机测试环境](docs/TESTING_SPEC.md#本机环境界面与端到端手测)。
 
 ## 4. 多 agent 协作
