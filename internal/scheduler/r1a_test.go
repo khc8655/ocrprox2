@@ -399,7 +399,8 @@ func TestScheduler_Dispatch_PerKeyRPMSkipsKey(t *testing.T) {
 		AgentModels: map[string]*types.AgentModelRoute{
 			"gpt-4o": {
 				Enabled:         true,
-				RoutingStrategy: "sticky_failover",
+				RoutingStrategy: "ordered",
+				RoutingOptions:  &types.RouteOptions{Affinity: "off"},
 				Candidates: []*types.RouteCandidate{
 					{Provider: "p1", KeyLabel: "k1", Enabled: true},
 					{Provider: "p1", KeyLabel: "k2", Enabled: true},

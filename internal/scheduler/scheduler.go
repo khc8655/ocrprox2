@@ -324,7 +324,6 @@ func (s *Scheduler) orderCandidates(
 	ident SessionIdentity,
 	claimOpening bool,
 ) CandidateOrder {
-	sessionKey := ident.Key
 	var candidates []*CandidateKey
 
 	for _, cand := range route.Candidates {
@@ -388,6 +387,9 @@ func (s *Scheduler) orderCandidates(
 		return CandidateOrder{List: candidates}
 	}
 
+	if mode := routeAffinity(route, strategy); hashesSession(strategy, mode, ident) {
+		return s.orderStickySession(candidates, route, reqModel, mode, ident, claimOpening)
+	}
 	if usesRouteOrder(route, strategy) && strategy != "manual" {
 		return CandidateOrder{List: s.orderRouteCandidates(candidates, route, strategy, reqModel, ident)}
 	}
@@ -419,42 +421,14 @@ func (s *Scheduler) orderCandidates(
 	case "sticky_failover":
 		fallthrough
 	default:
-		// 1. Per-session sticky affinity takes highest precedence so concurrent sessions never stomp each other.
-		//    A subagent shares its lead's session key; GetWithLead starts it where the lead already
-		//    warms the cache, and its own binding is written back under its agent id alone.
-		bound := false
-		if sessionKey != "" && s.sessionSticky != nil {
-			if boundTag, ok := s.sessionSticky.GetWithLead(reqModel, sessionKey, ident.AgentID); ok {
-				bound = true
-				if reordered, moved := moveCandidateFirst(candidates, boundTag); moved {
-					return CandidateOrder{List: reordered}
-				}
-			}
-		}
-
-		// 2. Explicit route.ActiveKey is an operator pin and outranks everything
-		//    learned, including a session binding that landed elsewhere.
 		if route.ActiveKey != "" {
 			if reordered, moved := moveCandidateFirst(candidates, route.ActiveKey); moved {
 				return CandidateOrder{List: reordered}
 			}
 		}
 
-		// 3. A new conversation that shares its cacheable prefix with one already
-		//    being served starts on the same key: the prefix is already warm there,
-		//    so the second agent reads it instead of paying to write it again. Room is
-		//    settled below, where the decision is also made atomic; returning here
-		//    would let a whole burst read the same free slot.
-		if !bound && ident.PrefixKey != "" && s.sessionSticky != nil {
-			if tag := s.sessionSticky.GetPrefix(reqModel, ident.PrefixKey); tag != "" {
-				if reordered, moved := moveCandidateFirst(candidates, tag); moved {
-					candidates = reordered
-				}
-			}
-		}
-
-		// 4. Model-level fallback for requests without any session identity.
-		if !bound && sessionKey == "" && s.sessionSticky != nil {
+		// A sessionless request can reuse the model's last successful source.
+		if ident.Key == "" && s.sessionSticky != nil {
 			if preferred := s.sessionSticky.GetModelFallback(reqModel); preferred != "" {
 				if reordered, moved := moveCandidateFirst(candidates, preferred); moved {
 					candidates = reordered
@@ -462,11 +436,11 @@ func (s *Scheduler) orderCandidates(
 			}
 		}
 
-		// 5. Overflow: only when the leading key has reached its soft concurrency
+		// Only when the leading key has reached its soft concurrency
 		//    cap (or is cooling / over RPM) does traffic move to a sibling. An
 		//    uncapped key has room by definition, so it keeps the traffic and its
 		//    cache instead of scattering it.
-		if !bound && !s.candidateHasRoom(candidates[0]) {
+		if !s.candidateHasRoom(candidates[0]) {
 			primaryProv := candidates[0].Provider.ID
 			for _, c := range candidates[1:] {
 				if c.Provider.ID == primaryProv && s.candidateHasRoom(c) {
@@ -478,27 +452,7 @@ func (s *Scheduler) orderCandidates(
 			}
 		}
 
-		// 6. Ordering alone cannot settle simultaneous arrivals — each sees the same
-		//    idle keys — so an unbound request occupies its key's lane while it is
-		//    still being ordered. Taking the slot here is what makes the cap exact
-		//    under a burst; the request hands the release back to the attempt loop.
-		if claimOpening && !bound && s.anyCandidateCapped(candidates) {
-			choices := make([]LaneChoice, 0, len(candidates))
-			for _, c := range candidates {
-				if !s.isCandidateHealthy(c) {
-					continue
-				}
-				choices = append(choices, LaneChoice{Tag: c.KeyTag, Cap: c.MaxConc})
-			}
-			if tag, release, ok := s.lanes.TryAcquire(choices); ok {
-				if reordered, moved := moveCandidateFirst(candidates, tag); moved {
-					candidates = reordered
-				}
-				return CandidateOrder{List: candidates, Claim: tag, ClaimRelease: release}
-			}
-		}
-
-		return CandidateOrder{List: candidates}
+		return s.claimStickyOpening(candidates, claimOpening)
 	}
 }
 
@@ -1863,6 +1817,10 @@ func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, rout
 	if mode == "off" {
 		return
 	}
+	if hashesSession(strategy, mode, ident) {
+		s.sessionSticky.Set(routeAffinityKey(reqModel, mode), ident.Key, ident.AgentID, routeCandidateID(cand))
+		return
+	}
 	if usesRouteOrder(route, strategy) && strategy != "manual" {
 		model := routeAffinityKey(reqModel, mode)
 		if ident.Key != "" {
@@ -1876,20 +1834,6 @@ func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, rout
 	if strategy != "sticky_failover" {
 		return
 	}
-	// A lead request also teaches the prefix binding: the next conversation on the
-	// same project starts on this key and reads the prefix already cached here. A
-	// subagent is skipped — it inherits the lead's key, so it adds no information
-	// and would only move the shared binding onto whichever key it failed over to.
-	if ident.PrefixKey != "" && ident.AgentID == "" {
-		s.sessionSticky.SetPrefix(reqModel, ident.PrefixKey, cand.KeyTag)
-	}
-	if ident.Key != "" {
-		// A subagent's answer binds the subagent slot only. Writing the lead's
-		// slot here is what moved a lead conversation to whichever account a
-		// subagent happened to reach, throwing away the cache it had built.
-		s.sessionSticky.Set(reqModel, ident.Key, ident.AgentID, cand.KeyTag)
-		return
-	}
 	s.sessionSticky.SetModelFallback(reqModel, cand.KeyTag)
 }
 
@@ -1901,7 +1845,7 @@ func (s *Scheduler) forgetStreamAffinity(model string, ident SessionIdentity, ro
 		return
 	}
 	tag := cand.KeyTag
-	if usesRouteOrder(route, strategy) && strategy != "manual" {
+	if hashesSession(strategy, mode, ident) || (usesRouteOrder(route, strategy) && strategy != "manual") {
 		model, tag = routeAffinityKey(model, mode), routeCandidateID(cand)
 	}
 	if ident.Key != "" {

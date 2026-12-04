@@ -169,6 +169,8 @@ func TestScheduler_SameProvider_Key1_429_Failover_Key2(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
 
+	req.Header.Set("X-Session-Id", "fixture-0") // Fixture hashes to k1.
+
 	err := sched.Dispatch(context.Background(), "/v1/chat/completions", []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`), "gpt-4o", false, rec, req)
 	if err != nil {
 		t.Fatalf("Dispatch error: %v", err)

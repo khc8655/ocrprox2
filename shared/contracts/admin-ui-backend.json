@@ -447,9 +447,9 @@
         },
         "agent_models": {
           "<model>": {
-            "routing_strategy": "string (ordered, round_robin, batch, or existing strategies)",
+            "routing_strategy": "string (sticky_failover, ordered, round_robin, batch, or other existing strategies)",
             "routing_options": {
-              "affinity": "optional enum (auto, off, session, turn; omitted = strategy default)",
+              "affinity": "optional enum (auto, off, session, turn; omitted = strategy default; sticky_failover hashes identified sessions to a stable opening source)",
               "disable_failover": "optional boolean (default false)",
               "rate_limit_policy": "optional enum (keep, last; omitted = keep)",
               "first_byte_timeout_sec": "optional integer (1..300; omitted = inherit; inference fallback wait when another candidate is available; fixed OCR, embedding and rerank endpoints use their own per-attempt deadlines)",

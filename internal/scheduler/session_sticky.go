@@ -360,8 +360,8 @@ func ExtractCachePrefix(reqBody []byte) string {
 
 // ExtractSessionKey derives a stable conversation/session key for sticky routing:
 //  1. Explicit session headers (X-Session-Id, Session-Id, Conversation-Id, etc.)
-//  2. Explicit JSON payload identifiers (prompt_cache_key, conversation, metadata.session_id/user_id, user)
-//  3. Structural prompt prefix fingerprint (system/instructions + tools + initial turn anchor)
+//  2. Explicit JSON session identifiers (prompt_cache_key, conversation, metadata)
+//  3. Structural fingerprint (system/instructions + tools + initial turn anchor)
 func ExtractSessionKey(r *http.Request, reqBody []byte) string {
 	if r != nil {
 		for _, h := range sessionHeaders {
@@ -403,15 +403,11 @@ func ExtractSessionKey(r *http.Request, reqBody []byte) string {
 			if s := strings.TrimSpace(meta.SessionID); s != "" && len(s) <= 256 {
 				return "meta:" + s
 			}
-			if s := strings.TrimSpace(meta.UserID); s != "" && len(s) <= 256 {
+			if s := metadataUserSession(meta.UserID); s != "" {
 				return "meta:" + s
 			}
 		}
 	}
-	if s := unmarshalJSONString(fields["user"]); s != "" && len(s) <= 256 {
-		return "usr:" + s
-	}
-
 	// Tier 3: structural prompt prefix fingerprint (zero full-body AST allocation)
 	h := sha256.New()
 	hasSignal := false
@@ -424,24 +420,10 @@ func ExtractSessionKey(r *http.Request, reqBody []byte) string {
 	}
 
 	if msgsRaw := fields["messages"]; len(msgsRaw) > 0 && msgsRaw[0] == '[' {
-		items := extractFirstArrayItems(msgsRaw, 2)
-		if len(items) > 0 {
-			writeHashedSection(h, "m0", items[0])
-			hasSignal = true
-			if len(items) > 1 && isSystemOrDevMessage(items[0]) {
-				writeHashedSection(h, "m1", items[1])
-			}
-		}
+		hasSignal = writeInitialTurn(h, "messages", msgsRaw) || hasSignal
 	} else if inputRaw := fields["input"]; len(inputRaw) > 0 && !bytes.Equal(inputRaw, []byte("null")) {
 		if inputRaw[0] == '[' {
-			items := extractFirstArrayItems(inputRaw, 2)
-			if len(items) > 0 {
-				writeHashedSection(h, "i0", items[0])
-				hasSignal = true
-				if len(items) > 1 && isSystemOrDevMessage(items[0]) {
-					writeHashedSection(h, "i1", items[1])
-				}
-			}
+			hasSignal = writeInitialTurn(h, "input", inputRaw) || hasSignal
 		} else {
 			writeHashedSection(h, "input", inputRaw)
 			hasSignal = true
@@ -453,6 +435,56 @@ func ExtractSessionKey(r *http.Request, reqBody []byte) string {
 	}
 	sum := h.Sum(nil)
 	return "pfx:" + hex.EncodeToString(sum[:12])
+}
+
+// Claude clients can embed a session in a legacy metadata user string or in
+// a JSON-encoded identity. An ordinary account ID does not identify a session.
+func metadataUserSession(value string) string {
+	value = strings.TrimSpace(value)
+	var session string
+	if strings.HasPrefix(value, "{") {
+		var identity struct {
+			SessionID string `json:"session_id"`
+		}
+		if json.Unmarshal([]byte(value), &identity) == nil {
+			session = strings.TrimSpace(identity.SessionID)
+		}
+	} else if strings.HasPrefix(value, "user_") {
+		if i := strings.LastIndex(value, "_session_"); i >= 0 {
+			session = strings.TrimSpace(value[i+len("_session_"):])
+		}
+	}
+	if len(session) > 256 {
+		return ""
+	}
+	return session
+}
+
+// Include the first conversation item even when several instruction messages
+// precede it. Hash at most one shared instruction and one conversation item.
+func writeInitialTurn(h interface{ Write([]byte) (int, error) }, label string, items []byte) bool {
+	hasInstruction := false
+	for i := skipWS(items, 1); i < len(items) && items[i] != ']'; i = skipWS(items, i) {
+		if items[i] == ',' {
+			i++
+			continue
+		}
+		end := skipJSONValue(items, i)
+		if end <= i {
+			break
+		}
+		item := items[i:end]
+		if !isSystemOrDevMessage(item) {
+			writeHashedSection(h, label, item)
+			return true
+		}
+		if !hasInstruction {
+			writeHashedSection(h, label+"-instruction", item)
+			hasInstruction = true
+		}
+		i = end
+	}
+	return hasInstruction
 }
 
 func unmarshalJSONString(raw []byte) string {

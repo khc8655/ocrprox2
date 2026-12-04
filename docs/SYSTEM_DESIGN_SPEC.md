@@ -202,7 +202,7 @@ internal/
     gemini.go                      Gemini 2.5/3.x Thinking 矩阵、<thought> 流式拆分、{id}:::{sig} 签名保持、Schema 递归清洗
   scheduler/                       [1:1 移植自 1代 scheduler.py + 吸收 Magpie forbiddenAlike 与多路会话粘性思想]
     scheduler.go                   客户端取消与分阶段超时、sticky_failover / round_robin / manual（含全局策略继承）、单 Key 信号量与滑动窗口 RPM
-    session_sticky.go              三级会话键（请求头 / prompt_cache_key / metadata → 结构化前缀哈希）+ 可缓存前缀键（system/instructions/tools 单独哈希，同项目多个 Agent 共用一把 Key）的多路粘性缓存（15m 滑动 TTL + LRU）；子代理按 Agent-Id 维度与主会话隔离（新子代理继承主会话所在 Key，回写只动自身槽位）；摊开只在 Key 达到 max_concurrency 上限后发生（未设上限的 Key 永不因负载分流），新会话在排序阶段用 LaneTracker.TryAcquire 原子占位，保证并发突发不会超配
+    session_sticky.go              会话标识与可缓存前缀识别、有界粘性缓存、子代理绑定隔离
     lanes.go                       单 Key 信号量：Busy 计数即准入依据（waiting 仅供观测，避免同一请求被计两次）；TryAcquire 一次加锁完成"挑第一个有余量的 Key 并占位"，全满时取最闲的一把
     cooldown.go                    三级冷却 (模型级 / Key级 24h / 410 Gone) + key_bans.json + forbiddenAlike 双Key同错免误封
     peek.go                        流式首包 _peek_until_payload (拦截 200 流内错误与空流)

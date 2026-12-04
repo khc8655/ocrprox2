@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -80,8 +81,6 @@ func effectiveStrategy(route *types.AgentModelRoute, fallback string) string {
 	return "sticky_failover"
 }
 
-// A legacy sticky route with automatic affinity retains its existing key and
-// cache-prefix selection. New strategies compose their ordering with affinity.
 func routeAffinity(route *types.AgentModelRoute, strategy string) string {
 	if mode := route.Options().Affinity; mode != "" {
 		return mode
@@ -102,15 +101,13 @@ func usesRouteOrder(route *types.AgentModelRoute, strategy string) bool {
 }
 
 func routeIdentity(r *http.Request, body []byte, route *types.AgentModelRoute, strategy string) SessionIdentity {
-	switch routeAffinity(route, strategy) {
-	case "off":
+	mode := routeAffinity(route, strategy)
+	switch {
+	case mode == "off":
 		return SessionIdentity{}
-	case "turn":
-		id := ExtractSessionIdentity(r, body)
-		id.Key = turnIdentity(r, body, id.Key)
-		id.PrefixKey = ""
-		return id
-	case "session":
+	case mode == "turn":
+		return SessionIdentity{Key: turnIdentity(r, body, ExtractSessionKey(r, body)), AgentID: ExtractAgentID(r)}
+	case mode == "session" || strategy == "sticky_failover":
 		return SessionIdentity{Key: ExtractSessionKey(r, body), AgentID: ExtractAgentID(r)}
 	default:
 		return ExtractSessionIdentity(r, body)
@@ -160,6 +157,67 @@ func turnIdentity(r *http.Request, body []byte, session string) string {
 
 func routeAffinityKey(model, mode string) string {
 	return model + "\x00" + mode
+}
+
+func hashesSession(strategy, mode string, id SessionIdentity) bool {
+	return strategy == "sticky_failover" && mode != "off" && id.Key != ""
+}
+
+func (s *Scheduler) orderStickySession(candidates []*CandidateKey, route *types.AgentModelRoute, model, mode string, id SessionIdentity, claimOpening bool) CandidateOrder {
+	scope := routeAffinityKey(model, mode)
+	if route.ActiveKey != "" {
+		if pinned, moved := moveCandidateFirst(candidates, route.ActiveKey); moved {
+			return CandidateOrder{List: pinned}
+		}
+	}
+
+	// Rendezvous hashing keeps the first choice stable across restarts and
+	// candidate reordering. Only sessions assigned to a removed source move.
+	type rankedSource struct {
+		candidate *CandidateKey
+		id        string
+		score     uint64
+	}
+	ranked := make([]rankedSource, 0, len(candidates))
+	seed := scope + "\x00" + id.Key + "\x00"
+	for _, candidate := range candidates {
+		tag := routeCandidateID(candidate)
+		sum := sha256.Sum256([]byte(seed + tag))
+		ranked = append(ranked, rankedSource{candidate, tag, binary.BigEndian.Uint64(sum[:8])})
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].score == ranked[j].score {
+			return ranked[i].id < ranked[j].id
+		}
+		return ranked[i].score > ranked[j].score
+	})
+	for i := range ranked {
+		candidates[i] = ranked[i].candidate
+	}
+	if tag, ok := s.sessionSticky.GetWithLead(scope, id.Key, id.AgentID); ok {
+		if bound, moved := moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool { return routeCandidateID(c) == tag }); moved {
+			return CandidateOrder{List: s.applyRateLimitOrder(bound, route, model)}
+		}
+	}
+	return s.claimStickyOpening(s.applyRateLimitOrder(candidates, route, model), claimOpening)
+}
+
+// Reserve a slot while choosing the first source so parallel new sessions do
+// not all observe the same available slot. Sticky caps remain soft.
+func (s *Scheduler) claimStickyOpening(candidates []*CandidateKey, claimOpening bool) CandidateOrder {
+	if claimOpening && s.anyCandidateCapped(candidates) {
+		choices := make([]LaneChoice, 0, len(candidates))
+		for _, candidate := range candidates {
+			if s.isCandidateHealthy(candidate) {
+				choices = append(choices, LaneChoice{Tag: candidate.laneTag(), Cap: candidate.MaxConc})
+			}
+		}
+		if tag, release, ok := s.lanes.TryAcquire(choices); ok {
+			candidates, _ = moveCandidateFirst(candidates, tag)
+			return CandidateOrder{List: candidates, Claim: tag, ClaimRelease: release}
+		}
+	}
+	return CandidateOrder{List: candidates}
 }
 
 func (s *Scheduler) orderRouteCandidates(candidates []*CandidateKey, route *types.AgentModelRoute, strategy, model string, id SessionIdentity) []*CandidateKey {

@@ -643,13 +643,13 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 | 字段 | 行为 |
 | --- | --- |
-| `affinity` | 会话策略默认自动复用会话和可缓存前缀，高并发默认逐请求调度。可选 `auto`、`off`、`session`、`turn`。一轮之内按消息历史或 `X-Turn-Id` 识别。空闲会话绑定按节点缓存过期 |
+| `affinity` | 可选 `auto`、`off`、`session`、`turn`。会话策略默认开启，高并发默认逐请求调度。按会话哈希的策略对相同会话和来源配置计算稳定的首选来源。其他策略的 `auto` 可复用会话和可缓存前缀。一轮之内按消息历史或 `X-Turn-Id` 识别 |
 | `disable_failover` | 默认开启故障切换。设为 `true` 时只尝试第一个符合冷却、并发和限流条件的上游 |
 | `rate_limit_policy` | `keep` 保持次序，`last` 把返回真实限流的来源向后排。默认保持次序 |
 | `first_byte_timeout_sec` | 推理入口有可用后备来源时的切换等待。流式等首段有效内容，非流式等完整响应。省略使用入口默认值。独立 OCR、向量和重排入口始终使用各通道自己的单次请求时限 |
 | `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考清理调用者的思考参数，包括 `enable_thinking` 与 `chat_template_kwargs.enable_thinking`。适配规则显式写入的 `enable_thinking: false` 优先生效。支持 `none` 的高并发来源也可明确禁用，其它来源取决于厂商默认行为 |
 
-`routing_strategy` 支持 `ordered`（按显式来源顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。
+`routing_strategy` 支持 `sticky_failover`（按会话哈希选首个来源）、`ordered`（按显式来源顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。按会话哈希时，运维设置的 `active_key` 优先。无会话标识时按来源顺序或模型的最近成功来源处理。运行中的会话可复用上次成功的来源，绑定过期或节点重启后按哈希重新选择。普通用户 ID 只标识用户，会话从显式会话 ID 或初始消息识别。
 
 一次请求最多尝试每个 Key 与上游模型组合一次。尝试超时进入该 Key 的短暂冷却，同供应商的其它 Key 仍可尝试。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。仅触及本机配置的 RPM 预算时沿用本机拒绝状态。
 

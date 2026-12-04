@@ -1064,7 +1064,8 @@
     }
     if (routePurpose(strategy) === 'ordered') {
       note.textContent = strategy === 'fast' ? '优先近期响应较快的来源，未测来源先采样'
-        : draft.candidates.length === 1 ? '顺序以供应商的 Key 池为准' : '拖动调整顺序';
+        : strategy === 'sticky_failover' ? '开启粘性时按会话分配。无会话标识时使用配置顺序或最近成功的来源。'
+          : draft.candidates.length === 1 ? '顺序以供应商的 Key 池为准' : '拖动调整顺序';
       return;
     }
     const total = enabled.reduce((sum, candidate) => sum + (Number(candidate.max_concurrency) || 0), 0);
@@ -1128,8 +1129,13 @@
     </div>`;
     if (purpose === 'ordered') {
       $('ed_route_distribution').appendChild(makeSegPicker({
-        presets: [{ value: 'ordered', label: '顺序' }, { value: 'round_robin', label: '轮流' }, { value: 'fast', label: '速度优先' }],
-        value: strategy === 'sticky_failover' ? 'ordered' : strategy, custom: false,
+        presets: [
+          { value: 'sticky_failover', label: '按会话' },
+          { value: 'ordered', label: '顺序' },
+          { value: 'round_robin', label: '轮流' },
+          { value: 'fast', label: '速度优先' },
+        ],
+        value: strategy, custom: false,
         onChange: (value) => setEditRouteStrategy(value),
       }).el);
     }
@@ -1186,6 +1192,7 @@
     const cands = draft.candidates;
     const strategy = routeStrategy(draft);
     const ordered = cands.length > 1 && Boolean(routePurpose(strategy));
+    const sequential = strategy === 'ordered';
     const concurrent = cands.length > 1 && routePurpose(strategy) === 'batch';
     const showConcurrency = concurrent || cands.length < 2;
     const full = !isHubMode();
@@ -1202,7 +1209,7 @@
       return;
     }
     body.innerHTML = cands.map((candidate, i) => {
-      const sortCell = ordered ? `<td class="route-order"><span aria-hidden="true">⋮⋮</span> ${strategy === 'ordered' || strategy === 'sticky_failover' ? i ? `备用 ${i}` : '首选' : i + 1}</td>` : '';
+      const sortCell = ordered ? `<td class="route-order"><span aria-hidden="true">⋮⋮</span> ${sequential ? i ? `备用 ${i}` : '首选' : i + 1}</td>` : '';
       const provider = state.config?.providers?.[candidate.provider];
       const key = provider?.api_keys?.find((entry) => entry?.label === candidate.key_label);
       const keyOrigin = full && provider && (key ? key.origin === 'vault' ? '中枢 Key' : '本地 Key'
@@ -1440,7 +1447,7 @@
     $('ed_route_strategies').querySelectorAll('button[data-strategy]').forEach((button) => {
       clk(button, () => {
         if (routeStrategy(draft) !== button.dataset.strategy &&
-            !(['round_robin', 'fast'].includes(routeStrategy(draft)) && button.dataset.strategy === 'ordered')) {
+            !(['sticky_failover', 'round_robin', 'fast'].includes(routeStrategy(draft)) && button.dataset.strategy === 'ordered')) {
           setEditRouteStrategy(button.dataset.strategy);
         }
       });

@@ -32,8 +32,8 @@ func TestExtractSessionKey_PrioritiesAndPrefixStability(t *testing.T) {
 
 	// 3. Claude Code metadata.user_id
 	metaBody := []byte(`{"model":"claude","metadata":{"user_id":"user_123_session_abc"},"messages":[{"role":"user","content":"hi"}]}`)
-	if got := ExtractSessionKey(nil, metaBody); got != "meta:user_123_session_abc" {
-		t.Fatalf("expected meta:user_123_session_abc, got %q", got)
+	if got := ExtractSessionKey(nil, metaBody); got != "meta:abc" {
+		t.Fatalf("expected meta:abc, got %q", got)
 	}
 
 	// 4. Multi-turn prefix fingerprint stays identical as conversation grows,
@@ -193,6 +193,7 @@ func TestScheduler_MultiSessionStickyIsolationAndConcurrentSpread(t *testing.T) 
 		defer wg.Done()
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		req.Header.Set("X-Session-Id", "fixture-0")
 		if err := sched.Dispatch(context.Background(), "/v1/chat/completions", payloadA, "gpt-4o", false, rec, req); err != nil {
 			t.Errorf("sess-A turn 1 failed: %v", err)
 		}
@@ -208,6 +209,7 @@ func TestScheduler_MultiSessionStickyIsolationAndConcurrentSpread(t *testing.T) 
 	// saturated, so B overflows to k2 instead of queueing behind A.
 	recB1 := httptest.NewRecorder()
 	reqB1 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	reqB1.Header.Set("X-Session-Id", "fixture-2")
 	if err := sched.Dispatch(context.Background(), "/v1/chat/completions", payloadB, "gpt-4o", false, recB1, reqB1); err != nil {
 		t.Fatalf("sess-B turn 1 failed: %v", err)
 	}
@@ -219,14 +221,16 @@ func TestScheduler_MultiSessionStickyIsolationAndConcurrentSpread(t *testing.T) 
 	// Now both k1 and k2 are idle!
 	// Turn 2 of Session A MUST still stick to k1; Turn 2 of Session B MUST still stick to k2!
 	for _, tc := range []struct {
-		name string
-		body []byte
+		name    string
+		session string
+		body    []byte
 	}{
-		{"sess-A", payloadA2},
-		{"sess-B", payloadB2},
+		{"sess-A", "fixture-0", payloadA2},
+		{"sess-B", "fixture-2", payloadB2},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		req.Header.Set("X-Session-Id", tc.session)
 		if err := sched.Dispatch(context.Background(), "/v1/chat/completions", tc.body, "gpt-4o", false, rec, req); err != nil {
 			t.Fatalf("%s turn 2 failed: %v", tc.name, err)
 		}
@@ -284,10 +288,10 @@ func TestScheduler_GlobalRoutingStrategyFallbackAndFailoverIsolation(t *testing.
 	}
 
 	// Failover in Session X must NOT clobber Session Y's sticky binding
-	sched.SessionSticky().Set("gpt-4o", "hdr:X", "", "p1:k1")
-	sched.SessionSticky().Set("gpt-4o", "hdr:Y", "", "p1:k1")
+	sched.SessionSticky().Set(routeAffinityKey("gpt-4o", "auto"), "hdr:X", "", "p1:k1\x00gpt-4o")
+	sched.SessionSticky().Set(routeAffinityKey("gpt-4o", "auto"), "hdr:Y", "", "p1:k1\x00gpt-4o")
 	// Simulate X failing over to k2
-	sched.updateStickyKey("gpt-4o", SessionIdentity{Key: "hdr:X"}, &types.AgentModelRoute{Enabled: true, RoutingStrategy: "sticky_failover"}, "", &CandidateKey{KeyTag: "p1:k2"})
+	sched.updateStickyKey("gpt-4o", SessionIdentity{Key: "hdr:X"}, &types.AgentModelRoute{Enabled: true, RoutingStrategy: "sticky_failover"}, "", &CandidateKey{KeyTag: "p1:k2", TargetModel: "gpt-4o"})
 
 	ordX := sched.OrderCandidatesForSession(route, cfg.Providers, "gpt-4o", "sticky_failover", "hdr:X")
 	ordY := sched.OrderCandidatesForSession(route, cfg.Providers, "gpt-4o", "sticky_failover", "hdr:Y")
@@ -411,10 +415,10 @@ func TestSessionSticky_SubagentFailoverIsolationViaScheduler(t *testing.T) {
 	route := cfg.AgentModels["gpt-4o"]
 	const sess = "meta:shared-conv"
 
-	sched.SessionSticky().Set("gpt-4o", sess, "", "p1:lead")
+	sched.SessionSticky().Set(routeAffinityKey("gpt-4o", "auto"), sess, "", "p1:lead\x00gpt-4o")
 
 	// The subagent's request fails over to the sibling key.
-	sched.updateStickyKey("gpt-4o", SessionIdentity{Key: sess, AgentID: "claude-code-1"}, route, "", &CandidateKey{KeyTag: "p1:sub"})
+	sched.updateStickyKey("gpt-4o", SessionIdentity{Key: sess, AgentID: "claude-code-1"}, route, "", &CandidateKey{KeyTag: "p1:sub", TargetModel: "gpt-4o"})
 
 	leadOrd := sched.orderCandidates(route, cfg.Providers, "gpt-4o", "sticky_failover", SessionIdentity{Key: sess}, false).List
 	if leadOrd[0].KeyTag != "p1:lead" {
@@ -538,7 +542,7 @@ func TestSessionSticky_BoundSessionStaysEvenWhenBusy(t *testing.T) {
 	}
 	sched := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
 	route := cfg.AgentModels["gpt-4o"]
-	sched.SessionSticky().Set("gpt-4o", "hdr:S", "", "p1:k1")
+	sched.SessionSticky().Set(routeAffinityKey("gpt-4o", "auto"), "hdr:S", "", "p1:k1\x00gpt-4o")
 
 	rel := sched.Lanes().Acquire("p1:k1", 0)
 	defer rel()
@@ -854,10 +858,14 @@ func prefixTaskBody(task string) []byte {
 // Agents of one project share their system prompt and tool catalog but work on
 // different tasks. They must all land on one key so the second agent reads the
 // prefix the first one cached instead of paying for it again.
-func TestSessionSticky_SharedPrefixConversationsShareOneKey(t *testing.T) {
+func TestOrderedRoutesReuseWarmSharedPrefix(t *testing.T) {
 	ts, snapshot := recordingUpstream(t)
 	cfg := prefixTestConfig(ts.URL, 0)
+	cfg.AgentModels["gpt-4o"].RoutingStrategy = "ordered"
 	sched := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
+
+	prefix := ExtractCachePrefix(prefixTaskBody("initial task"))
+	sched.SessionSticky().SetPrefix(routeAffinityKey("gpt-4o", "auto"), prefix, "p1:k2\x00gpt-4o")
 
 	for _, task := range []string{"fix auth.go", "refactor scheduler.go", "add tests", "write docs"} {
 		rec := httptest.NewRecorder()
@@ -868,48 +876,8 @@ func TestSessionSticky_SharedPrefixConversationsShareOneKey(t *testing.T) {
 	}
 
 	hits := snapshot()
-	if hits["k1"] != 4 || hits["k2"] != 0 || hits["k3"] != 0 {
+	if hits["k2"] != 4 || hits["k1"] != 0 || hits["k3"] != 0 {
 		t.Errorf("same-prefix conversations must share one key, got %v", hits)
-	}
-}
-
-// When that shared key reaches its cap the next conversation overflows to a
-// sibling, and the conversation after it follows the prefix to the new key: the
-// prefix is warm on both, so either is a cache hit.
-func TestSessionSticky_SharedPrefixOverflowsAtCap(t *testing.T) {
-	ts, snapshot := recordingUpstream(t)
-	cfg := prefixTestConfig(ts.URL, 1)
-	sched := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
-
-	dispatch := func(task string) {
-		t.Helper()
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-		if err := sched.Dispatch(context.Background(), "/v1/chat/completions", prefixTaskBody(task), "gpt-4o", false, rec, req); err != nil {
-			t.Fatalf("dispatch %q failed: %v", task, err)
-		}
-	}
-
-	dispatch("first task")
-	if hits := snapshot(); hits["k1"] != 1 {
-		t.Fatalf("first conversation should warm k1, got %v", hits)
-	}
-
-	// Occupy k1's only slot: the shared prefix can no longer be served there.
-	rel := sched.Lanes().Acquire("p1:k1", 1)
-	dispatch("second task")
-	rel()
-
-	hits := snapshot()
-	if hits["k1"] != 1 || hits["k2"] != 1 {
-		t.Errorf("saturated shared key must overflow to p1:k2, got %v", hits)
-	}
-
-	// The prefix is now warm on k2, so the next conversation follows it there.
-	dispatch("third task")
-	hits = snapshot()
-	if hits["k2"] != 2 || hits["k1"] != 1 || hits["k3"] != 0 {
-		t.Errorf("next same-prefix conversation should follow the warm key, got %v", hits)
 	}
 }
 
