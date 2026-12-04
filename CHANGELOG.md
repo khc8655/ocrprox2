@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v20261204-05] - 2026-12-04
 
 - 正式发布只提供 Linux amd64、arm64 二进制和 SHA256 校验清单。
 - Vertex AI 的模型拉取和凭据校验使用 Google Model Garden。Full 的模型测试使用 OAuth Bearer 鉴权，并补全 Gemini 模型的 `google/` 前缀。

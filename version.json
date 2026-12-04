@@ -1,12 +1,13 @@
 {
-  "version": "v20261204-04",
-  "semver": "3.6.9",
+  "version": "v20261204-05",
+  "semver": "3.6.10",
   "release_date": "2026-12-04",
   "commit": "release",
-  "title": "LLMProxy2 3.6.9 — 供应商拉取与弹框保存提示",
+  "title": "LLMProxy2 3.6.10 — Vertex Express 与服务账号适配",
   "changelog": [
-    "Full 从中枢拉取供应商成功后直接打开详情，可继续添加模型。失败时在拉取列表显示原因。",
-    "中枢托管供应商的 Key 删除即时保存到本机并显示结果。本地供应商删除 Key 后会提示保存。",
-    "修复浏览、重复选择或改回原值时的未保存误提示。Esc 优先关闭下拉菜单。"
+    "Vertex 预设默认使用 Express 地址，项目模式支持服务账号 JSON 并自动刷新令牌。",
+    "Vertex 原生 Gemini 支持普通和流式工具调用、思考等级及图片 OCR；兼容接口区分思考内容和正文。",
+    "Vertex 使用仍可用的 Gemini 3.8 Flash 校验 Express 凭据，项目模式通过 Model Garden 获取模型候选。",
+    "正式发布只提供 Linux amd64、arm64 二进制和 SHA256 校验清单。"
   ]
 }
