@@ -250,6 +250,13 @@
           closeDialogById(requestError.id);
           return;
         }
+        for (const id of ['addProviderDialog', 'providerDialog']) {
+          const dialog = $(id);
+          if (dialog && !dialog.hidden) {
+            closeDialogById(id);
+            return;
+          }
+        }
         let closedSomething = false;
         // 「新增」编辑器（列表顶部的空白 .editor）：Esc 直接丢弃 —— 必须重绘它
         // 所属的列表，否则空白的 create 编辑器还留在 DOM 里（state 标志清了
@@ -909,26 +916,20 @@
     toggle('newProvForm', !vaultMode);
     toggle('addProviderModes', !vaultMode);
     const submit = $('btnConfirmAddProvider');
-    if (submit) submit.textContent = vaultMode ? '拉取' : isHubMode() ? '添加' : '添加并校验';
+    if (submit) submit.hidden = vaultMode;
     if (vaultMode) {
       const curlWrap = $('curlPasteWrap');
       if (curlWrap && !curlWrap.hidden) toggle(curlWrap, false);
-      state.addProvVaultPick = '';
       renderVaultProviderPicks();
-    } else {
-      state.addProvVaultPick = '';
     }
   }
 
   // 「从中枢添加」供应商数据表（组件 4 · .data-table）：名称 / 预设·版本 / Key 数 /
-  // 状态（已添加 / 可添加）/ 操作（添加）。点「添加」整体拉取该供应商（与底部
-  // 「保存供应商」走同一条 vault 一次性拉取路径）；已添加的行按钮禁用。
+  // 状态 / 操作。点「拉取」保存该供应商到本机并打开详情。
   function renderVaultProviderPicks() {
     const box = $('newProvVaultPick');
     if (!box) return;
     box.innerHTML = '';
-    const hintEl = $('newProvVaultHint');
-    if (hintEl) hintEl.textContent = '';
     const localProviders = state.config?.providers || {};
     const manifestProvs = vaultManifestProviders();
     const entries = Object.entries(manifestProvs).filter(([pId]) => !localProviders[pId]);
@@ -964,33 +965,9 @@
         <td>${lineText(presetText)}</td>
         <td><span class="tabular text-xs text-muted">${keyCount}</span></td>
         <td><span class="pill pill--green">可添加</span></td>
-        <td><button class="btn btn--sm btn--primary" type="button" data-vault-add="${eh(pId)}">添加</button></td>
+        <td><button class="btn btn--sm btn--primary" type="button" data-vault-add="${eh(pId)}"${pullingVaultProvider ? ' disabled' : ''}>${pullingVaultProvider === pId ? '拉取中…' : '拉取'}</button></td>
       `;
-      clk(tr.querySelector('button[data-vault-add]'), async (ev) => {
-        const btn = ev.currentTarget;
-        // 拉取前重查一遍：列表重绘后按钮不会自动消失，数据是最新的。
-        if (state.config?.providers?.[pId]) return toast(`供应商 ${pId} 已存在`, 'warn');
-        btn.disabled = true;
-        btn.textContent = '拉取中…';
-        toast(`正在从中枢拉取供应商 ${pId}（规则与全部 Key）...`, 'info');
-        try {
-          const res = await window.HOST.fetchVaultCredentials(pId);
-          if (res && res.ok) {
-            state.activeEditorKey = `p_${pId}`;
-            state.creatingProvider = false;
-            await loadData();
-            toast(`已拉取中枢供应商 ${pId}`, 'ok');
-          } else {
-            toast(`从中枢拉取失败: ${scrubUiText(res?.error || '请求未成功')}`, 'err');
-            btn.disabled = false;
-            btn.textContent = '添加';
-          }
-        } catch (e) {
-          toast(`从中枢拉取异常: ${e.message}`, 'err');
-          btn.disabled = false;
-          btn.textContent = '添加';
-        }
-      });
+      clk(tr.querySelector('button[data-vault-add]'), () => pullVaultProvider(pId));
       tbody.appendChild(tr);
     }
     box.appendChild(tableWrap);

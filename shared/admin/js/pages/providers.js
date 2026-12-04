@@ -67,6 +67,8 @@
   let providerDialogBackup = null;
   let providerCloseConfirming = false;
   let addCloseConfirming = false;
+  let pullingVaultProvider = '';
+  let savingProviderKey = false;
 
   // 放弃修改：把打开时的快照还原回 state.config（保存失败后重开也用它兜底）。
   function restoreProviderDialogBackup() {
@@ -103,6 +105,7 @@
   function requestCloseProviderDialog() {
     const dlg = $('providerDialog');
     if (!dlg || dlg.hidden) return Promise.resolve(true);
+    if (savingProviderKey) return Promise.resolve(false);
     const pId = dlg.dataset.providerId || '';
     const finish = (discardChanges) => {
       if (discardChanges) restoreProviderDialogBackup();
@@ -212,6 +215,7 @@
   function requestCloseAddProviderDialog() {
     const dlg = $('addProviderDialog');
     if (!dlg || dlg.hidden) return Promise.resolve(true);
+    if (pullingVaultProvider) return Promise.resolve(false);
     const finish = () => {
       state.creatingProvider = false;
       closeDialog(dlg);
@@ -328,6 +332,7 @@
             </details>
           </div>
         </div>
+        <p class="col-full text-xs text-muted" id="providerKeySaveStatus" role="status"${isVaultProv ? '' : ' hidden'}>${isVaultProv ? '删除 Key 后即时保存到本机。' : ''}</p>
         ${isVaultProv ? `
         <div class="col-full">
           <div class="section-bar"><span class="form-label">从中枢添加 Key（本地缺失的标签）</span><div class="fields"><button class="btn btn--sm" id="btn_vault_add_keys_${pId}" type="button">从中枢添加</button></div></div>
@@ -351,9 +356,9 @@
     const footRight = $('providerDialogFootRight');
     if (footRight) {
       // 中枢托管供应商没有「保存」（中枢是权威），本地 Key 的增删改即时落盘。
-      const canAddModel = p.enabled !== false && (p.api_keys || []).some((key) => key?.enabled !== false && key);
-      const next = canAddModel ? `<button class="btn" type="button" id="btn_add_model_${pId}"${state.verifyingProvider === pId ? ' disabled' : ''}>添加模型</button>` : '';
-      footRight.innerHTML = next + `<button class="btn btn--ghost" id="btn_cancel_prov_${pId}" type="button">取消</button>${isVaultProv ? '' : `<button class="btn btn--primary" id="btn_save_prov_${pId}" type="button">保存</button>`}`;
+      footRight.innerHTML = `<button class="btn${isVaultProv ? ' btn--primary' : ''}" type="button" id="btn_add_model_${pId}" hidden>添加模型</button>`
+        + `<button class="btn btn--ghost" id="btn_cancel_prov_${pId}" type="button">${isVaultProv ? '完成' : '取消'}</button>`
+        + (isVaultProv ? '' : `<button class="btn btn--primary" id="btn_save_prov_${pId}" type="button">保存</button>`);
     }
 
     // 顶部「启用」开关：关掉 = enabled:false，重新打开删掉字段（与旧配置形状一致）。
@@ -384,6 +389,11 @@
     const dlg = $('providerDialog');
     if (!dlg || dlg.hidden || dlg.dataset.providerId !== pId) return;
     const keys = p.api_keys || [];
+    const addModel = $(`btn_add_model_${pId}`);
+    if (addModel) {
+      addModel.hidden = p.enabled === false || !keys.some((key) => key && key.enabled !== false && key.key);
+      addModel.disabled = state.verifyingProvider === pId;
+    }
     const okCount = keys.filter((k) => k?.enabled !== false && keyHealthFlag(k) === true).length;
     const headEl = $('pKeysSectionHead');
     if (headEl) {
@@ -410,6 +420,54 @@
       return;
     }
     buildProviderKeyTable(pId, p);
+  }
+
+  function showProviderKeySaveStatus(pId, message) {
+    const dlg = $('providerDialog');
+    if (dlg?.hidden || dlg?.dataset.providerId !== pId) return;
+    const status = $('providerKeySaveStatus');
+    status.textContent = message;
+    status.hidden = false;
+  }
+
+  async function removeProviderKey(pId, key, keyLabel, saveImmediately) {
+    if (savingProviderKey) return;
+    const current = state.config;
+    const provider = current?.providers?.[pId];
+    const keys = provider?.api_keys || [];
+    const keyRef = key.id || keyLabel;
+    const idx = keys.findIndex((entry) => entry && (entry.id || entry.label) === keyRef);
+    if (idx < 0) return toast('这把 Key 已不存在', 'warn');
+    const remaining = keys.filter((_, i) => i !== idx);
+    if (!saveImmediately) {
+      provider.api_keys = remaining;
+      renderProvidersList();
+      showProviderKeySaveStatus(pId, `已移除 Key「${keyLabel}」，点「保存」生效。`);
+      return;
+    }
+
+    const next = structuredClone(current);
+    next.providers[pId].api_keys = structuredClone(remaining);
+    const dialog = $('providerDialog');
+    savingProviderKey = true;
+    dialog.inert = true;
+    showProviderKeySaveStatus(pId, `正在保存 Key「${keyLabel}」的删除…`);
+    state.config = next;
+    try {
+      const message = `已从本机删除 Key「${keyLabel}」并保存`;
+      if (await persistConfig(message)) {
+        storeProviderDialogSnap();
+        showProviderKeySaveStatus(pId, message);
+      } else {
+        if (state.config === next) state.config = current;
+        storeProviderDialogSnap();
+        renderProvidersList();
+        showProviderKeySaveStatus(pId, `Key「${keyLabel}」删除未保存，请重试。`);
+      }
+    } finally {
+      dialog.inert = false;
+      savingProviderKey = false;
+    }
   }
 
   // Key 行（.krow）：启用开关 / 标签+掩码+被引用数（无权重框，v2.1 §1.8）/
@@ -512,7 +570,7 @@
         });
       }
       menuItems.push({
-        label: '删除此 Key',
+        label: isVaultProv ? '从本机删除' : '删除此 Key',
         cls: 'btn_del_k',
         danger: true,
         onClick: async () => {
@@ -525,19 +583,7 @@
             });
             if (!ok) return;
           }
-          const previousKeys = p.api_keys.slice();
-          p.api_keys.splice(idx, 1);
-          if (isVaultProv || (!isHubMode() && k.origin === 'vault')) {
-            // Vault 供应商没有「保存」：删除必须立即落盘。中枢副本不受影响。
-            const saved = await persistConfig(`本地已删除 Key [${keyLabel}]（中枢不受影响，可经「从中枢添加」或「重新拉取」恢复）`);
-            if (saved) storeProviderDialogSnap();
-            else if (state.config?.providers?.[pId] === p) {
-              p.api_keys = previousKeys;
-              refreshProviderDialogKeys(pId);
-            }
-          } else {
-            renderProvidersList();
-          }
+          await removeProviderKey(pId, k, keyLabel, isVaultProv);
         },
       });
       menuSlot.appendChild(buildMenu(menuItems, { label: `Key ${keyLabel} 的更多操作` }));
@@ -924,7 +970,8 @@
           pickBox.appendChild(retry);
           return;
         }
-        const localLabels = new Set((p.api_keys || []).map((k) => k.label || k.id).filter(Boolean));
+        const localKeys = state.config?.providers?.[pId]?.api_keys || [];
+        const localLabels = new Set(localKeys.map((k) => k.label || k.id).filter(Boolean));
         const missing = (Array.isArray(manifestProv.keys) ? manifestProv.keys : []).filter((lbl) => !localLabels.has(lbl));
         if (missing.length === 0) {
           emptyMsg('中枢清单中没有本地缺失的 Key 标签');
@@ -964,6 +1011,8 @@
             if (res && res.ok) {
               toast(`已补拉 ${pickedLabels.size} 个 Key 标签`, 'ok');
               await loadData();
+              storeProviderDialogSnap();
+              showProviderKeySaveStatus(pId, '所选 Key 已保存到本机。');
             } else {
               toast(`补拉失败: ${scrubUiText(res?.error || '请求未成功')}`, 'err');
             }
@@ -992,6 +1041,10 @@
           const res = await window.HOST.fetchVaultCredentials(pId);
           if (res && res.ok) {
             await loadData();
+            if ($('providerDialog').dataset.providerId === pId) {
+              buildProviderDialog(pId);
+              showProviderKeySaveStatus(pId, '供应商与 Key 已重新拉取并保存到本机。');
+            }
             // The refetch replaces the vault key list wholesale: flag routes whose
             // candidates now bind to missing key labels.
             const provs = state.config?.providers || {};
@@ -1878,9 +1931,8 @@
     if (!dlg || !body) return;
     body.innerHTML = `
       <div id="newProvVaultGroup" hidden>
-        <div class="section-bar"><span class="form-label">选择中枢托管供应商</span></div>
+        <div class="section-bar"><span class="form-label">选择中枢托管供应商</span><span class="text-xs text-muted" id="newProvVaultHint" role="status"></span></div>
         <div class="probe-pills-wrap" id="newProvVaultPick"></div>
-        <span class="text-xs text-muted" id="newProvVaultHint"></span>
       </div>
       <div class="form-2col dialog-fields" id="newProvForm">
         <label for="newProvName">名称</label><div><input class="input" id="newProvName" autocomplete="off" required></div>
@@ -1955,41 +2007,50 @@
     clk($('btnConfirmAddProvider'), () => { submitAddProvider(); });
   }
 
-  // 「添加并校验」：中枢托管走一次性拉取；自定义 / 预设走创建 → 落盘 →
-  // 打开详情弹框 → 逐把校验 →（可选）拉取上游模型列表。
-  async function submitAddProvider() {
-    const submit = $('btnConfirmAddProvider');
-    if (submit.disabled) return;
-    const sourceVal = $('newProvSource')?.value || 'custom';
-
-    if (sourceVal === 'vault') {
-      const pickId = state.addProvVaultPick;
-      if (!pickId) return toast('请在上方列表里点「添加」拉取中枢托管供应商', 'warn');
-      if (state.config?.providers?.[pickId]) {
-        return toast(`供应商 ${pickId} 已存在：中枢托管供应商可在其详情弹框中「重新拉取」，本地创建的供应商请先删除或改名`, 'warn');
-      }
-      const btn = $('btnConfirmAddProvider');
-      if (btn) btn.disabled = true;
-      toast(`正在从中枢拉取供应商 ${pickId}（规则与全部 Key）...`, 'info');
-      try {
-        const res = await window.HOST.fetchVaultCredentials(pickId);
-        if (res && res.ok) {
-          state.activeEditorKey = `p_${pickId}`;
-          state.creatingProvider = false;
-          // 先收添加弹框再 loadData：走 sync 会把它当「有改动未保存」拦下来确认。
-          closeDialog($('addProviderDialog'));
-          await loadData();
-          toast(`已拉取中枢供应商 ${pickId}`, 'ok');
-        } else {
-          toast(`从中枢拉取失败: ${scrubUiText(res?.error || '请求未成功')}`, 'err');
-        }
-      } catch (e) {
-        toast(`从中枢拉取异常: ${e.message}`, 'err');
-      } finally {
-        if (btn) btn.disabled = false;
-      }
+  async function pullVaultProvider(pId) {
+    if (pullingVaultProvider) return;
+    const dialog = $('addProviderDialog');
+    const status = $('newProvVaultHint');
+    if (state.config?.providers?.[pId]) {
+      status.textContent = '此供应商已存在，请从供应商列表打开。';
       return;
     }
+    pullingVaultProvider = pId;
+    const controls = ['btnProvSourceToggle', 'btnCancelAddProvider', 'btnCloseAddProvider'].map($);
+    for (const control of controls) control.disabled = true;
+    renderVaultProviderPicks();
+    status.textContent = '正在从 Hub 拉取供应商…';
+    try {
+      const res = await window.HOST.fetchVaultCredentials(pId);
+      if (!res?.ok) throw new Error(res?.error || '请求未成功');
+      // Close the completed editor before any config refresh can run its
+      // unsaved-draft guard or open the provider detail.
+      state.creatingProvider = false;
+      closeDialog(dialog);
+      state.activeEditorKey = `p_${pId}`;
+      await loadData();
+      const provider = state.config?.providers?.[pId];
+      if (provider) {
+        const message = `已从 Hub 拉取并保存 · ${(provider.api_keys || []).length} 把 Key`;
+        showProviderKeySaveStatus(pId, message);
+        toast(`${provider.name || pId} 已添加`, 'ok');
+      } else {
+        toast('供应商已拉取。刷新列表后可以打开详情并添加模型。', 'warn');
+      }
+    } catch (e) {
+      const message = `从 Hub 拉取失败：${scrubUiText(e.message)}`;
+      status.textContent = message;
+      toast(message, 'err');
+    } finally {
+      pullingVaultProvider = '';
+      for (const control of controls) control.disabled = false;
+      if (!dialog.hidden) renderVaultProviderPicks();
+    }
+  }
+
+  async function submitAddProvider() {
+    const submit = $('btnConfirmAddProvider');
+    if (submit.disabled || submit.hidden) return;
 
     const name = ($('newProvName')?.value || '').trim();
     if (!name) return toast('请输入供应商名称', 'warn');
