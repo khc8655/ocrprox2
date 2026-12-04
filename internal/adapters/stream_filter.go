@@ -173,6 +173,7 @@ func (f *ThoughtStreamFilter) processEvent(event []byte) []byte {
 
 			c, hasContent := delta["content"].(string)
 			sp := f.splitters[idx]
+			markedThought := IsMarkedGeminiThought(delta)
 
 			tagPrefix := "<"
 			if len(f.openTag) > 0 {
@@ -191,11 +192,20 @@ func (f *ThoughtStreamFilter) processEvent(event []byte) []byte {
 					r += flushR
 					a += flushA
 				}
+				if markedThought {
+					r += a
+					a = ""
+				}
 				if r != "" {
 					existingRC, _ := delta["reasoning_content"].(string)
 					delta["reasoning_content"] = existingRC + r
 				}
 				delta["content"] = a
+				changed = true
+			} else if markedThought && c != "" {
+				existingRC, _ := delta["reasoning_content"].(string)
+				delta["reasoning_content"] = existingRC + c
+				delta["content"] = ""
 				changed = true
 			} else if sp != nil {
 				fr, _ := ch["finish_reason"].(string)

@@ -14,6 +14,15 @@ const (
 	SkipSignature   = "skip_thought_signature_validator"
 )
 
+// IsMarkedGeminiThought identifies an OpenAI-compatible Gemini content part
+// that Vertex marks as reasoning through extra_content instead of tags.
+func IsMarkedGeminiThought(part map[string]any) bool {
+	extra, _ := part["extra_content"].(map[string]any)
+	google, _ := extra["google"].(map[string]any)
+	marked, _ := google["thought"].(bool)
+	return marked
+}
+
 // LRUSigCache is an in-memory LRU cache for Gemini tool call thought signatures.
 type LRUSigCache struct {
 	mu       sync.Mutex

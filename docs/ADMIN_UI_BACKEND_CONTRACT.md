@@ -453,7 +453,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 { "ok": true, "models": ["MiniMax-M2.5", "MiniMax-Text-01"] }
 ```
 - **语义**：添加模型流程（选供应商 → 探测上游模型 → 点选/手填「上游目标模型 ID」）的后端支柱，只读不落库。探测上游 `GET {base_url}/models`：OpenAI 形态 `{data:[{id}]}` 与 Google 形态 `{models:[{name}]}`（自动剥 `models/` 前缀）均可解析。**full 节点**：`api_key` 为空/脱敏时自动解析供应商第一把启用 Key；vault 托管 Key 禁止用 `base_url` 覆盖探测目标（`403 cannot override base_url when using a vault-managed key`）；上游非 2xx 状态码原样透传并附 `ok:false`。**中枢**：同一端点由 `edgeone-hub/api/admin/probe-models.js` 实现（`400 api_key_required` / `base_url_required` / `unsafe_upstream_url`、`502` 上游不可达）。
-- **Google Vertex AI**：项目地址如 `https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global`。该地址使用原生 Gemini，末尾带 `…/endpoints/openapi` 时保留兼容转发。两者都可使用已有 OAuth 令牌或服务账号 JSON 字符串作为 `api_keys[].key`，JSON 可补全 `{project_id}`。Express 的地址为 `https://aiplatform.googleapis.com/v1`，使用 Express API Key。两种原生模式覆盖 OpenAI Chat 的文字、Base64 内联图片、工具调用和流式响应。
+- **Google Vertex AI**：预设默认使用 Express 地址 `https://aiplatform.googleapis.com/v1` 和 Express API Key。项目模式填写项目地址，例如 `https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global`。该地址使用原生 Gemini，末尾带 `…/endpoints/openapi` 时走兼容转发。两种项目地址都可使用已有 OAuth 令牌或服务账号 JSON 字符串作为 `api_keys[].key`，JSON 可补全 `{project_id}`。两种原生模式覆盖 OpenAI Chat 的文字、Base64 内联图片、工具调用和流式响应。
 - **Vertex 模型发现**：项目模式通过 Model Garden 读取 Gemini 候选，Hub 遇到服务账号 JSON 时从预设提供候选。Express 使用 `countTokens` 检查凭据后给出常用 Gemini 候选。目录与候选供选模参考，所选模型的推理权限由模型测试验证。
 
 ### 6.8 路由行「测试路由」：`POST /api/admin/test-agent-model` 与 `POST /api/admin/test-candidate`（仅 full）

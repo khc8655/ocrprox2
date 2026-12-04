@@ -354,7 +354,10 @@ func (e *vertexReplyEncoder) encode(payload []byte) ([]byte, error) {
 	}
 	out := vertexObject{"id": "chatcmpl-vertex-" + e.id, "object": object, "model": e.model, "choices": choices}
 	if usage := reply.Usage; usage != nil {
-		out["usage"] = vertexObject{"prompt_tokens": usage.Prompt, "completion_tokens": usage.Completion + usage.Thoughts, "total_tokens": usage.Total}
+		out["usage"] = vertexObject{
+			"prompt_tokens": usage.Prompt, "completion_tokens": usage.Completion + usage.Thoughts, "total_tokens": usage.Total,
+			"completion_tokens_details": vertexObject{"reasoning_tokens": usage.Thoughts},
+		}
 	}
 	return json.Marshal(out)
 }

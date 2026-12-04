@@ -233,6 +233,35 @@ func TestGeminiThinkingCompat(t *testing.T) {
 	}
 }
 
+func TestVertexCompatibleThoughtMarkerKeepsAnswerSeparate(t *testing.T) {
+	filter := NewThoughtStreamFilter("thought")
+	chunks := []string{
+		`data: {"choices":[{"delta":{"content":"checking arithmetic","extra_content":{"google":{"thought":true}}}}]}` + "\n\n",
+		`data: {"choices":[{"delta":{"content":"<thought>more detail","extra_content":{"google":{"thought":true}}}}]}` + "\n\n",
+		`data: {"choices":[{"delta":{"content":"</thought>492"},"finish_reason":"stop"}]}` + "\n\n",
+	}
+	var answer, reasoning strings.Builder
+	for _, chunk := range chunks {
+		var frame struct {
+			Choices []struct {
+				Delta struct {
+					Content   string `json:"content"`
+					Reasoning string `json:"reasoning_content"`
+				} `json:"delta"`
+			}
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(string(filter.FilterChunk([]byte(chunk))), "data:"))
+		if err := json.Unmarshal([]byte(data), &frame); err != nil || len(frame.Choices) != 1 {
+			t.Fatalf("invalid filtered event %q: %v", data, err)
+		}
+		answer.WriteString(frame.Choices[0].Delta.Content)
+		reasoning.WriteString(frame.Choices[0].Delta.Reasoning)
+	}
+	if answer.String() != "492" || reasoning.String() != "checking arithmeticmore detail" {
+		t.Fatalf("content %q, reasoning %q", answer.String(), reasoning.String())
+	}
+}
+
 func TestThoughtStreamSplitter(t *testing.T) {
 	splitter := &ThoughtStreamSplitter{}
 	chunk := "<thought>Analyzing the logic...</thought>The result is 42."

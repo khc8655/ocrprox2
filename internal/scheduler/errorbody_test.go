@@ -24,6 +24,7 @@ func TestNonStreamChatBodyFailure(t *testing.T) {
 		want                 string
 	}{
 		{"reasoning only", "/v1/chat/completions", reasoningOnlyReply, FailureKindBadResponse},
+		{"Vertex marked reasoning only", "/v1/chat/completions", `{"choices":[{"message":{"content":"checking arithmetic","extra_content":{"google":{"thought":true}}},"finish_reason":"length"}]}`, FailureKindBadResponse},
 		{"vendor reasoning", "/api/v1/chat/completions", `{"choices":[{"message":{"content":null,"reasoning":"working"}}]}`, FailureKindBadResponse},
 		{"reasoning usage only", "/v1/chat/completions", `{"choices":[{"message":{"content":""}}],"usage":{"completion_tokens_details":{"reasoning_tokens":128}}}`, FailureKindBadResponse},
 		{"thinking block only", "/v1/chat/completions", `{"choices":[{"message":{"content":[{"type":"thinking","thinking":"working"},{"type":"text","text":" "}]}}]}`, FailureKindBadResponse},

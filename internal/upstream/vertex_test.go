@@ -23,6 +23,46 @@ type vertexTestTransport func(*http.Request) (*http.Response, error)
 
 func (f vertexTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestVertexNativeThinkingWireAndUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, level string
+		visible            bool
+	}{
+		{"none", `{"include_thoughts":false}`, "LOW", false},
+		{"low", `{"include_thoughts":true,"thinking_level":"low"}`, "LOW", true},
+		{"medium", `{"include_thoughts":true,"thinking_level":"medium"}`, "MEDIUM", true},
+		{"high", `{"include_thoughts":true,"thinking_level":"high"}`, "HIGH", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var chat vertexObject
+			if err := json.Unmarshal([]byte(`{"messages":[{"role":"user","content":"test"}],"extra_body":{"google":{"thinking_config":`+tc.input+`}}}`), &chat); err != nil {
+				t.Fatal(err)
+			}
+			body, err := vertexChatBody(chat, "gemini-3.8-flash")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var req struct {
+				Config struct {
+					Thinking struct {
+						Level   string `json:"thinkingLevel"`
+						Visible bool   `json:"includeThoughts"`
+					} `json:"thinkingConfig"`
+				} `json:"generationConfig"`
+			}
+			if err := json.Unmarshal(body, &req); err != nil || req.Config.Thinking.Level != tc.level || req.Config.Thinking.Visible != tc.visible {
+				t.Fatalf("native thinking config: %s (%v)", body, err)
+			}
+		})
+	}
+	encoder := vertexReplyEncoder{finished: map[int]bool{}, toolIndex: map[int]int{}}
+	reply, err := encoder.encode([]byte(`{"candidates":[{"content":{"parts":[{"text":"thought","thought":true},{"text":"answer"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2,"thoughtsTokenCount":3,"totalTokenCount":10}}`))
+	if err != nil || !strings.Contains(string(reply), `"reasoning_tokens":3`) || !strings.Contains(string(reply), `"completion_tokens":5`) ||
+		!strings.Contains(string(reply), `"reasoning_content":"thought"`) || !strings.Contains(string(reply), `"content":"answer"`) {
+		t.Fatalf("unexpected converted chat response: %s (%v)", reply, err)
+	}
+}
+
 func TestVertexExpressAndServiceAccount(t *testing.T) {
 	private, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

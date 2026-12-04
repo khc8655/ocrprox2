@@ -3,6 +3,8 @@ package scheduler
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/khc8655/llmproxy2/internal/adapters"
 )
 
 type chatOutput struct {
@@ -35,7 +37,11 @@ func (o chatOutput) reasoningOnly() bool {
 				return false
 			}
 		}
-		if visible, reasoning := chatContent(choice.Message["content"]); visible {
+		var extra map[string]any
+		if raw := choice.Message["extra_content"]; len(raw) != 0 && json.Unmarshal(raw, &extra) == nil &&
+			adapters.IsMarkedGeminiThought(map[string]any{"extra_content": extra}) {
+			hasReasoning = hasReasoning || hasChatValue(choice.Message["content"])
+		} else if visible, reasoning := chatContent(choice.Message["content"]); visible {
 			return false
 		} else {
 			hasReasoning = hasReasoning || reasoning

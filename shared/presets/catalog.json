@@ -554,21 +554,19 @@
     {
       "id": "vertex",
       "name": "Google Vertex AI",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "updated_at": "2026-12-04",
-      "update_notes": "支持 Vertex Express API Key 和服务账号 JSON，补充原生 Gemini Chat、OCR 与流式转发",
-      "rule_hash": "1128b7ad5ca0",
+      "update_notes": "默认使用 Vertex Express 官方地址，支持原生 Gemini 流式工具调用和思考等级，项目地址继续支持服务账号 JSON",
+      "rule_hash": "a1cc394819e1",
       "protocol": "vertex_openai",
-      "base_url": "https://aiplatform.googleapis.com/v1beta1/projects/{project_id}/locations/global/endpoints/openapi",
+      "base_url": "https://aiplatform.googleapis.com/v1",
       "anthropic_base_url": null,
-      "doc_url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start/openai?hl=zh-cn",
-      "description": "项目级接口支持 OAuth 访问令牌和服务账号 JSON。Vertex Express 使用 https://aiplatform.googleapis.com/v1 和 Express API Key。",
+      "doc_url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start/express-mode/express-mode-api-quickstart",
+      "description": "默认使用 Express API Key 和原生 Gemini。使用服务账号 JSON 时填入自己的 Google Cloud 项目地址。",
       "features": {
         "native_thinking": true,
         "multimodal": true,
-        "tools": true,
-        "require_project_id": true,
-        "require_location": true
+        "tools": true
       },
       "recommended_models_count": 2
     },

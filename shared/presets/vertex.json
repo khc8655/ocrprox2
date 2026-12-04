@@ -1,29 +1,28 @@
 {
   "id": "vertex",
   "name": "Google Vertex AI",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "updated_at": "2026-12-04",
-  "update_notes": "支持 Vertex Express API Key 和服务账号 JSON，补充原生 Gemini Chat、OCR 与流式转发",
+  "update_notes": "默认使用 Vertex Express 官方地址，支持原生 Gemini 流式工具调用和思考等级，项目地址继续支持服务账号 JSON",
   "protocol": "vertex_openai",
-  "base_url": "https://aiplatform.googleapis.com/v1beta1/projects/{project_id}/locations/global/endpoints/openapi",
-  "doc_url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start/openai?hl=zh-cn",
-  "description": "项目级接口支持 OAuth 访问令牌和服务账号 JSON。Vertex Express 使用 https://aiplatform.googleapis.com/v1 和 Express API Key。",
+  "base_url": "https://aiplatform.googleapis.com/v1",
+  "doc_url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start/express-mode/express-mode-api-quickstart",
+  "description": "默认使用 Express API Key 和原生 Gemini。使用服务账号 JSON 时填入自己的 Google Cloud 项目地址。",
   "features": {
     "native_thinking": true,
     "multimodal": true,
-    "tools": true,
-    "require_project_id": true,
-    "require_location": true
+    "tools": true
   },
   "recommended_models": [
     {
       "name": "gemini-3.8-flash",
       "upstream_model": "google/gemini-3.8-flash",
-      "description": "最新高性能推理模型 (官方 OpenAI 端点强制要求 google/ 前缀)"
+      "description": "Express 可用。支持图片、工具及 low、medium、high 思考等级"
     },
     {
       "name": "gemini-3.5-flash-lite",
-      "upstream_model": "google/gemini-3.5-flash-lite"
+      "upstream_model": "google/gemini-3.5-flash-lite",
+      "description": "项目模式可用"
     }
   ],
   "adapter_rules": {
@@ -37,7 +36,6 @@
       "headroom_elevation": true,
       "model_matrix": {
         "flash": [
-          "minimal",
           "low",
           "medium",
           "high"

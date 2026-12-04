@@ -62,7 +62,7 @@ func contractPresetLibrary() presetLibrary {
 		{ID: "minimax-cn", Name: "MiniMax (国内)", BaseURL: "https://api.minimaxi.com/v1", Version: "1.5.0"},
 		{ID: "openai", Name: "OpenAI 官方", BaseURL: "https://api.openai.com/v1", Version: "1.2.1"},
 		{ID: "deepseek", Name: "DeepSeek 官方开放平台", BaseURL: "https://api.deepseek.com/v1", Version: "1.3.0"},
-		{ID: "vertex", Name: "Google Vertex AI", BaseURL: "https://aiplatform.googleapis.com/v1beta1/projects/{project_id}/locations/global/endpoints/openapi", Version: "1.3.0"},
+		{ID: "vertex", Name: "Google Vertex AI", BaseURL: "https://aiplatform.googleapis.com/v1", Version: "1.4.0"},
 	})
 }
 

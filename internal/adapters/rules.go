@@ -599,13 +599,26 @@ func splitNonStreamThoughts(data map[string]any, marker string) {
 			continue
 		}
 		content, ok := msg["content"].(string)
-		if ok && strings.Contains(content, openTag) {
-			r, a := SplitThoughtsWithMarker(content, marker)
-			if r != "" {
-				msg["reasoning_content"] = r
-			}
-			msg["content"] = a
+		if !ok || content == "" {
+			continue
 		}
+		marked := IsMarkedGeminiThought(msg)
+		if !marked && !strings.Contains(content, openTag) {
+			continue
+		}
+		r, a := SplitThoughtsWithMarker(content, marker)
+		if marked {
+			r += a
+			a = ""
+		}
+		if r != "" {
+			if marked {
+				existing, _ := msg["reasoning_content"].(string)
+				r = existing + r
+			}
+			msg["reasoning_content"] = r
+		}
+		msg["content"] = a
 	}
 }
 

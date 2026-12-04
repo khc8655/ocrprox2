@@ -10,6 +10,8 @@
 - Vertex AI 的模型拉取和凭据校验使用 Google Model Garden。Full 的模型测试使用 OAuth Bearer 鉴权，并补全 Gemini 模型的 `google/` 前缀。
 - Vertex AI 支持 Express API Key 和自动换取令牌的服务账号 JSON。原生 Gemini 路径支持 Chat、内联图片 OCR 和流式输出。
 - Vertex AI 的 Express 凭据校验和默认模型探测改用 Gemini 3.8 Flash，避免已退役的 Gemini 2.5 Flash 触发 404。
+- Vertex 预设默认填入官方 Express 地址。原生 Gemini 用量保留思考 Token 数，便于核对不同思考档位。
+- Vertex OpenAI 兼容接口将带思考标记的片段移入 reasoning_content，保持正文与工具参数独立。
 
 ## [v20261204-04] - 2026-12-04
 

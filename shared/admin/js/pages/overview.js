@@ -482,7 +482,6 @@
     anthropic: ['Anthropic 官方', 'https://api.anthropic.com/v1', 'anthropic-messages'],
     deepseek: ['DeepSeek 官方开放平台', 'https://api.deepseek.com/v1', 'openai-completions', '1.2.0', '2026-10-18'],
     google: ['Google AI Studio (Gemini)', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini', '1.2.0', '2026-10-18'],
-    vertex: ['Google Vertex AI', 'https://{region}-aiplatform.googleapis.com/v1beta1/projects/{project}/locations/{region}/endpoints/openapi', 'openai-completions', '1.1.0', '2026-10-18'],
     openrouter: ['OpenRouter', 'https://openrouter.ai/api/v1', 'openai-completions', '1.0.0', '2026-10-18', 'https://openrouter.ai/api/v1'],
     minimax: ['MiniMax', 'https://api.minimaxi.com/v1', 'openai-completions', '1.4.0', '2026-10-18', 'https://api.minimaxi.com/anthropic'],
     // minimax / minimax-cn 各有独立适配文件（shared/presets/minimax*.json），版本各自独立。
