@@ -22,6 +22,7 @@ import (
 	"github.com/khc8655/llmproxy2/internal/adapters"
 	"github.com/khc8655/llmproxy2/internal/modelcatalog"
 	"github.com/khc8655/llmproxy2/internal/types"
+	"github.com/khc8655/llmproxy2/internal/upstream"
 )
 
 const (
@@ -101,6 +102,22 @@ func applyCandidateReasoning(body []byte, cand *CandidateKey, provider *types.Pr
 		return body
 	}
 	return out
+}
+
+func applyVertexReasoning(body []byte, candidate *CandidateKey, route *types.AgentModelRoute) []byte {
+	if !route.NoReasoning || !strings.Contains(candidate.Provider.BaseURL, "aiplatform.") || !upstream.IsVertexNative(candidate.Provider.BaseURL) {
+		return body
+	}
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
+		return body
+	}
+	payload["reasoning_effort"] = "none"
+	adapters.ApplyGeminiThinking(payload, candidate.TargetModel)
+	if encoded, err := json.Marshal(payload); err == nil {
+		return encoded
+	}
+	return body
 }
 
 func applyBatchThinking(body []byte, candidate *CandidateKey, endpoint string, route *types.AgentModelRoute, catalog *modelcatalog.Catalog) []byte {

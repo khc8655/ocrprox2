@@ -692,7 +692,7 @@ func (s *Scheduler) Dispatch(
 	// names the fix (call the other entry point, or declare anthropic_base_url).
 	if r != nil {
 		if proto := EntryProtocol(r.URL.Path); proto != "" {
-			if ok, notes := RouteServesProtocol(route, snap.Config.Providers, proto); !ok && len(notes) > 0 {
+			if ok, notes := routeServesEntry(route, snap.Config.Providers, proto, r.URL.Path); !ok && len(notes) > 0 {
 				msg := protocolMismatchMessage(reqModel, proto, r.URL.Path, notes)
 				lastStatus = http.StatusBadRequest
 				w.Header().Set("Content-Type", "application/json")
@@ -731,7 +731,7 @@ func (s *Scheduler) Dispatch(
 			}
 			// Filter before ordering so an incompatible provider can't claim a
 			// sticky opening or consume an attempt on a mixed route.
-			route = routeForProtocol(route, snap.Config.Providers, proto)
+			route = routeForProtocol(route, snap.Config.Providers, proto, r.URL.Path)
 		}
 	}
 
@@ -957,11 +957,16 @@ func (s *Scheduler) Dispatch(
 				(strategy == "batch" || strategy == "least_busy") {
 				mutatedBody = applyBatchThinking(mutatedBody, cand, endpoint, route, s.reasoningCatalog())
 			}
+			mutatedBody = applyVertexReasoning(mutatedBody, cand, route)
 
 			// Construct URL
 			var targetURL string
+			requestBase := cand.Provider.BaseURL
 			if strings.Contains(endpoint, "messages") {
 				targetURL = upstream.BuildMessagesUpstream(cand.Provider.BaseURL, cand.Provider.AnthropicBaseURL, cand.Provider.ID)
+				if cand.Provider.AnthropicBaseURL != "" {
+					requestBase = cand.Provider.AnthropicBaseURL
+				}
 			} else {
 				targetURL = upstream.JoinUpstream(cand.Provider.BaseURL, endpoint)
 			}
@@ -1027,7 +1032,7 @@ func (s *Scheduler) Dispatch(
 			sendStart := time.Now()
 			onWire = true
 			attemptedUpstream = true
-			resp, callErr := client.Do(upReq)
+			resp, callErr := upstream.Do(client, upReq, requestBase, rawKey)
 			sentMillis := time.Since(sendStart).Milliseconds()
 			tryElapsed := time.Since(tryStart).Milliseconds()
 

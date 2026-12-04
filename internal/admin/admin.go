@@ -1126,7 +1126,7 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 	client := s.outboundClient(20 * time.Second)
 
 	start := time.Now()
-	resp, err := client.Do(upReq)
+	resp, err := upstream.Do(client, upReq, baseURL, apiKey)
 	ms := time.Since(start).Milliseconds()
 
 	if err != nil {
@@ -1358,7 +1358,7 @@ func (s *Server) handleTestAgentModel(w http.ResponseWriter, r *http.Request) {
 			client := s.outboundClient(15 * time.Second)
 
 			start := time.Now()
-			resp, err := client.Do(upReq)
+			resp, err := upstream.Do(client, upReq, pBaseURL, apiKey)
 			lat := time.Since(start).Milliseconds()
 
 			if err != nil {
@@ -1747,7 +1747,7 @@ func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers m
 	defer cancel()
 
 	targetURL, vertex := modelListTarget(baseURL)
-	if vertex && strings.ContainsAny(baseURL, "{}") {
+	if vertex && strings.ContainsAny(baseURL, "{}") && !strings.HasPrefix(strings.TrimSpace(secret), "{") {
 		result.Status = http.StatusBadRequest
 		result.Error = "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"
 		return result
@@ -1762,7 +1762,7 @@ func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers m
 		req.Header.Set(name, value)
 	}
 	start := time.Now()
-	resp, err := s.outboundClient(15 * time.Second).Do(req)
+	resp, err := upstream.Do(s.outboundClient(15*time.Second), req, baseURL, secret)
 	result.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		result.Status = http.StatusBadGateway
@@ -1835,8 +1835,8 @@ type upstreamModelList struct {
 }
 
 func modelListTarget(baseURL string) (string, bool) {
-	if upstream.IsVertexOpenAI(baseURL) {
-		return "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100", true
+	if upstream.IsVertexProject(baseURL) {
+		return upstream.VertexCatalogURL, true
 	}
 	return upstream.JoinUpstream(baseURL, "models"), false
 }
@@ -1946,7 +1946,7 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targetURL, vertex := modelListTarget(resolvedBaseURL)
-	if vertex && strings.ContainsAny(resolvedBaseURL, "{}") {
+	if vertex && strings.ContainsAny(resolvedBaseURL, "{}") && !strings.HasPrefix(strings.TrimSpace(req.APIKey), "{") {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"})
 		return
@@ -1963,7 +1963,7 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 
 	client := s.outboundClient(15 * time.Second)
 
-	resp, err := client.Do(upReq)
+	resp, err := upstream.Do(client, upReq, resolvedBaseURL, req.APIKey)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})

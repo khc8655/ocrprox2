@@ -738,6 +738,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				strings.HasSuffix(strings.SplitN(targetURL, "?", 2)[0], "/chat/completions") {
 				reqBytes = applyBatchThinking(reqBytes, cand, "/v1/chat/completions", route, s.reasoningCatalog())
 			}
+			reqBytes = applyVertexReasoning(reqBytes, cand, route)
 
 			attemptCtx, cancelAttempt := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 			defer cancelAttempt()
@@ -757,7 +758,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			sendStart := time.Now()
 			onWire = true
 			attemptedUpstream = true
-			resp, callErr := client.Do(upReq)
+			resp, callErr := upstream.Do(client, upReq, cand.Provider.BaseURL, rawKey)
 			sentMillis := time.Since(sendStart).Milliseconds()
 			tryElapsed := time.Since(tryStart).Milliseconds()
 

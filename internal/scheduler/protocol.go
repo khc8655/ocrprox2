@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/khc8655/llmproxy2/internal/types"
+	"github.com/khc8655/llmproxy2/internal/upstream"
 )
 
 // EntryProtocol values: the two client dialects the inference dispatcher serves.
@@ -120,6 +121,20 @@ func describeProvider(p *types.ProviderConfig) string {
 // configured to serve this model", which the existing 503 path already covers —
 // it must not be reported as a protocol mismatch.
 func RouteServesProtocol(route *types.AgentModelRoute, providers map[string]*types.ProviderConfig, proto string) (bool, []string) {
+	return routeServesEntry(route, providers, proto, "")
+}
+
+func providerServesEntry(p *types.ProviderConfig, proto, path string) bool {
+	if !ProviderServesProtocol(p, proto) {
+		return false
+	}
+	if strings.HasSuffix(path, "/responses") && strings.Contains(p.BaseURL, "aiplatform.") {
+		return !upstream.IsVertexNative(p.BaseURL)
+	}
+	return true
+}
+
+func routeServesEntry(route *types.AgentModelRoute, providers map[string]*types.ProviderConfig, proto, path string) (bool, []string) {
 	if route == nil || proto == "" {
 		return true, nil
 	}
@@ -131,12 +146,15 @@ func RouteServesProtocol(route *types.AgentModelRoute, providers map[string]*typ
 		}
 		considered++
 		prov := providers[cand.Provider]
-		if ProviderServesProtocol(prov, proto) {
+		if providerServesEntry(prov, proto, path) {
 			return true, nil
 		}
 		desc := "unknown provider"
 		if prov != nil {
 			desc = describeProvider(prov)
+			if strings.HasSuffix(path, "/responses") && upstream.IsVertexNative(prov.BaseURL) {
+				desc = "Vertex Gemini supports /v1/chat/completions"
+			}
 		}
 		notes = append(notes, fmt.Sprintf("%s (%s)", cand.Provider, desc))
 	}
@@ -146,9 +164,9 @@ func RouteServesProtocol(route *types.AgentModelRoute, providers map[string]*typ
 	return false, notes
 }
 
-func routeForProtocol(route *types.AgentModelRoute, providers map[string]*types.ProviderConfig, proto string) *types.AgentModelRoute {
+func routeForProtocol(route *types.AgentModelRoute, providers map[string]*types.ProviderConfig, proto, path string) *types.AgentModelRoute {
 	incompatible := func(cand *types.RouteCandidate) bool {
-		return cand == nil || (cand.Enabled && !ProviderServesProtocol(providers[cand.Provider], proto))
+		return cand == nil || (cand.Enabled && !providerServesEntry(providers[cand.Provider], proto, path))
 	}
 	for _, cand := range route.Candidates {
 		if incompatible(cand) {
@@ -168,6 +186,8 @@ func protocolMismatchMessage(model, proto, entryPath string, notes []string) str
 	other, fix := "/v1/messages", "point it at an OpenAI-compatible base URL"
 	if proto == ProtoAnthropic {
 		other, fix = "/v1/chat/completions", "set an Anthropic Base URL on it when the upstream serves both dialects"
+	} else if strings.HasSuffix(entryPath, "/responses") {
+		other, fix = "/v1/chat/completions", "add a provider that serves the Responses API"
 	}
 	return fmt.Sprintf(
 		"model %q cannot be served over %s: %s. Call %s instead, or %s.",

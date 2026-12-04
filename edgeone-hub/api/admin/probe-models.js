@@ -1,8 +1,9 @@
 import { checkAdminAuth, isMaskedSecret, resolveKvBinding, resolveEnv, loadConfig, findUnmaskedKey } from '../../lib/config.js';
 import { getPresetMap } from '../../lib/presets.js';
-import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, isVertexOpenAI, vertexGeminiIds } from '../../lib/models.js';
+import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, vertexMode, vertexGeminiIds } from '../../lib/models.js';
 
 const isMaskedKey = isMaskedSecret;
+const expressModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'];
 
 export async function handleProbeModels(request, env, fetchImplOrOpts) {
   const authErr = checkAdminAuth(request, env);
@@ -78,7 +79,20 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
     );
   }
 
-  const vertex = isVertexOpenAI(baseUrl);
+  const mode = vertexMode(baseUrl);
+  const vertex = mode === 'project';
+  const express = mode === 'express';
+  const cleanKey = apiKey.trim();
+  if (cleanKey.startsWith('{') && (mode || /"private_key"/.test(cleanKey))) {
+    let account;
+    try { account = JSON.parse(cleanKey); } catch (_) {}
+    if (vertex && account?.type === 'service_account' && account.client_email && account.private_key &&
+        (!baseUrl.includes('{project_id}') || /^[a-z0-9][a-z0-9.:-]*$/.test(account.project_id || ''))) {
+      const models = getPresetMap().vertex?.models || [];
+      return Response.json({ ok: true, models: baseUrl.replace(/\/+$/, '').endsWith('/endpoints/openapi') ? models : models.map((id) => id.replace(/^google\//, '')) });
+    }
+    return Response.json({ ok: false, error: 'Vertex AI 服务账号 JSON 需要有效的 Google Cloud 项目地址和凭据' }, { status: 400 });
+  }
   if (vertex && /[{}]/.test(baseUrl)) {
     return new Response(
       JSON.stringify({ ok: false, error: '请在 Vertex AI 接口地址中填入实际项目 ID 和区域' }),
@@ -87,7 +101,7 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
   }
   const targetUrl = vertex
     ? 'https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100'
-    : resolveModelsUrl(baseUrl);
+    : express ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:countTokens' : resolveModelsUrl(baseUrl);
   if (!isSafePublicHttpUrl(targetUrl)) {
     return new Response(
       JSON.stringify({ ok: false, valid: false, error: 'unsafe_upstream_url' }),
@@ -100,14 +114,12 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
       ? fetchImplOrOpts
       : fetchImplOrOpts?.fetchImpl || env?.fetchImpl || globalThis.fetch;
 
-  const cleanKey = apiKey.trim();
   const authHeader = cleanKey.startsWith('Bearer ') ? cleanKey : `Bearer ${cleanKey}`;
-  const headers = {
-    accept: 'application/json',
-    authorization: authHeader,
-  };
+  const headers = express
+    ? { accept: 'application/json', 'content-type': 'application/json', 'x-goog-api-key': cleanKey }
+    : { accept: 'application/json', authorization: authHeader };
 
-  if (!vertex && (provider === 'anthropic' || provider === 'claude' || apiType === 'anthropic-messages')) {
+  if (!mode && (provider === 'anthropic' || provider === 'claude' || apiType === 'anthropic-messages')) {
     headers['x-api-key'] = cleanKey.replace(/^Bearer\s+/i, '');
     headers['anthropic-version'] = '2023-06-01';
   }
@@ -116,8 +128,8 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
 
   try {
     resp = await fetchFn(targetUrl, {
-      method: 'GET',
       headers,
+      ...(express ? { method: 'POST', redirect: 'manual', body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hi' }] }] }) } : { method: 'GET' }),
     });
   } catch (err) {
     return new Response(
@@ -178,7 +190,10 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
       { status: 502, headers: { 'content-type': 'application/json' } }
     );
   }
-  const models = vertex ? vertexGeminiIds(data.publisherModels) : extractModelIds(data);
+  if (express && !(data?.totalTokens > 0)) {
+    return Response.json({ ok: false, error: 'Vertex AI Express 未返回有效的 Token 计数' }, { status: 502 });
+  }
+  const models = vertex ? vertexGeminiIds(data.publisherModels) : express ? expressModels : extractModelIds(data);
   return new Response(
     JSON.stringify({
       ok: true,

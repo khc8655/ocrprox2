@@ -41,17 +41,20 @@ export function resolveModelsUrl(baseUrl) {
   return `${trimmed}${modelsPath}`;
 }
 
-export function isVertexOpenAI(baseUrl) {
+export function vertexMode(baseUrl) {
   let endpoint;
   try {
     endpoint = new URL(baseUrl);
   } catch (_) {
-    return false;
+    return '';
   }
   const host = endpoint.hostname;
-  return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.port &&
-    (host === 'aiplatform.googleapis.com' || host.endsWith('-aiplatform.googleapis.com')) &&
-    /^\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+\/endpoints\/openapi\/?$/.test(endpoint.pathname);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.port || endpoint.search || endpoint.hash) return '';
+  const path = endpoint.pathname.replace(/\/+$/, '');
+  if (host === 'aiplatform.googleapis.com' && path === '/v1') return 'express';
+  const projectHost = host === 'aiplatform.googleapis.com' || host.endsWith('-aiplatform.googleapis.com') ||
+    host === 'aiplatform.us.rep.googleapis.com' || host === 'aiplatform.eu.rep.googleapis.com';
+  return projectHost && /^\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+(?:\/endpoints\/openapi)?$/.test(path) ? 'project' : '';
 }
 
 export function vertexGeminiIds(publisherModels) {

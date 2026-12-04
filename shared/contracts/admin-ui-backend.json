@@ -345,7 +345,7 @@
         "403": "cannot override base_url when using a vault-managed key (full)",
         "4xx-5xx": "upstream non-2xx status is passed through with ok:false (full)"
       },
-      "semantics": "backbone of the add-model flow (选供应商 → 探测上游模型 → 点选/手填 target_model)：the probe never mutates config, it only lists the upstream model ids the admin can pick from"
+      "semantics": "Read-only model selection. Vertex project endpoints use the publisher catalog, with preset suggestions on Hub for service account JSON. Vertex Express uses countTokens followed by preset Gemini suggestions. Model inference tests verify the selected model separately."
     },
     "verify_key": {
       "method": "POST",
@@ -376,7 +376,7 @@
         "last_test": "object (optional, stored key verification result including verdict)",
         "persisted": "boolean (optional, whether last_test was saved)"
       },
-      "semantics": "Validates credentials using an authenticated model-list GET without inference. Official Vertex OpenAI endpoints use the Model Garden publisher catalog with an OAuth access token. A stored key selector uses the stored provider endpoint and persists the credential verdict for that key.",
+      "semantics": "Validates credentials without inference. Vertex project endpoints query Model Garden using OAuth or service account JSON; Vertex Express calls countTokens with its API key. A stored key selector uses the stored provider endpoint and persists the credential verdict for that key.",
       "$note": "中枢不做 Key 探测（2026-11-29）：hub 端实现已删除，仅 Full 节点保留。"
     },
     "test_key": {

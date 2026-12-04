@@ -1392,6 +1392,28 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     assert.equal(requested, false);
   });
 
+  test('Vertex Express counts tokens and service-account discovery keeps credentials local', async () => {
+    const request = (base_url, api_key) => makeAdminReq('POST', '/api/admin/probe-models', { provider: 'vertex', base_url, api_key });
+    const express = await handleProbeModels(request('https://aiplatform.googleapis.com/v1', 'synthetic-express'), TEST_ENV, async (url, init) => {
+      assert.equal(url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:countTokens');
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers['x-goog-api-key'], 'synthetic-express');
+      assert.equal(init.headers.authorization, undefined);
+      return Response.json({ totalTokens: 1 });
+    });
+    assert.equal(express.status, 200);
+    assert.ok((await express.json()).models.includes('gemini-2.5-flash'));
+
+    const json = JSON.stringify({ type: 'service_account', client_email: 'synthetic@example.invalid', private_key: 'synthetic-private-key', project_id: 'test-project' });
+    let called = false;
+    const project = await handleProbeModels(request('https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global', json), TEST_ENV, () => { called = true; });
+    assert.equal(project.status, 200);
+    assert.ok((await project.json()).models.includes('gemini-2.5-flash'));
+    const otherHost = await handleProbeModels(request('https://aiplatform.googleapis.com.example.invalid/v1', json), TEST_ENV, () => { called = true; });
+    assert.equal(otherHost.status, 400);
+    assert.equal(called, false);
+  });
+
   test('F-02 & SEC-16: generated-presets.js emits flat v2 AdapterRules and node shell/usage inputs are sanitized', async () => {
     const vertexRules = PRESET_MAP.vertex?.adapter_rules;
     assert.ok(vertexRules, 'vertex preset must have adapter_rules');

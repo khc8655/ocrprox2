@@ -10,16 +10,40 @@ import (
 
 var apiVersionRegex = regexp.MustCompile(`/v\d+[^/]*/|/v\d+(\.[^/]+)?(/.*)?$`)
 
-var vertexProjectEndpoint = regexp.MustCompile(`^/v1(?:beta1)?/projects/[^/]+/locations/[^/]+/endpoints/openapi/?$`)
+var vertexProjectEndpoint = regexp.MustCompile(`^/v1(?:beta1)?/projects/[^/]+/locations/[^/]+$`)
 
 // IsVertexOpenAI identifies Google's project-scoped Gemini chat endpoint.
 func IsVertexOpenAI(baseURL string) bool {
+	u := vertexURL(baseURL)
+	return u != nil && strings.HasSuffix(u.Path, "/endpoints/openapi") && vertexProjectEndpoint.MatchString(strings.TrimSuffix(u.Path, "/endpoints/openapi"))
+}
+
+func IsVertexProject(baseURL string) bool {
+	u := vertexURL(baseURL)
+	return u != nil && vertexProjectEndpoint.MatchString(strings.TrimSuffix(u.Path, "/endpoints/openapi"))
+}
+
+func IsVertexExpress(baseURL string) bool {
+	u := vertexURL(baseURL)
+	return u != nil && u.Hostname() == "aiplatform.googleapis.com" && u.Path == "/v1"
+}
+
+func IsVertexNative(baseURL string) bool {
+	return IsVertexExpress(baseURL) || (IsVertexProject(baseURL) && !IsVertexOpenAI(baseURL))
+}
+
+func vertexURL(baseURL string) *url.URL {
 	u, err := url.Parse(baseURL)
-	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
-		return false
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Port() != "" && u.Port() != "443") {
+		return nil
 	}
 	host := strings.ToLower(u.Hostname())
-	return (host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com")) && vertexProjectEndpoint.MatchString(u.Path)
+	if host != "aiplatform.googleapis.com" && !strings.HasSuffix(host, "-aiplatform.googleapis.com") && host != "aiplatform.us.rep.googleapis.com" && host != "aiplatform.eu.rep.googleapis.com" {
+		return nil
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = ""
+	return u
 }
 
 // VertexGeminiModel converts a Gemini ID to the publisher-qualified chat ID.

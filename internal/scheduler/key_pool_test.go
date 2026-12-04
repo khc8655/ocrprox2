@@ -175,3 +175,53 @@ func TestGoogleCompatibilityThroughGateway(t *testing.T) {
 		})
 	}
 }
+
+type vertexRelayTransport func(*http.Request) (*http.Response, error)
+
+func (f vertexRelayTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestVertexExpressChatFallsBackOn429(t *testing.T) {
+	cfg := orderedKeyPool("https://aiplatform.googleapis.com/v1", 2)
+	cfg.Providers["p"].PresetID = "vertex"
+	route := cfg.AgentModels["m"]
+	route.NoReasoning = true
+	for _, cand := range route.Candidates {
+		cand.TargetModel = "gemini-2.5-flash"
+	}
+	s := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
+	var keys []string
+	s.clients[inferenceHeaderTimeoutSec] = &http.Client{Transport: vertexRelayTransport(func(r *http.Request) (*http.Response, error) {
+		key := r.Header.Get("x-goog-api-key")
+		keys = append(keys, key)
+		if r.URL.Path != "/v1/publishers/google/models/gemini-2.5-flash:generateContent" || r.Header.Get("Authorization") != "" {
+			t.Error("request did not use the Vertex Express path and auth")
+		}
+		var payload struct {
+			Config struct {
+				Thinking struct {
+					Budget *int `json:"thinkingBudget"`
+				} `json:"thinkingConfig"`
+			} `json:"generationConfig"`
+		}
+		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Config.Thinking.Budget == nil || *payload.Config.Thinking.Budget != 0 {
+			t.Error("route did not turn off Gemini Flash thinking")
+		}
+		reply := httptest.NewRecorder()
+		if key == "synthetic-01" {
+			reply.WriteHeader(http.StatusTooManyRequests)
+			_, _ = reply.WriteString(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`)
+		} else {
+			_, _ = reply.WriteString(`{"candidates":[{"content":{"parts":[{"text":"实际正文"}]},"finishReason":"STOP"}]}`)
+		}
+		return reply.Result(), nil
+	})}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/chat/completions", nil)
+	response := httptest.NewRecorder()
+	body := []byte(`{"model":"m","messages":[{"role":"user","content":"你好"}],"reasoning_effort":"high"}`)
+	if err := s.Dispatch(req.Context(), req.URL.Path, body, "m", false, response, req); err != nil || response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "实际正文") {
+		t.Fatalf("Vertex fallback did not return text: %d %s (%v)", response.Code, response.Body.String(), err)
+	}
+	if strings.Join(keys, ",") != "synthetic-01,synthetic-02" {
+		t.Fatalf("unexpected fallback order: %v", keys)
+	}
+}

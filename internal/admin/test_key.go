@@ -164,14 +164,20 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 		targetURL = upstream.JoinUpstream(baseURL, "chat/completions")
 	}
 
-	payload, _ := json.Marshal(map[string]any{
+	payloadFields := map[string]any{
 		"model": probeModelID(baseURL, model),
 		"messages": []map[string]any{
 			{"role": "user", "content": testKeyUserContent},
 		},
 		"max_tokens": testKeyMaxTokens,
 		"stream":     false,
-	})
+	}
+	vertexProbe := upstream.IsVertexProject(baseURL) || upstream.IsVertexExpress(baseURL)
+	if vertexProbe && !isAnthropic && strings.HasPrefix(strings.TrimPrefix(model, "google/"), "gemini-") {
+		payloadFields["max_tokens"] = 256
+		payloadFields["reasoning_effort"] = "low"
+	}
+	payload, _ := json.Marshal(payloadFields)
 
 	ctx, cancel := context.WithTimeout(r.Context(), testKeyTimeout)
 	defer cancel()
@@ -188,7 +194,7 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 
 	client := s.probeClient(testKeyTimeout)
 	start := time.Now()
-	upResp, doErr := client.Do(upReq)
+	upResp, doErr := upstream.Do(client, upReq, baseURL, key.Key)
 	latency := time.Since(start).Milliseconds()
 	resp.LatencyMS = latency
 
@@ -214,7 +220,12 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 	if upResp.StatusCode >= 200 && upResp.StatusCode < 300 {
 		resp.Valid = true
 		resp.ReplyText = truncateRunes(obs.ScrubStringWithSecrets(extractReplyText(bodyBytes, isAnthropic), key.Key), testKeyMaxReplyRunes)
-		s.recordTestKeyTrace(resp, testKeyTry(resp, upResp.StatusCode, latency, "", "", "", resp.RequestID))
+		if vertexProbe && strings.TrimSpace(resp.ReplyText) == "" {
+			resp.Valid = false
+			resp.Reason = scheduler.ReasonBadResponse
+			resp.Error = "Vertex AI 模型未返回正文"
+		}
+		s.recordTestKeyTrace(resp, testKeyTry(resp, upResp.StatusCode, latency, resp.Reason, "", resp.Error, resp.RequestID))
 		s.writeTestKeyResult(w, http.StatusOK, resp)
 		return
 	}

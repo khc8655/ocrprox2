@@ -453,7 +453,8 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 { "ok": true, "models": ["MiniMax-M2.5", "MiniMax-Text-01"] }
 ```
 - **语义**：添加模型流程（选供应商 → 探测上游模型 → 点选/手填「上游目标模型 ID」）的后端支柱，只读不落库。探测上游 `GET {base_url}/models`：OpenAI 形态 `{data:[{id}]}` 与 Google 形态 `{models:[{name}]}`（自动剥 `models/` 前缀）均可解析。**full 节点**：`api_key` 为空/脱敏时自动解析供应商第一把启用 Key；vault 托管 Key 禁止用 `base_url` 覆盖探测目标（`403 cannot override base_url when using a vault-managed key`）；上游非 2xx 状态码原样透传并附 `ok:false`。**中枢**：同一端点由 `edgeone-hub/api/admin/probe-models.js` 实现（`400 api_key_required` / `base_url_required` / `unsafe_upstream_url`、`502` 上游不可达）。
-- **Google Vertex AI**：官方项目级 OpenAI 兼容地址须填入项目 ID 和区域，凭据使用 Google Cloud OAuth 访问令牌。Hub 和 Full 通过 Google Model Garden 的 `GET /v1beta1/publishers/google/models` 读取目录，将 Gemini 模型 ID 转为 `google/gemini-*`。目录结果供选模参考，所选项目和区域的推理权限由模型测试验证。
+- **Google Vertex AI**：项目地址如 `https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global`。该地址使用原生 Gemini，末尾带 `…/endpoints/openapi` 时保留兼容转发。两者都可使用已有 OAuth 令牌或服务账号 JSON 字符串作为 `api_keys[].key`，JSON 可补全 `{project_id}`。Express 的地址为 `https://aiplatform.googleapis.com/v1`，使用 Express API Key。两种原生模式覆盖 OpenAI Chat 的文字、Base64 内联图片、工具调用和流式响应。
+- **Vertex 模型发现**：项目模式通过 Model Garden 读取 Gemini 候选，Hub 遇到服务账号 JSON 时从预设提供候选。Express 使用 `countTokens` 检查凭据后给出常用 Gemini 候选。目录与候选供选模参考，所选模型的推理权限由模型测试验证。
 
 ### 6.8 路由行「测试路由」：`POST /api/admin/test-agent-model` 与 `POST /api/admin/test-candidate`（仅 full）
 - **`POST /api/admin/test-agent-model`** —— chat 类路由的行级测试：对该路由每条启用候选（全被禁用时回退全部候选）各发**一次最小真实推理**——OpenAI 兼容供应商 `POST {base_url}/chat/completions`，请求体 `{model: target_model||model, messages:[{role:"user",content:"你好"}], max_tokens:16, stream:false}`；`anthropic-messages` 供应商改发 `{base_url}/messages`（不带 stream）。最多 5 路并发、15s 超时；某候选探测成功即清除该 Key 的冷却封禁。
@@ -473,11 +474,11 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ### 6.9 供应商 Key 校验与模型推理测试（仅 Full）
 
 - **供应商页**的单把校验、全部校验和添加后校验使用 `POST /api/admin/verify-key`。传入 `provider` 与 `key_id` 或 `key_label`，后端从对应供应商读取指定 Key 和接口配置。显式指定的停用 Key 也能校验。兼容旧调用方的 `api_key`、`base_url`、`api_type` 入参。
-- **凭据校验**只发送鉴权的列表 GET 请求（Vertex AI 走 §6.7 的 Model Garden 目录），无需模型或路由。识别到模型列表时返回 `verdict: "valid"`，上游明确拒绝凭据时返回 `"invalid"`，列表接口缺失、无访问权限、限流、网络异常或响应无法识别时返回 `"unknown"`。校验结果包含 `valid`、`status`、`latency_ms`、`models_count` 及可选 `reason`、`error`。通过列表校验确认列表接口接受凭据，推理能力由模型测试验证。
+- **凭据校验**使用鉴权的列表 GET 请求。Vertex 项目模式走 §6.7 的 Model Garden 目录，Express 使用内置模型的 `countTokens`，两者均无生成请求。识别到模型列表或 Express 的 Token 数时返回 `verdict: "valid"`，上游明确拒绝凭据时返回 `"invalid"`，列表接口缺失、无访问权限、限流、网络异常或响应无法识别时返回 `"unknown"`。校验结果包含 `valid`、`status`、`latency_ms`、`models_count` 及可选 `reason`、`error`。
 - **校验结果**针对显式指定的已存 Key 保存到 `api_keys[].last_test`，响应附带同一对象和 `persisted` 写入结果。历史记录缺少 `verdict` 时，控制台视该 Key 为未校验。直接提供明文的旧调用方式只返回结果。
 - 请求可设 `include_models: true`。校验通过时，响应随同返回可识别的模型 ID 数组 `models`，供新增供应商后直接选模型。该数组来自同一次列表请求。
 - **模型页**的测试使用 `POST /api/admin/test-key`，传入 `{provider, key_id?, key_label?, model}`，模型页始终传明确的上游模型。兼容省略模型的调用方依次查找已配置路由、供应商预设，找不到时返回 `model_unspecified`。省略 Key 时取第一把启用 Key。
-- **推理测试**发送一句「你好」（`max_tokens: 16`、`stream: false`）。OpenAI 兼容使用 `POST /chat/completions`，Anthropic 使用 `POST /messages`。超时 20 秒，无重试。响应包括 `ok`、`valid`、`status`、`latency_ms`、`provider`、`key_id`、`key_label`、`model`、`model_source`、`api_type`、`reply_text`、`reason`、`err_type`、`error`、`rid`，结果显示在测试的模型来源旁。
+- **推理测试**发送一句「你好」（`max_tokens: 16`、`stream: false`）。Vertex Gemini 探测使用较低思考档和 256 Token 的上限，并校验是否返回正文。OpenAI 兼容使用 `POST /chat/completions`，Anthropic 使用 `POST /messages`，原生 Vertex 使用 `POST :generateContent`。超时 20 秒，无重试。响应包括 `ok`、`valid`、`status`、`latency_ms`、`provider`、`key_id`、`key_label`、`model`、`model_source`、`api_type`、`reply_text`、`reason`、`err_type`、`error`、`rid`，结果显示在测试的模型来源旁。
 - 推理测试写入请求轨迹（`source: "probe"`、`endpoint: "/admin/test-key"`），跳过用量账本。供应商 Key 校验状态和配置版本均独立于推理结果。
 
 ---

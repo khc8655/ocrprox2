@@ -275,9 +275,9 @@ func ApplyGeminiThinking(reqMap map[string]any, modelName string) {
 
 	is25 := strings.Contains(mName, "gemini-2.5") || strings.Contains(mName, "2.5-")
 	is25Pro := is25 && strings.Contains(mName, "pro")
-	is3x := strings.Contains(mName, "gemini-3") || strings.Contains(mName, "3.0-") || strings.Contains(mName, "3.1-") || strings.Contains(mName, "3.8-")
+	usesLevel := strings.Contains(mName, "gemini-3") || strings.Contains(mName, "gemini-4") || strings.Contains(mName, "3.0-") || strings.Contains(mName, "3.1-") || strings.Contains(mName, "3.8-")
 
-	if !hasEffort && !is25 && !is3x {
+	if !hasEffort || (!is25 && !usesLevel) {
 		return
 	}
 
@@ -308,6 +308,7 @@ func ApplyGeminiThinking(reqMap map[string]any, modelName string) {
 		} else {
 			google["thinking_config"] = map[string]any{
 				"include_thoughts": false,
+				"thinking_level":   "LOW",
 			}
 		}
 	} else if is25 {
@@ -324,7 +325,7 @@ func ApplyGeminiThinking(reqMap map[string]any, modelName string) {
 			"include_thoughts": true,
 			"thinking_budget":  budget,
 		}
-	} else if is3x {
+	} else if usesLevel {
 		level := "MEDIUM"
 		switch effort {
 		case "minimal", "low":

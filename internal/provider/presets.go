@@ -145,7 +145,7 @@ var catalogPresets = []PresetDef{
 		Name:            "Google Vertex AI",
 		Icon:            "vertexai-color",
 		Kind:            "vendor",
-		Version:         "1.2.0",
+		Version:         "1.3.0",
 		UpdatedAt:       "2026-12-04",
 		BaseURL:         "https://aiplatform.googleapis.com/v1beta1/projects/{project_id}/locations/global/endpoints/openapi",
 		ChatURL:         "https://aiplatform.googleapis.com/v1beta1/projects/{project_id}/locations/global/endpoints/openapi",
