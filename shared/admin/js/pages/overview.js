@@ -232,14 +232,6 @@
   function setupKeyboardShortcuts() {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        // 「⋯」菜单先于弹框关闭：菜单是最内层的浮层。但只有真正还挂在 DOM 上、
-        // 且可见的菜单才算「开着」—— 列表重绘会摘除旧浮层，死条目不能吞掉本该
-        // 关闭弹框的这一次 Esc。
-        if (pruneOpenMenus().length) {
-          closeAllMenus();
-          return;
-        }
-        // 确认框：Esc = 取消，不执行任何动作。
         const confirmDlg = $('confirmDialog');
         if (confirmDlg && !confirmDlg.hidden) {
           settleConfirmDialog(false);
@@ -250,25 +242,24 @@
           closeDialogById(requestError.id);
           return;
         }
-        for (const id of ['addProviderDialog', 'providerDialog']) {
+        if (pruneOpenMenus().length || pruneOpenPillSelects().length) {
+          closeAllMenus();
+          closeAllPillSelects();
+          return;
+        }
+        for (const id of ['nodeInstallOverlay', 'addProviderDialog', 'providerDialog', 'addModelDialog', 'modelEditDialog', 'hubRouteDialog', 'nodeEditDialog']) {
           const dialog = $(id);
           if (dialog && !dialog.hidden) {
             closeDialogById(id);
             return;
           }
         }
-        let closedSomething = false;
         // 「新增」编辑器（列表顶部的空白 .editor）：Esc 直接丢弃 —— 必须重绘它
         // 所属的列表，否则空白的 create 编辑器还留在 DOM 里（state 标志清了
         // 但视图没跟上）。create 编辑器可能属于当前页签之外的页签（切走过），
         // 所以按「归属页签」找，不按 state.activeTab 找。
         const createTab = anyCreateEditorTab();
-        if (createTab) {
-          closeCreateEditor(createTab);
-          closedSomething = true;
-        }
-        const installOverlay = $('nodeInstallOverlay');
-        if (installOverlay && !installOverlay.hidden) { closeNodeInstallOverlay(); closedSomething = true; }
+        if (createTab) closeCreateEditor(createTab);
         if (state.activeEditorKey) {
           state.activeEditorKey = null;
           state.nodeInstallFor = null;

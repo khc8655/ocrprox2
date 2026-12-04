@@ -1992,10 +1992,6 @@ toast(active ? '隐私遮罩已开启' : '隐私遮罩已关闭', 'info');
 function setupKeyboardShortcuts() {
 document.addEventListener('keydown', (e) => {
 if (e.key === 'Escape') {
-if (pruneOpenMenus().length) {
-closeAllMenus();
-return;
-}
 const confirmDlg = $('confirmDialog');
 if (confirmDlg && !confirmDlg.hidden) {
 settleConfirmDialog(false);
@@ -2006,21 +2002,20 @@ if (requestError && !requestError.hidden) {
 closeDialogById(requestError.id);
 return;
 }
-for (const id of ['addProviderDialog', 'providerDialog']) {
+if (pruneOpenMenus().length || pruneOpenPillSelects().length) {
+closeAllMenus();
+closeAllPillSelects();
+return;
+}
+for (const id of ['nodeInstallOverlay', 'addProviderDialog', 'providerDialog', 'addModelDialog', 'modelEditDialog', 'hubRouteDialog', 'nodeEditDialog']) {
 const dialog = $(id);
 if (dialog && !dialog.hidden) {
 closeDialogById(id);
 return;
 }
 }
-let closedSomething = false;
 const createTab = anyCreateEditorTab();
-if (createTab) {
-closeCreateEditor(createTab);
-closedSomething = true;
-}
-const installOverlay = $('nodeInstallOverlay');
-if (installOverlay && !installOverlay.hidden) { closeNodeInstallOverlay(); closedSomething = true; }
+if (createTab) closeCreateEditor(createTab);
 if (state.activeEditorKey) {
 state.activeEditorKey = null;
 state.nodeInstallFor = null;
@@ -2802,7 +2797,7 @@ addBtn.classList.toggle('btn--primary', !state.creatingProvider);
 addBtn.textContent = state.creatingProvider ? '收起' : '添加供应商';
 }
 function providerDialogSnapJson(pId, p) {
-const g = (id) => { const el = $(id); return el ? String(el.value ?? '') : ''; };
+const g = (id) => ($(id)?.value || '').trim();
 return JSON.stringify([
 g(`ed_p_name_${pId}`),
 g(`ed_p_${pId}_base`),
@@ -2832,7 +2827,7 @@ if (!pId) return false;
 const p = state.config?.providers?.[pId];
 if (!p) return false;
 const oldKeys = providerDialogBackup?.data.api_keys || [];
-return Boolean($(`new_key_lbl_${pId}`)?.value.trim() || $(`new_key_val_${pId}`)?.value.trim()
+return Boolean(enteredProviderKeyDraft($(`new_key_lbl_${pId}`)) || enteredProviderKeyDraft($(`new_key_val_${pId}`))
 || localKeyEditDirty($(`edit_key_${pId}`)))
 || providerDialogSnapJson(pId, p) !== providerDialogSnapVal
 || (p.api_keys || []).some((key, index) => key.key !== oldKeys[index]?.key);
@@ -2942,8 +2937,10 @@ function addProviderDialogDirty() {
 const dlg = $('addProviderDialog');
 if (!dlg || dlg.hidden) return false;
 const g = (id) => ($(id)?.value || '').trim();
-return Boolean(g('newProvName') || g('add_p_base') || g('add_p_ant') || g('newProvApiKey') || g('newProvKeyName') ||
-g('curlPasteInput') || providerAdvancedValues('add_p').some((value) => value && value !== '0'));
+return Boolean(g('newProvName') || g('add_p_base') || g('add_p_ant') ||
+enteredProviderKeyDraft($('newProvApiKey')) || enteredProviderKeyDraft($('newProvKeyName')) ||
+g('curlPasteInput') || providerAdvancedValues('add_p').some((value) => value && value !== '0') ||
+($('addProvProbeModels') && !g('addProvProbeModels')));
 }
 function requestCloseAddProviderDialog() {
 const dlg = $('addProviderDialog');
@@ -3024,7 +3021,7 @@ ${versionDate ? `<div class="text-xs text-muted mt-1">${eh(versionDate)}</div>` 
 ${generic ? providerEndpointFields(`ed_p_${pId}`, p, lockAttr) : `
 ${providerAddressField(`ed_p_${pId}_base`, baseLabel, p.base_url, baseDefault, lockAttr)}
 ${(p.anthropic_base_url || antDefault) ? providerAddressField(`ed_p_${pId}_ant`, 'Anthropic 独立地址', p.anthropic_base_url, antDefault, lockAttr) : ''}`}
-<div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div><div class="col-full"><div class="klist"><div id="p_keys_tbody_${pId}"></div><form class="form-2col kedit" id="edit_key_${pId}" hidden><label for="edit_key_name_${pId}">Key 名称</label><div><input class="input" id="edit_key_name_${pId}" name="key_name" required autocomplete="off"></div><label for="edit_key_secret_${pId}">API Key</label><div><input class="input privacy-mask" id="edit_key_secret_${pId}" name="secret" type="password" placeholder="留空保留原 Key" autocomplete="off"></div><label for="edit_key_rpm_${pId}">每分钟请求上限</label><div><input class="input input--short" id="edit_key_rpm_${pId}" name="rpm" type="number" min="0" step="1" placeholder="不限"></div><div class="col-full form-actions"><button class="btn btn--ghost" data-cancel-key-edit type="button">取消</button><button class="btn btn--primary" type="submit">确定</button></div></form><details class="kadd-details"><summary>添加 Key</summary><form class="kadd"><input class="input kadd-lbl" id="new_key_lbl_${pId}" aria-label="Key 名称" placeholder="Key 名称" autocomplete="off" required><input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" type="password" aria-label="API Key" placeholder="API Key" autocomplete="off" required><button class="btn" id="btn_add_key_${pId}" type="submit">添加</button></form></details></div></div><p class="col-full text-xs text-muted" id="providerKeySaveStatus" role="status"${isVaultProv ? '' : ' hidden'}>${isVaultProv ? '删除 Key 后即时保存到本机。' : ''}</p>
+<div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div><div class="col-full"><div class="klist"><div id="p_keys_tbody_${pId}"></div><form class="form-2col kedit" id="edit_key_${pId}" hidden><label for="edit_key_name_${pId}">Key 名称</label><div><input class="input" id="edit_key_name_${pId}" name="key_name" required autocomplete="off"></div><label for="edit_key_secret_${pId}">API Key</label><div><input class="input privacy-mask" id="edit_key_secret_${pId}" name="secret" type="password" placeholder="留空保留原 Key" autocomplete="new-password"></div><label for="edit_key_rpm_${pId}">每分钟请求上限</label><div><input class="input input--short" id="edit_key_rpm_${pId}" name="rpm" type="number" min="0" step="1" placeholder="不限"></div><div class="col-full form-actions"><button class="btn btn--ghost" data-cancel-key-edit type="button">取消</button><button class="btn btn--primary" type="submit">确定</button></div></form><details class="kadd-details"><summary>添加 Key</summary><form class="kadd"><input class="input kadd-lbl" id="new_key_lbl_${pId}" aria-label="Key 名称" placeholder="Key 名称" autocomplete="off" required><input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" type="password" aria-label="API Key" placeholder="API Key" autocomplete="new-password" required><button class="btn" id="btn_add_key_${pId}" type="submit">添加</button></form></details></div></div><p class="col-full text-xs text-muted" id="providerKeySaveStatus" role="status"${isVaultProv ? '' : ' hidden'}>${isVaultProv ? '删除 Key 后即时保存到本机。' : ''}</p>
 ${isVaultProv ? `
 <div class="col-full"><div class="section-bar"><span class="form-label">从中枢添加 Key（本地缺失的标签）</span><div class="fields"><button class="btn btn--sm" id="btn_vault_add_keys_${pId}" type="button">从中枢添加</button></div></div><div class="probe-pills-wrap hidden" id="vault_keys_pick_${pId}" hidden></div><div class="form-actions hidden" id="vault_keys_actions_${pId}" hidden><button class="btn btn--sm btn--primary" id="btn_vault_fetch_keys_${pId}" type="button">拉取所选 Key</button></div></div>` : ''}
 <div class="col-full snippet-box hidden" id="oauth_box_${pId}" hidden><div class="snippet-header"><span class="form-label">MiniMax OAuth 设备授权码:</span><span class="pill pill--amber" id="oauth_status_${pId}">等待扫码...</span></div><div class="text-sm mt-1">请点击访问：<a id="oauth_link_${pId}" target="_blank" rel="noopener noreferrer" class="tabular"></a> 并在页面中输入验证码：<strong class="tabular" id="oauth_code_${pId}"></strong></div></div>
@@ -3244,8 +3241,19 @@ function providerOriginPill(provider) {
 if (isHubMode()) return '';
 return provider.origin === 'vault' ? '<span class="pill pill--accent">Hub 同步</span>' : '<span class="pill">本地添加</span>';
 }
+function watchProviderKeyDraft(input) {
+input.addEventListener('input', () => {
+if (document.activeElement === input) input.dataset.edited = '1';
+});
+}
+function enteredProviderKeyDraft(input) {
+return Boolean(input?.dataset.edited && input.value.trim());
+}
 function localKeyEditDirty(form) {
-return Boolean(form?.dataset.dirty && !form.hidden && form.dataset.keyRef);
+if (!form || form.hidden || !form.dataset.keyRef) return false;
+const { key_name: name, rpm, secret } = form.elements;
+return Boolean((name.dataset.edited && name.value.trim() !== name.defaultValue) ||
+(rpm.dataset.edited && Number(rpm.value) !== Number(rpm.defaultValue)) || enteredProviderKeyDraft(secret));
 }
 function focusPendingLocalKeyEdit(form) {
 if (!localKeyEditDirty(form)) return false;
@@ -3256,7 +3264,7 @@ return true;
 function closeLocalKeyEdit(form) {
 form.reset();
 delete form.dataset.keyRef;
-delete form.dataset.dirty;
+for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) delete field.dataset.edited;
 form.hidden = true;
 }
 function openProviderKeyEdit(pId, key) {
@@ -3264,9 +3272,9 @@ const form = $(`edit_key_${pId}`);
 if (focusPendingLocalKeyEdit(form)) return;
 form.reset();
 form.dataset.keyRef = key.id || key.label;
-delete form.dataset.dirty;
-form.elements.key_name.value = key.label || key.id;
-form.elements.rpm.value = key.max_rpm || '';
+for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) delete field.dataset.edited;
+form.elements.key_name.value = form.elements.key_name.defaultValue = key.label || key.id;
+form.elements.rpm.value = form.elements.rpm.defaultValue = key.max_rpm || '';
 form.elements.secret.disabled = key.auth_type === 'oauth_device';
 form.elements.secret.placeholder = form.elements.secret.disabled ? '通过 OAuth 重新授权更新' : '留空保留原 Key';
 form.hidden = false;
@@ -3303,9 +3311,7 @@ clk(form.querySelector('[data-cancel-key-edit]'), () => {
 if (!button.disabled) closeLocalKeyEdit(form);
 });
 rejectMultilineKeyPaste(form.elements.secret);
-form.addEventListener('input', () => {
-if (!form.hidden && form.dataset.keyRef) form.dataset.dirty = '1';
-});
+for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) watchProviderKeyDraft(field);
 form.addEventListener('submit', async (event) => {
 event.preventDefault();
 if (button.disabled || form.hidden || !form.dataset.keyRef) return;
@@ -3506,6 +3512,8 @@ if (addKeyBtn) {
 const label = q(`#new_key_lbl_${pId}`);
 const value = q(`#new_key_val_${pId}`);
 rejectMultilineKeyPaste(value);
+watchProviderKeyDraft(label);
+watchProviderKeyDraft(value);
 addKeyBtn.form.addEventListener('submit', async (event) => {
 event.preventDefault();
 if (addKeyBtn.disabled) return;
@@ -3534,6 +3542,8 @@ renderProvidersList();
 }
 label.value = '';
 value.value = '';
+delete label.dataset.edited;
+delete value.dataset.edited;
 label.focus();
 });
 }
@@ -4439,7 +4449,7 @@ if (!dlg || !body) return;
 body.innerHTML = `
 <div id="newProvVaultGroup" hidden><div class="section-bar"><span class="form-label">选择中枢托管供应商</span><span class="text-xs text-muted" id="newProvVaultHint" role="status"></span></div><div class="probe-pills-wrap" id="newProvVaultPick"></div></div><div class="form-2col dialog-fields" id="newProvForm"><label for="newProvName">名称</label><div><input class="input" id="newProvName" autocomplete="off" required></div>
 ${providerEndpointFields('add_p', {})}
-<div class="col-full text-xs text-muted">至少填写一个接口地址。</div><label for="newProvKeyName">Key 名称</label><div><input class="input" id="newProvKeyName" autocomplete="off" required></div><label for="newProvApiKey">API Key</label><div><input class="input input--code privacy-mask" id="newProvApiKey" type="password" autocomplete="off" required></div>
+<div class="col-full text-xs text-muted">至少填写一个接口地址。</div><label for="newProvKeyName">Key 名称</label><div><input class="input" id="newProvKeyName" autocomplete="off" required></div><label for="newProvApiKey">API Key</label><div><input class="input input--code privacy-mask" id="newProvApiKey" type="password" autocomplete="new-password" required></div>
 ${isHubMode() ? '' : '<label>模型列表</label><div class="fields"><input type="hidden" id="addProvProbeModels"><span class="text-xs text-muted">添加后从上游拉取</span></div>'}
 ${providerAdvanced('add_p', {})}
 </div><div class="form-group hidden" id="curlPasteWrap" hidden><label class="form-label" for="curlPasteInput">cURL 命令</label><textarea class="textarea input--code privacy-mask" id="curlPasteInput" placeholder="粘贴完整命令，自动识别接口地址和密钥"></textarea></div><input type="hidden" id="newProvSource" value="custom">
@@ -4466,6 +4476,8 @@ footRight.innerHTML = `<button class="btn btn--ghost" id="btnCancelAddProvider" 
 mountProviderAdvanced('add_p', {});
 if (!isHubMode()) mountFormSwitch('addProvProbeModels', true, '添加后从上游拉取模型列表');
 rejectMultilineKeyPaste($('newProvApiKey'));
+watchProviderKeyDraft($('newProvApiKey'));
+watchProviderKeyDraft($('newProvKeyName'));
 wireAddProviderDialog(modes);
 applyNewProvSourceMode();
 openDialog(dlg, { focus: 'newProvName' });
@@ -4585,7 +4597,7 @@ models: Object.keys(state.config?.agent_models || {}).sort(),
 const nodeTokenMem = new Map();
 const nodeAdminPassMem = new Map();
 const nodeCreateDraft = { name: '', role: 'full', leaseHours: '', graceHours: '', providers: ['*'], models: ['*'] };
-const nodeDialogState = { open: false, mode: '', nodeId: '', dirty: false, suspended: false };
+const nodeDialogState = { open: false, mode: '', nodeId: '', snapshot: '', suspended: false };
 const nodeScopeDraft = { role: 'full', provAll: true, provs: [], modelAll: true, models: [] };
 let nodeInstallReturnEl = null;
 function getStableNodeAdminPass(nodeId, role) {
@@ -4953,7 +4965,6 @@ onClick: () => {
 if (isProv) nodeScopeDraft.provAll = true;
 else nodeScopeDraft.modelAll = true;
 mountNodeScopeChips(hostId, kind);
-if (!allOn) markNodeDialogDirty();
 },
 }));
 const options = isProv ? templateScopeOptions().providers : templateScopeOptions().models;
@@ -4980,7 +4991,6 @@ nodeScopeDraft.models = next
 : nodeScopeDraft.models.filter((v) => v !== opt);
 }
 mountNodeScopeChips(hostId, kind);
-markNodeDialogDirty();
 },
 }));
 }
@@ -4991,8 +5001,15 @@ if (!v) return '—';
 const hubV = Number(state.config?._version) || 0;
 return hubV && v >= hubV ? `v${v}（最新）` : `v${v}（中枢 v${hubV}）`;
 }
-function markNodeDialogDirty() {
-nodeDialogState.dirty = true;
+function nodeDialogSnapshot() {
+return JSON.stringify({
+name: $('nodeEditName')?.value.trim(),
+role: nodeScopeDraft.role,
+lease: nodeHoursToSeconds($('nodeEditLease')?.value, 24),
+grace: nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true),
+providers: collectNodeScope('providers').sort(),
+models: collectNodeScope('models').sort(),
+});
 }
 function currentNodeFromDialog() {
 return (state.nodes || []).find((n) => n.id === nodeDialogState.nodeId) || null;
@@ -5068,7 +5085,6 @@ value: leaseHours,
 customUnit: '小时',
 min: 0.5,
 step: 'any',
-onChange: () => markNodeDialogDirty(),
 }).el);
 }
 const graceSlot = $('nodeEditGraceSlot');
@@ -5084,7 +5100,6 @@ value: graceHours,
 customUnit: '小时',
 min: 0,
 step: 'any',
-onChange: () => markNodeDialogDirty(),
 }).el);
 }
 mountNodeScopeChips('nodeEditProvChips', 'providers');
@@ -5093,7 +5108,6 @@ body.querySelectorAll('[data-node-role]').forEach((btn) => {
 clk(btn, () => {
 nodeScopeDraft.role = btn.getAttribute('data-node-role') || 'full';
 body.querySelectorAll('[data-node-role]').forEach((b) => b.classList.toggle('on', b === btn));
-markNodeDialogDirty();
 });
 });
 const footLeft = $('nodeEditFootLeft');
@@ -5178,10 +5192,10 @@ if (!dlg) return;
 nodeDialogState.open = true;
 nodeDialogState.mode = mode;
 nodeDialogState.nodeId = node?.id || '';
-nodeDialogState.dirty = false;
 nodeDialogState.suspended = false;
 initNodeScopeDraft(node, mode);
 buildNodeDialogBody(node, mode);
+nodeDialogState.snapshot = nodeDialogSnapshot();
 openDialog(dlg, { focus: 'nodeEditName' });
 }
 function openNodeDetail(nodeId) {
@@ -5193,7 +5207,7 @@ openNodeEditDialog('edit', node);
 }
 async function requestCloseNodeEditDialog() {
 if (!nodeDialogState.open || nodeDialogState.suspended) return;
-if (nodeDialogState.dirty) {
+if (nodeDialogSnapshot() !== nodeDialogState.snapshot) {
 const ok = await confirmDialog({
 title: '放弃未保存的更改？',
 message: '当前弹框里有尚未保存的修改，关闭后将丢弃。',
@@ -5215,7 +5229,7 @@ nodeDialogState.suspended = false;
 if (nodeDialogState.mode === 'create') state.creatingNode = false;
 nodeDialogState.mode = '';
 nodeDialogState.nodeId = '';
-nodeDialogState.dirty = false;
+nodeDialogState.snapshot = '';
 if (dlg) closeDialog(dlg);
 renderNodesList();
 }
@@ -5304,9 +5318,9 @@ toast(enable ? '节点已恢复' : '节点已吊销', 'ok');
 await loadNodesData();
 const fresh = (state.nodes || []).find((n) => n.id === node.id);
 if (fresh && nodeDialogState.open && nodeDialogState.nodeId === node.id && !nodeDialogState.suspended) {
-nodeDialogState.dirty = false;
 initNodeScopeDraft(fresh, 'edit');
 buildNodeDialogBody(fresh, 'edit');
+nodeDialogState.snapshot = nodeDialogSnapshot();
 }
 } else {
 toast((res && res.error) || (enable ? '恢复节点失败' : '吊销节点失败'), 'err');
@@ -5437,24 +5451,7 @@ const node = currentNodeFromDialog();
 if (node) rotateNodeFromDialog(node);
 });
 clk($('btnCloseNodeInstallFoot'), () => closeNodeInstallOverlay());
-const body = $('nodeEditBody');
-if (body) {
-body.addEventListener('input', () => {
-nodeDialogState.dirty = true;
-});
-}
 registerDialog('nodeEditDialog', () => requestCloseNodeEditDialog());
-document.addEventListener('keydown', (e) => {
-if (e.key !== 'Escape') return;
-const install = $('nodeInstallOverlay');
-if (install && !install.hidden) return;
-const confirmDlg = $('confirmDialog');
-if (confirmDlg && !confirmDlg.hidden) return;
-if (!nodeDialogState.open || nodeDialogState.suspended) return;
-e.preventDefault();
-e.stopPropagation();
-requestCloseNodeEditDialog();
-}, true);
 }
 window.addEventListener('DOMContentLoaded', setupNodeDialogs);
 function candCooldownSec(pId, keyLabel) {
@@ -5809,7 +5806,6 @@ return `
 function togglePickerModel(st, mo, next, hooks) {
 if (next) st.pickedModels.add(mo);
 else st.pickedModels.delete(mo);
-if (hooks.onDirty) hooks.onDirty();
 hooks.draw();
 if (hooks.onPicked) hooks.onPicked();
 }
@@ -5818,7 +5814,6 @@ $(`${prefix}_filter`)?.addEventListener('input', () => hooks.draw());
 clk($(`${prefix}_reprobe`), () => hooks.probe());
 clk($(`${prefix}_manual`), () => {
 st.manualOpen = !st.manualOpen;
-if (hooks.onDirty) hooks.onDirty();
 hooks.draw();
 if (st.manualOpen) $(`${prefix}_manual_text`)?.focus();
 });
@@ -5826,7 +5821,6 @@ clk($(`${prefix}_manual_ok`), () => {
 const lines = String($(`${prefix}_manual_text`)?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
 if (!lines.length) return toast('请先填写至少一个模型 ID', 'warn');
 for (const m of lines) st.pickedModels.add(m);
-if (hooks.onDirty) hooks.onDirty();
 const ta = $(`${prefix}_manual_text`);
 if (ta) ta.value = '';
 hooks.draw();
@@ -5884,10 +5878,12 @@ else note.textContent = ts && n ? `${fmtTime(ts)}拉取 · ${n} 个上游模型`
 note.title = note.textContent;
 }
 async function changePickerProv(st, nextId, hooks) {
-if (st.pickedModels.size > 0 || st.keyLabel) {
+if (nextId === st.provId) return;
+const manual = $(`${hooks.prefix}_manual_text`);
+if (st.pickedModels.size > 0 || manual?.value.trim()) {
 const ok = await confirmDialog({
 title: '更换供应商？',
-message: '已选的 Key 与上游模型会被清空。',
+message: '已填写或已勾选的模型会被清空。',
 danger: true,
 confirmText: '更换',
 });
@@ -6025,7 +6021,6 @@ provId: '',
 keyLabel: '',
 pickedModels: new Set(),
 names: Object.create(null), // 上游模型 → 对外模型名草稿（'' = 跟随上游）
-dirty: false,
 manualOpen: false,
 probingFor: '',
 probeError: '',
@@ -6034,7 +6029,6 @@ function amPickerHooks() {
 return {
 draw: drawAddModels,
 probe: () => probePicker(amState, drawAddModels),
-onDirty: () => { amState.dirty = true; },
 onPicked: () => {
 drawAddNames();
 drawAddSummary();
@@ -6045,7 +6039,7 @@ function amProvChanged() {
 amState.names = Object.create(null);
 amState.manualOpen = false;
 amState.probeError = '';
-amState.dirty = true;
+$('am_manual_text').value = '';
 drawAddKeySection();
 drawAddModels();
 drawAddNames();
@@ -6053,13 +6047,13 @@ drawAddNames();
 function onAddProvChange(nextId) {
 return changePickerProv(amState, nextId, {
 provSlotId: 'am_prov_slot',
+prefix: 'am',
 draw: drawAddModels,
 afterChange: () => amProvChanged(),
 });
 }
 function drawAddKeySection() {
 mountSourceKeyPicker($('am_key_slot'), amState, () => {
-amState.dirty = true;
 drawAddSummary();
 });
 drawAddSummary();
@@ -6102,7 +6096,6 @@ box.innerHTML = `<input class="input input--code" id="am_name_one" aria-label="�
 const inp = $('am_name_one');
 inp?.addEventListener('input', () => {
 amState.names[m] = inp.value;
-amState.dirty = true;
 updateAddNameHint();
 });
 } else {
@@ -6110,7 +6103,6 @@ box.innerHTML = models.map((m) => `<div class="input-row mt-1">${lineText(m)}<in
 box.querySelectorAll('input[data-amname]').forEach((inp) => {
 inp.addEventListener('input', () => {
 amState.names[inp.getAttribute('data-amname')] = inp.value;
-amState.dirty = true;
 updateAddNameHint();
 });
 });
@@ -6145,13 +6137,12 @@ mountUsableProviderPill($('am_prov_slot'), 'am_prov', amState.provId, (val) => o
 $('am_maxc_slot').appendChild(makeSegPicker({
 id: 'am_maxc', value: '0', min: 0,
 presets: [0, 2, 4, 8].map((n) => ({ value: n, label: n ? String(n) : '不限' })),
-onChange: () => { amState.dirty = true; },
 }).el);
 for (const [id, label] of [
 ['am_noreas', '剥离思考'], ['am_nonstream', '强制非流式'],
 ]) {
 mountFormSwitch(id, id === 'am_noreas' && routePurpose(routeStrategy({})) === 'batch',
-label, false, () => { amState.dirty = true; });
+label);
 }
 toggle('am_test', !isHubMode());
 wirePicker('am', amState, amPickerHooks());
@@ -6164,17 +6155,20 @@ function openAddModelDialog(providerId = '') {
 resetPickerState(amState);
 amState.provId = typeof providerId === 'string' ? providerId : '';
 amState.names = Object.create(null);
-amState.dirty = false;
 resetTestOut('am_test_out');
 buildAddForm();
+amState.initialOptions = addModelOptions();
 openDialog('addModelDialog', { focus: amState.provId ? 'am_filter' : 'am_prov' });
 if (amState.provId && !Object.hasOwn(state.probedModelsByProvider, amState.provId)) {
 probePicker(amState, drawAddModels);
 }
 }
+function addModelOptions() {
+return JSON.stringify(['am_noreas', 'am_nonstream', 'am_maxc'].map((id) => $(id)?.value));
+}
 async function requestCloseAddDialog() {
 if (amState.testing || amState.saving) return;
-if (amState.dirty) {
+if (amState.pickedModels.size > 0 || $('am_manual_text')?.value.trim() || addModelOptions() !== amState.initialOptions) {
 const ok = await confirmDialog({
 title: '放弃添加模型？',
 message: '已选的供应商、Key 与上游模型不会被保存。',
@@ -6267,7 +6261,6 @@ await loadData();
 drawAddSummary();
 return;
 }
-amState.dirty = false;
 closeDialog('addModelDialog');
 flashModelRow(savedNames[0]);
 }
@@ -6293,7 +6286,26 @@ return String(c.target_model || '').trim() || String(edDlg.orig || '');
 function isEdDirty() {
 if (!edDlg.draft) return false;
 const nameVal = String($('ed_m_name')?.value ?? '').trim();
-return JSON.stringify({ name: nameVal, draft: edDlg.draft }) !== edDlg.snapshot;
+const pendingSources = $('me_add_box')?.hidden === false &&
+(edAdd.pickedModels.size > 0 || $('me_ac_manual_text')?.value.trim());
+return Boolean(pendingSources) || routeEditorSnapshot(nameVal, edDlg.draft) !== edDlg.snapshot;
+}
+function routeEditorSnapshot(name, draft) {
+const copy = structuredClone(draft);
+copy.enabled = copy.enabled !== false;
+copy.no_reasoning = Boolean(copy.no_reasoning);
+copy.force_non_stream = Boolean(copy.force_non_stream);
+normCands(copy.candidates);
+if (copy.routing_options) {
+copy.routing_options.disable_failover = Boolean(copy.routing_options.disable_failover);
+copy.routing_options.minimum_vision_effort = Boolean(copy.routing_options.minimum_vision_effort);
+copy.routing_options.rate_limit_policy ||= '';
+copy.routing_options.first_byte_timeout_sec ||= 0;
+}
+return JSON.stringify({ name: name.trim(), draft: copy }, (_, value) => {
+if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+});
 }
 async function requestCloseEditDialog() {
 if (edDlg.testing || edDlg.saving) return;
@@ -6400,6 +6412,7 @@ const setOption = (key, value) => {
 const next = draft.routing_options ??= ['round_robin', 'fast'].includes(strategy) ? { affinity: 'off' } : {};
 if (value === undefined) delete next[key];
 else next[key] = value;
+if (!edDlg.startedWithOptions && !Object.keys(next).length) delete draft.routing_options;
 };
 box.innerHTML = `<div class="form-2col route-options">
 ${purpose === 'ordered' ? '<label>分配顺序</label><div id="ed_route_distribution"></div>' : ''}
@@ -6417,7 +6430,7 @@ presets: [
 { value: 'fast', label: '速度优先' },
 ],
 value: strategy, custom: false,
-onChange: (value) => setEditRouteStrategy(value),
+onChange: (value, changed) => { if (changed) setEditRouteStrategy(value); },
 }).el);
 }
 const affinity = $('ed_route_affinity');
@@ -6425,7 +6438,7 @@ const affinityPicker = makePillSelect({
 ariaLabel: '会话保持',
 options: [{ value: 'auto', label: '自动' }, { value: 'session', label: '整个会话' }, { value: 'turn', label: '一轮之内' }],
 value: mode === 'off' ? 'auto' : mode,
-onChange: (value) => setOption('affinity', value),
+onChange: (value, option, changed) => { if (changed) setOption('affinity', value); },
 });
 affinity.appendChild(affinityPicker.el);
 toggle(affinity, mode !== 'off');
@@ -6444,7 +6457,7 @@ $('ed_route_rate').appendChild(makePillSelect({
 ariaLabel: '被限流时',
 options: [{ value: '', label: '默认' }, { value: 'keep', label: '保持原位' }, { value: 'last', label: '排到最后' }],
 value: options.rate_limit_policy || '',
-onChange: (value) => setOption('rate_limit_policy', value || undefined),
+onChange: (value, option, changed) => { if (changed) setOption('rate_limit_policy', value || undefined); },
 }).el);
 const timeout = $('ed_route_timeout');
 timeout.addEventListener('input', () => {
@@ -6712,10 +6725,10 @@ const m = creating ? { enabled: true, origin: isHubMode() ? 'vault' : 'local', c
 if (!m) return;
 const clone = JSON.parse(JSON.stringify(m));
 clone.candidates = Array.isArray(clone.candidates) ? clone.candidates : [];
-edDlg = { orig: mName, draft: clone, snapshot: '', creating };
+edDlg = { orig: mName, draft: clone, snapshot: '', startedWithOptions: Boolean(clone.routing_options), creating };
 resetTestOut('me_test_out');
 buildEditForm();
-edDlg.snapshot = JSON.stringify({ name: mName, draft: edDlg.draft });
+edDlg.snapshot = routeEditorSnapshot(mName, edDlg.draft);
 drawEdHeader();
 openDialog('modelEditDialog', { focus: 'ed_m_name' });
 }
@@ -6734,8 +6747,12 @@ syncEdAddButton();
 function onEdAddProvChange(nextId) {
 return changePickerProv(edAdd, nextId, {
 provSlotId: 'me_ac_prov_slot',
+prefix: 'me_ac',
 draw: drawEdAddModels,
-afterChange: drawEdAddKeys,
+afterChange: () => {
+$('me_ac_manual_text').value = '';
+drawEdAddKeys();
+},
 });
 }
 function buildEdAddSourcePanel() {
@@ -7020,18 +7037,6 @@ clk($('btnCancelEditModel'), () => requestCloseEditDialog());
 clk($('btnSaveEditModel'), () => saveEditModel());
 clk($('btnDelModel'), () => deleteEditModel());
 clk($('btnAddModel'), () => openAddModelDialog());
-document.addEventListener('keydown', (e) => {
-if (e.key !== 'Escape') return;
-const confirmDlg = $('confirmDialog');
-if (confirmDlg && !confirmDlg.hidden) return;
-const edDlgEl = $('modelEditDialog');
-const addDlgEl = $('addModelDialog');
-if (edDlgEl && !edDlgEl.hidden) {
-setTimeout(() => requestCloseEditDialog(), 0);
-return;
-}
-if (addDlgEl && !addDlgEl.hidden) setTimeout(() => requestCloseAddDialog(), 0);
-});
 }
 window.addEventListener('DOMContentLoaded', setupModelsPage);
 function templateRouteMissingKeyLabels(mName, tpl, localProviders) {

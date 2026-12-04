@@ -32,7 +32,7 @@
   const nodeCreateDraft = { name: '', role: 'full', leaseHours: '', graceHours: '', providers: ['*'], models: ['*'] };
   // 节点弹框状态：create（添加节点）与 edit（节点详情）共用同一个 .dialog。
   // suspended = 安装命令弹框临时盖在详情弹框上（hide 不重建，关闭后原样恢复）。
-  const nodeDialogState = { open: false, mode: '', nodeId: '', dirty: false, suspended: false };
+  const nodeDialogState = { open: false, mode: '', nodeId: '', snapshot: '', suspended: false };
   // 弹框内的范围芯片草稿：全部（*）或具体清单；保存时写回 scope。
   const nodeScopeDraft = { role: 'full', provAll: true, provs: [], modelAll: true, models: [] };
   let nodeInstallReturnEl = null;
@@ -551,7 +551,6 @@
         if (isProv) nodeScopeDraft.provAll = true;
         else nodeScopeDraft.modelAll = true;
         mountNodeScopeChips(hostId, kind);
-        if (!allOn) markNodeDialogDirty();
       },
     }));
     const options = isProv ? templateScopeOptions().providers : templateScopeOptions().models;
@@ -579,7 +578,6 @@
               : nodeScopeDraft.models.filter((v) => v !== opt);
           }
           mountNodeScopeChips(hostId, kind);
-          markNodeDialogDirty();
         },
       }));
     }
@@ -593,8 +591,15 @@
     return hubV && v >= hubV ? `v${v}（最新）` : `v${v}（中枢 v${hubV}）`;
   }
 
-  function markNodeDialogDirty() {
-    nodeDialogState.dirty = true;
+  function nodeDialogSnapshot() {
+    return JSON.stringify({
+      name: $('nodeEditName')?.value.trim(),
+      role: nodeScopeDraft.role,
+      lease: nodeHoursToSeconds($('nodeEditLease')?.value, 24),
+      grace: nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true),
+      providers: collectNodeScope('providers').sort(),
+      models: collectNodeScope('models').sort(),
+    });
   }
 
   function currentNodeFromDialog() {
@@ -679,7 +684,6 @@
         customUnit: '小时',
         min: 0.5,
         step: 'any',
-        onChange: () => markNodeDialogDirty(),
       }).el);
     }
 
@@ -696,7 +700,6 @@
         customUnit: '小时',
         min: 0,
         step: 'any',
-        onChange: () => markNodeDialogDirty(),
       }).el);
     }
 
@@ -707,7 +710,6 @@
       clk(btn, () => {
         nodeScopeDraft.role = btn.getAttribute('data-node-role') || 'full';
         body.querySelectorAll('[data-node-role]').forEach((b) => b.classList.toggle('on', b === btn));
-        markNodeDialogDirty();
       });
     });
 
@@ -799,10 +801,10 @@
     nodeDialogState.open = true;
     nodeDialogState.mode = mode;
     nodeDialogState.nodeId = node?.id || '';
-    nodeDialogState.dirty = false;
     nodeDialogState.suspended = false;
     initNodeScopeDraft(node, mode);
     buildNodeDialogBody(node, mode);
+    nodeDialogState.snapshot = nodeDialogSnapshot();
     openDialog(dlg, { focus: 'nodeEditName' });
   }
 
@@ -817,7 +819,7 @@
 
   async function requestCloseNodeEditDialog() {
     if (!nodeDialogState.open || nodeDialogState.suspended) return;
-    if (nodeDialogState.dirty) {
+    if (nodeDialogSnapshot() !== nodeDialogState.snapshot) {
       const ok = await confirmDialog({
         title: '放弃未保存的更改？',
         message: '当前弹框里有尚未保存的修改，关闭后将丢弃。',
@@ -841,7 +843,7 @@
     if (nodeDialogState.mode === 'create') state.creatingNode = false;
     nodeDialogState.mode = '';
     nodeDialogState.nodeId = '';
-    nodeDialogState.dirty = false;
+    nodeDialogState.snapshot = '';
     if (dlg) closeDialog(dlg);
     renderNodesList();
   }
@@ -940,9 +942,9 @@
         await loadNodesData();
         const fresh = (state.nodes || []).find((n) => n.id === node.id);
         if (fresh && nodeDialogState.open && nodeDialogState.nodeId === node.id && !nodeDialogState.suspended) {
-          nodeDialogState.dirty = false;
           initNodeScopeDraft(fresh, 'edit');
           buildNodeDialogBody(fresh, 'edit');
+          nodeDialogState.snapshot = nodeDialogSnapshot();
         }
       } else {
         toast((res && res.error) || (enable ? '恢复节点失败' : '吊销节点失败'), 'err');
@@ -1088,29 +1090,8 @@
       if (node) rotateNodeFromDialog(node);
     });
     clk($('btnCloseNodeInstallFoot'), () => closeNodeInstallOverlay());
-    // 文本输入的脏检查走委托（弹框主体每次打开都重建，监听器挂在容器上）；
-    // 芯片 / 分段的点击在各自 handler 里标脏。
-    const body = $('nodeEditBody');
-    if (body) {
-      body.addEventListener('input', () => {
-        nodeDialogState.dirty = true;
-      });
-    }
-    // 遮罩点击走 closeDialogById → 这个 closer；Esc 在下面统一接管（有改动先确认）。
+    // Esc 和遮罩点击都走注册的关闭动作。
     registerDialog('nodeEditDialog', () => requestCloseNodeEditDialog());
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      // 安装命令弹框开着：交给全局 Esc（closeNodeInstallOverlay 会恢复被挂起的详情弹框）。
-      const install = $('nodeInstallOverlay');
-      if (install && !install.hidden) return;
-      // 确认框开着：全局 Esc 会把它当「取消」结掉，这里不抢。
-      const confirmDlg = $('confirmDialog');
-      if (confirmDlg && !confirmDlg.hidden) return;
-      if (!nodeDialogState.open || nodeDialogState.suspended) return;
-      e.preventDefault();
-      e.stopPropagation();
-      requestCloseNodeEditDialog();
-    }, true);
   }
 
   window.addEventListener('DOMContentLoaded', setupNodeDialogs);

@@ -50,7 +50,7 @@
   // 脏检查：弹框打开时抓一份「表单值 + Key 结构」快照，关闭前对比。
   // last_test 等测试结论不算改动（测试不是编辑）；Key 增删 / 开关 / 权重算。
   function providerDialogSnapJson(pId, p) {
-    const g = (id) => { const el = $(id); return el ? String(el.value ?? '') : ''; };
+    const g = (id) => ($(id)?.value || '').trim();
     return JSON.stringify([
       g(`ed_p_name_${pId}`),
       g(`ed_p_${pId}_base`),
@@ -86,7 +86,7 @@
     const p = state.config?.providers?.[pId];
     if (!p) return false;
     const oldKeys = providerDialogBackup?.data.api_keys || [];
-    return Boolean($(`new_key_lbl_${pId}`)?.value.trim() || $(`new_key_val_${pId}`)?.value.trim()
+    return Boolean(enteredProviderKeyDraft($(`new_key_lbl_${pId}`)) || enteredProviderKeyDraft($(`new_key_val_${pId}`))
       || localKeyEditDirty($(`edit_key_${pId}`)))
       || providerDialogSnapJson(pId, p) !== providerDialogSnapVal
       || (p.api_keys || []).some((key, index) => key.key !== oldKeys[index]?.key);
@@ -208,8 +208,10 @@
     const dlg = $('addProviderDialog');
     if (!dlg || dlg.hidden) return false;
     const g = (id) => ($(id)?.value || '').trim();
-    return Boolean(g('newProvName') || g('add_p_base') || g('add_p_ant') || g('newProvApiKey') || g('newProvKeyName') ||
-      g('curlPasteInput') || providerAdvancedValues('add_p').some((value) => value && value !== '0'));
+    return Boolean(g('newProvName') || g('add_p_base') || g('add_p_ant') ||
+      enteredProviderKeyDraft($('newProvApiKey')) || enteredProviderKeyDraft($('newProvKeyName')) ||
+      g('curlPasteInput') || providerAdvancedValues('add_p').some((value) => value && value !== '0') ||
+      ($('addProvProbeModels') && !g('addProvProbeModels')));
   }
 
   function requestCloseAddProviderDialog() {
@@ -314,7 +316,7 @@
               <label for="edit_key_name_${pId}">Key 名称</label>
               <div><input class="input" id="edit_key_name_${pId}" name="key_name" required autocomplete="off"></div>
               <label for="edit_key_secret_${pId}">API Key</label>
-              <div><input class="input privacy-mask" id="edit_key_secret_${pId}" name="secret" type="password" placeholder="留空保留原 Key" autocomplete="off"></div>
+                <div><input class="input privacy-mask" id="edit_key_secret_${pId}" name="secret" type="password" placeholder="留空保留原 Key" autocomplete="new-password"></div>
               <label for="edit_key_rpm_${pId}">每分钟请求上限</label>
               <div><input class="input input--short" id="edit_key_rpm_${pId}" name="rpm" type="number" min="0" step="1" placeholder="不限"></div>
               <div class="col-full form-actions">
@@ -326,7 +328,7 @@
               <summary>添加 Key</summary>
               <form class="kadd">
                 <input class="input kadd-lbl" id="new_key_lbl_${pId}" aria-label="Key 名称" placeholder="Key 名称" autocomplete="off" required>
-                <input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" type="password" aria-label="API Key" placeholder="API Key" autocomplete="off" required>
+                <input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" type="password" aria-label="API Key" placeholder="API Key" autocomplete="new-password" required>
                 <button class="btn" id="btn_add_key_${pId}" type="submit">添加</button>
               </form>
             </details>
@@ -596,8 +598,23 @@
     return provider.origin === 'vault' ? '<span class="pill pill--accent">Hub 同步</span>' : '<span class="pill">本地添加</span>';
   }
 
+  // Some password managers fill credential controls before the operator edits
+  // them. Only a draft entered in the focused field counts when closing.
+  function watchProviderKeyDraft(input) {
+    input.addEventListener('input', () => {
+      if (document.activeElement === input) input.dataset.edited = '1';
+    });
+  }
+
+  function enteredProviderKeyDraft(input) {
+    return Boolean(input?.dataset.edited && input.value.trim());
+  }
+
   function localKeyEditDirty(form) {
-    return Boolean(form?.dataset.dirty && !form.hidden && form.dataset.keyRef);
+    if (!form || form.hidden || !form.dataset.keyRef) return false;
+    const { key_name: name, rpm, secret } = form.elements;
+    return Boolean((name.dataset.edited && name.value.trim() !== name.defaultValue) ||
+      (rpm.dataset.edited && Number(rpm.value) !== Number(rpm.defaultValue)) || enteredProviderKeyDraft(secret));
   }
 
   function focusPendingLocalKeyEdit(form) {
@@ -610,7 +627,7 @@
   function closeLocalKeyEdit(form) {
     form.reset();
     delete form.dataset.keyRef;
-    delete form.dataset.dirty;
+    for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) delete field.dataset.edited;
     form.hidden = true;
   }
 
@@ -619,9 +636,9 @@
     if (focusPendingLocalKeyEdit(form)) return;
     form.reset();
     form.dataset.keyRef = key.id || key.label;
-    delete form.dataset.dirty;
-    form.elements.key_name.value = key.label || key.id;
-    form.elements.rpm.value = key.max_rpm || '';
+    for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) delete field.dataset.edited;
+    form.elements.key_name.value = form.elements.key_name.defaultValue = key.label || key.id;
+    form.elements.rpm.value = form.elements.rpm.defaultValue = key.max_rpm || '';
     form.elements.secret.disabled = key.auth_type === 'oauth_device';
     form.elements.secret.placeholder = form.elements.secret.disabled ? '通过 OAuth 重新授权更新' : '留空保留原 Key';
     form.hidden = false;
@@ -662,10 +679,7 @@
       if (!button.disabled) closeLocalKeyEdit(form);
     });
     rejectMultilineKeyPaste(form.elements.secret);
-    form.addEventListener('input', () => {
-      // 浏览器或扩展可能给仍处于隐藏状态的密码框派发 input。
-      if (!form.hidden && form.dataset.keyRef) form.dataset.dirty = '1';
-    });
+    for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) watchProviderKeyDraft(field);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (button.disabled || form.hidden || !form.dataset.keyRef) return;
@@ -882,6 +896,8 @@
       const label = q(`#new_key_lbl_${pId}`);
       const value = q(`#new_key_val_${pId}`);
       rejectMultilineKeyPaste(value);
+      watchProviderKeyDraft(label);
+      watchProviderKeyDraft(value);
       addKeyBtn.form.addEventListener('submit', async (event) => {
         event.preventDefault();
         if (addKeyBtn.disabled) return;
@@ -912,6 +928,8 @@
         }
         label.value = '';
         value.value = '';
+        delete label.dataset.edited;
+        delete value.dataset.edited;
         label.focus();
       });
     }
@@ -1939,7 +1957,7 @@
         ${providerEndpointFields('add_p', {})}
         <div class="col-full text-xs text-muted">至少填写一个接口地址。</div>
         <label for="newProvKeyName">Key 名称</label><div><input class="input" id="newProvKeyName" autocomplete="off" required></div>
-        <label for="newProvApiKey">API Key</label><div><input class="input input--code privacy-mask" id="newProvApiKey" type="password" autocomplete="off" required></div>
+        <label for="newProvApiKey">API Key</label><div><input class="input input--code privacy-mask" id="newProvApiKey" type="password" autocomplete="new-password" required></div>
         ${isHubMode() ? '' : '<label>模型列表</label><div class="fields"><input type="hidden" id="addProvProbeModels"><span class="text-xs text-muted">添加后从上游拉取</span></div>'}
         ${providerAdvanced('add_p', {})}
       </div>
@@ -1971,6 +1989,8 @@
     mountProviderAdvanced('add_p', {});
     if (!isHubMode()) mountFormSwitch('addProvProbeModels', true, '添加后从上游拉取模型列表');
     rejectMultilineKeyPaste($('newProvApiKey'));
+    watchProviderKeyDraft($('newProvApiKey'));
+    watchProviderKeyDraft($('newProvKeyName'));
     wireAddProviderDialog(modes);
     applyNewProvSourceMode();
     openDialog(dlg, { focus: 'newProvName' });

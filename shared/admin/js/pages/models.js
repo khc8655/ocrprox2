@@ -442,7 +442,6 @@
   function togglePickerModel(st, mo, next, hooks) {
     if (next) st.pickedModels.add(mo);
     else st.pickedModels.delete(mo);
-    if (hooks.onDirty) hooks.onDirty();
     hooks.draw();
     if (hooks.onPicked) hooks.onPicked();
   }
@@ -454,7 +453,6 @@
     clk($(`${prefix}_reprobe`), () => hooks.probe());
     clk($(`${prefix}_manual`), () => {
       st.manualOpen = !st.manualOpen;
-      if (hooks.onDirty) hooks.onDirty();
       hooks.draw();
       if (st.manualOpen) $(`${prefix}_manual_text`)?.focus();
     });
@@ -462,7 +460,6 @@
       const lines = String($(`${prefix}_manual_text`)?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
       if (!lines.length) return toast('请先填写至少一个模型 ID', 'warn');
       for (const m of lines) st.pickedModels.add(m);
-      if (hooks.onDirty) hooks.onDirty();
       const ta = $(`${prefix}_manual_text`);
       if (ta) ta.value = '';
       hooks.draw();
@@ -527,10 +524,12 @@
   // 换供应商：已选了模型先确认；确认后清空 Key 与模型并重画（有缓存直接用，
   // 没有就自动拉一次）。
   async function changePickerProv(st, nextId, hooks) {
-    if (st.pickedModels.size > 0 || st.keyLabel) {
+    if (nextId === st.provId) return;
+    const manual = $(`${hooks.prefix}_manual_text`);
+    if (st.pickedModels.size > 0 || manual?.value.trim()) {
       const ok = await confirmDialog({
         title: '更换供应商？',
-        message: '已选的 Key 与上游模型会被清空。',
+        message: '已填写或已勾选的模型会被清空。',
         danger: true,
         confirmText: '更换',
       });
@@ -687,7 +686,6 @@
     keyLabel: '',
     pickedModels: new Set(),
     names: Object.create(null), // 上游模型 → 对外模型名草稿（'' = 跟随上游）
-    dirty: false,
     manualOpen: false,
     probingFor: '',
     probeError: '',
@@ -697,7 +695,6 @@
     return {
       draw: drawAddModels,
       probe: () => probePicker(amState, drawAddModels),
-      onDirty: () => { amState.dirty = true; },
       onPicked: () => {
         drawAddNames();
         drawAddSummary();
@@ -709,7 +706,7 @@
     amState.names = Object.create(null);
     amState.manualOpen = false;
     amState.probeError = '';
-    amState.dirty = true;
+    $('am_manual_text').value = '';
     drawAddKeySection();
     drawAddModels();
     drawAddNames();
@@ -719,6 +716,7 @@
   function onAddProvChange(nextId) {
     return changePickerProv(amState, nextId, {
       provSlotId: 'am_prov_slot',
+      prefix: 'am',
       draw: drawAddModels,
       afterChange: () => amProvChanged(),
     });
@@ -726,7 +724,6 @@
 
   function drawAddKeySection() {
     mountSourceKeyPicker($('am_key_slot'), amState, () => {
-      amState.dirty = true;
       drawAddSummary();
     });
     drawAddSummary();
@@ -773,7 +770,6 @@
       const inp = $('am_name_one');
       inp?.addEventListener('input', () => {
         amState.names[m] = inp.value;
-        amState.dirty = true;
         updateAddNameHint();
       });
     } else {
@@ -782,7 +778,6 @@
       box.querySelectorAll('input[data-amname]').forEach((inp) => {
         inp.addEventListener('input', () => {
           amState.names[inp.getAttribute('data-amname')] = inp.value;
-          amState.dirty = true;
           updateAddNameHint();
         });
       });
@@ -826,13 +821,12 @@
     $('am_maxc_slot').appendChild(makeSegPicker({
       id: 'am_maxc', value: '0', min: 0,
       presets: [0, 2, 4, 8].map((n) => ({ value: n, label: n ? String(n) : '不限' })),
-      onChange: () => { amState.dirty = true; },
     }).el);
     for (const [id, label] of [
       ['am_noreas', '剥离思考'], ['am_nonstream', '强制非流式'],
     ]) {
       mountFormSwitch(id, id === 'am_noreas' && routePurpose(routeStrategy({})) === 'batch',
-        label, false, () => { amState.dirty = true; });
+        label);
     }
     toggle('am_test', !isHubMode());
     wirePicker('am', amState, amPickerHooks());
@@ -846,18 +840,22 @@
     resetPickerState(amState);
     amState.provId = typeof providerId === 'string' ? providerId : '';
     amState.names = Object.create(null);
-    amState.dirty = false;
     resetTestOut('am_test_out');
     buildAddForm();
+    amState.initialOptions = addModelOptions();
     openDialog('addModelDialog', { focus: amState.provId ? 'am_filter' : 'am_prov' });
     if (amState.provId && !Object.hasOwn(state.probedModelsByProvider, amState.provId)) {
       probePicker(amState, drawAddModels);
     }
   }
 
+  function addModelOptions() {
+    return JSON.stringify(['am_noreas', 'am_nonstream', 'am_maxc'].map((id) => $(id)?.value));
+  }
+
   async function requestCloseAddDialog() {
     if (amState.testing || amState.saving) return;
-    if (amState.dirty) {
+    if (amState.pickedModels.size > 0 || $('am_manual_text')?.value.trim() || addModelOptions() !== amState.initialOptions) {
       const ok = await confirmDialog({
         title: '放弃添加模型？',
         message: '已选的供应商、Key 与上游模型不会被保存。',
@@ -961,7 +959,6 @@
       drawAddSummary();
       return;
     }
-    amState.dirty = false;
     closeDialog('addModelDialog');
     flashModelRow(savedNames[0]);
   }
@@ -995,7 +992,27 @@
   function isEdDirty() {
     if (!edDlg.draft) return false;
     const nameVal = String($('ed_m_name')?.value ?? '').trim();
-    return JSON.stringify({ name: nameVal, draft: edDlg.draft }) !== edDlg.snapshot;
+    const pendingSources = $('me_add_box')?.hidden === false &&
+      (edAdd.pickedModels.size > 0 || $('me_ac_manual_text')?.value.trim());
+    return Boolean(pendingSources) || routeEditorSnapshot(nameVal, edDlg.draft) !== edDlg.snapshot;
+  }
+
+  function routeEditorSnapshot(name, draft) {
+    const copy = structuredClone(draft);
+    copy.enabled = copy.enabled !== false;
+    copy.no_reasoning = Boolean(copy.no_reasoning);
+    copy.force_non_stream = Boolean(copy.force_non_stream);
+    normCands(copy.candidates);
+    if (copy.routing_options) {
+      copy.routing_options.disable_failover = Boolean(copy.routing_options.disable_failover);
+      copy.routing_options.minimum_vision_effort = Boolean(copy.routing_options.minimum_vision_effort);
+      copy.routing_options.rate_limit_policy ||= '';
+      copy.routing_options.first_byte_timeout_sec ||= 0;
+    }
+    return JSON.stringify({ name: name.trim(), draft: copy }, (_, value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+    });
   }
 
   async function requestCloseEditDialog() {
@@ -1109,6 +1126,7 @@
       const next = draft.routing_options ??= ['round_robin', 'fast'].includes(strategy) ? { affinity: 'off' } : {};
       if (value === undefined) delete next[key];
       else next[key] = value;
+      if (!edDlg.startedWithOptions && !Object.keys(next).length) delete draft.routing_options;
     };
     box.innerHTML = `<div class="form-2col route-options">
       ${purpose === 'ordered' ? '<label>分配顺序</label><div id="ed_route_distribution"></div>' : ''}
@@ -1136,7 +1154,7 @@
           { value: 'fast', label: '速度优先' },
         ],
         value: strategy, custom: false,
-        onChange: (value) => setEditRouteStrategy(value),
+        onChange: (value, changed) => { if (changed) setEditRouteStrategy(value); },
       }).el);
     }
     const affinity = $('ed_route_affinity');
@@ -1144,7 +1162,7 @@
       ariaLabel: '会话保持',
       options: [{ value: 'auto', label: '自动' }, { value: 'session', label: '整个会话' }, { value: 'turn', label: '一轮之内' }],
       value: mode === 'off' ? 'auto' : mode,
-      onChange: (value) => setOption('affinity', value),
+      onChange: (value, option, changed) => { if (changed) setOption('affinity', value); },
     });
     affinity.appendChild(affinityPicker.el);
     toggle(affinity, mode !== 'off');
@@ -1163,7 +1181,7 @@
       ariaLabel: '被限流时',
       options: [{ value: '', label: '默认' }, { value: 'keep', label: '保持原位' }, { value: 'last', label: '排到最后' }],
       value: options.rate_limit_policy || '',
-      onChange: (value) => setOption('rate_limit_policy', value || undefined),
+      onChange: (value, option, changed) => { if (changed) setOption('rate_limit_policy', value || undefined); },
     }).el);
     const timeout = $('ed_route_timeout');
     timeout.addEventListener('input', () => {
@@ -1477,10 +1495,10 @@
     // 草稿是深拷贝：取消 / 放弃不碰 state.config，保存时才整体落回去。
     const clone = JSON.parse(JSON.stringify(m));
     clone.candidates = Array.isArray(clone.candidates) ? clone.candidates : [];
-    edDlg = { orig: mName, draft: clone, snapshot: '', creating };
+    edDlg = { orig: mName, draft: clone, snapshot: '', startedWithOptions: Boolean(clone.routing_options), creating };
     resetTestOut('me_test_out');
     buildEditForm();
-    edDlg.snapshot = JSON.stringify({ name: mName, draft: edDlg.draft });
+    edDlg.snapshot = routeEditorSnapshot(mName, edDlg.draft);
     drawEdHeader();
     openDialog('modelEditDialog', { focus: 'ed_m_name' });
   }
@@ -1505,8 +1523,12 @@
   function onEdAddProvChange(nextId) {
     return changePickerProv(edAdd, nextId, {
       provSlotId: 'me_ac_prov_slot',
+      prefix: 'me_ac',
       draw: drawEdAddModels,
-      afterChange: drawEdAddKeys,
+      afterChange: () => {
+        $('me_ac_manual_text').value = '';
+        drawEdAddKeys();
+      },
     });
   }
 
@@ -1832,23 +1854,6 @@
 
     clk($('btnAddModel'), () => openAddModelDialog());
 
-    // Esc 关弹框（有改动先确认）。统一确认框开着时不动，让 overview 的
-    // 全局 Esc 处理它。np-panel 等内层浮层自带 stopPropagation。
-    // 本监听先于 overview 的全局 Esc 注册执行：确认框必须在同一个事件
-    // 处理完之后再开（setTimeout 0），否则它刚打开就被全局处理器按「取消」
-    // settle 掉，Esc 永远关不掉有改动的弹框。
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      const confirmDlg = $('confirmDialog');
-      if (confirmDlg && !confirmDlg.hidden) return;
-      const edDlgEl = $('modelEditDialog');
-      const addDlgEl = $('addModelDialog');
-      if (edDlgEl && !edDlgEl.hidden) {
-        setTimeout(() => requestCloseEditDialog(), 0);
-        return;
-      }
-      if (addDlgEl && !addDlgEl.hidden) setTimeout(() => requestCloseAddDialog(), 0);
-    });
   }
 
   window.addEventListener('DOMContentLoaded', setupModelsPage);
