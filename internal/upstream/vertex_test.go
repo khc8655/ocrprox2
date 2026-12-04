@@ -79,6 +79,10 @@ func TestVertexExpressAndServiceAccount(t *testing.T) {
 					_, _ = rec.WriteString(`{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-flash"}]}`)
 					return rec.Result(), nil
 				}
+				if r.URL.Path == "/v1/publishers/google/models/gemini-3.8-flash:countTokens" {
+					_, _ = rec.WriteString(`{"totalTokens":1}`)
+					return rec.Result(), nil
+				}
 				if !strings.HasPrefix(r.URL.Path, test.prefix+modelPath+":") {
 					t.Errorf("wrong Vertex path: %s", r.URL.Path)
 				}
@@ -109,8 +113,6 @@ func TestVertexExpressAndServiceAccount(t *testing.T) {
 					t.Error("thinking was enabled for this comparison")
 				}
 				switch {
-				case strings.HasSuffix(r.URL.Path, ":countTokens"):
-					_, _ = rec.WriteString(`{"totalTokens":1}`)
 				case strings.HasSuffix(r.URL.Path, ":streamGenerateContent"):
 					_, _ = rec.WriteString("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"答\"}]}}]}\n\n")
 					if caseName != "断流" {
@@ -152,11 +154,13 @@ func TestVertexExpressAndServiceAccount(t *testing.T) {
 			}
 			burst.Wait()
 			target := VertexCatalogURL
+			catalogModel := "gemini-2.5-flash"
 			if test.name == "express" {
 				target = test.base + "/models"
+				catalogModel = "gemini-3.8-flash"
 			}
 			models, err := call(http.MethodGet, target, "")
-			if err != nil || !strings.Contains(models, "gemini-2.5-flash") {
+			if err != nil || !strings.Contains(models, catalogModel) {
 				t.Error("credential verification did not return the chosen model")
 			}
 			ocr, err := call(http.MethodPost, test.base+"/chat/completions", `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":[{"type":"text","text":"OCR"},{"type":"image_url","image_url":{"url":"data:image/png;base64,YQ=="}}]}],"reasoning_effort":"low"}`)

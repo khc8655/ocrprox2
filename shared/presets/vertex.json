@@ -22,8 +22,8 @@
       "description": "最新高性能推理模型 (官方 OpenAI 端点强制要求 google/ 前缀)"
     },
     {
-      "name": "gemini-2.5-flash",
-      "upstream_model": "google/gemini-2.5-flash"
+      "name": "gemini-3.5-flash-lite",
+      "upstream_model": "google/gemini-3.5-flash-lite"
     }
   ],
   "adapter_rules": {

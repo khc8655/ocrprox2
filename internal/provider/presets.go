@@ -66,9 +66,7 @@ var (
 	}
 
 	vertexModels = []string{
-		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash",
-		"gemini-1.5-pro", "gemini-1.5-flash", "claude-3-5-sonnet-v2", "claude-3-5-haiku",
-		"deepseek-v4.1-flash-maas",
+		"gemini-3.8-flash", "gemini-3.5-flash-lite",
 	}
 
 	baiduPlanModels = []string{
@@ -152,8 +150,8 @@ var catalogPresets = []PresetDef{
 		Website:         "https://cloud.google.com/vertex-ai",
 		NoList:          true,
 		Models:          vertexModels,
-		VisionModels:    []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"},
-		ReasoningModels: []string{"gemini-2.5-pro", "gemini-2.5-flash"},
+		VisionModels:    []string{"gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"},
+		ReasoningModels: []string{"gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro", "gemini-2.5-flash"},
 	},
 
 	// 5. DeepSeek

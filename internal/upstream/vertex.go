@@ -14,7 +14,7 @@ import (
 
 const VertexCatalogURL = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100"
 
-const VertexExpressModelsJSON = `{"data":[{"id":"gemini-2.5-flash"},{"id":"gemini-2.5-flash-lite"},{"id":"gemini-2.5-pro"}]}`
+const vertexExpressModel = "gemini-3.8-flash"
 
 var vertexGeminiID = regexp.MustCompile(`^gemini-[a-z0-9][a-z0-9.-]*$`)
 var vertexProjectID = regexp.MustCompile(`^[a-z0-9][a-z0-9.:-]*$`)
@@ -99,7 +99,7 @@ func Do(client *http.Client, req *http.Request, baseURL, secret string) (*http.R
 
 func vertexExpressList(client *http.Client, req *http.Request, base *url.URL) (*http.Response, error) {
 	const body = `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`
-	base.Path += "/publishers/google/models/gemini-2.5-flash:countTokens"
+	base.Path += "/publishers/google/models/" + vertexExpressModel + ":countTokens"
 	probe, err := http.NewRequestWithContext(req.Context(), http.MethodPost, base.String(), strings.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -117,7 +117,7 @@ func vertexExpressList(client *http.Client, req *http.Request, base *url.URL) (*
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result); err != nil || result.TotalTokens <= 0 {
 		return vertexError(req, http.StatusBadGateway, "Vertex AI Express 未返回有效的 Token 计数"), nil
 	}
-	return vertexResponse(req, http.StatusOK, []byte(VertexExpressModelsJSON)), nil
+	return vertexResponse(req, http.StatusOK, []byte(`{"data":[{"id":"`+vertexExpressModel+`"}]}`)), nil
 }
 
 func vertexError(req *http.Request, status int, message string) *http.Response {

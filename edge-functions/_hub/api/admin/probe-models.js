@@ -2,7 +2,7 @@ import { checkAdminAuth, isMaskedSecret, resolveKvBinding, resolveEnv, loadConfi
 import { getPresetMap } from '../../lib/presets.js';
 import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, vertexMode, vertexGeminiIds } from '../../lib/models.js';
 const isMaskedKey = isMaskedSecret;
-const expressModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'];
+const expressModel = 'gemini-3.8-flash';
 export async function handleProbeModels(request, env, fetchImplOrOpts) {
 const authErr = checkAdminAuth(request, env);
 if (authErr) return authErr;
@@ -90,7 +90,7 @@ JSON.stringify({ ok: false, error: '请在 Vertex AI 接口地址中填入实际
 }
 const targetUrl = vertex
 ? 'https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100'
-: express ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:countTokens' : resolveModelsUrl(baseUrl);
+: express ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${expressModel}:countTokens` : resolveModelsUrl(baseUrl);
 if (!isSafePublicHttpUrl(targetUrl)) {
 return new Response(
 JSON.stringify({ ok: false, valid: false, error: 'unsafe_upstream_url' }),
@@ -172,7 +172,7 @@ JSON.stringify({ ok: false, error: 'invalid_json_from_upstream' }),
 if (express && !(data?.totalTokens > 0)) {
 return Response.json({ ok: false, error: 'Vertex AI Express 未返回有效的 Token 计数' }, { status: 502 });
 }
-const models = vertex ? vertexGeminiIds(data.publisherModels) : express ? expressModels : extractModelIds(data);
+const models = vertex ? vertexGeminiIds(data.publisherModels) : express ? [expressModel] : extractModelIds(data);
 return new Response(
 JSON.stringify({
 ok: true,
