@@ -2,6 +2,7 @@
   "$comment": "Backend contract for LLMProxy2 shared Admin UI and Node communication across hub, lite, and full roles.",
   "version": 3,
   "$changelog": [
+    "Batch and least_busy routes can use their remaining fair queue wait for untried backups after an upstream 429. An HTTP 200 stream with no usable output is a bad_response before delivery; a failed stream after output is never replayed.",
     "Lane admission grants available slots in arrival order to eligible requests. Existing hashed-affinity sessions can wait briefly for their preferred source and retry one transient failure before output; the attempt log preserves both calls.",
     "Non-streaming Chat Completions with reasoning only and no usable answer or tool call are recorded as 502 bad_response and follow the existing failover policy.",
     "Full and Lite report a completed calendar day through POST /api/node/usage. Node binaries no longer send heartbeats; Hub continues accepting earlier clients.",

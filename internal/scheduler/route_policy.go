@@ -70,6 +70,55 @@ func (s *Scheduler) claimOpening(ctx context.Context, candidates []*CandidateKey
 	return s.lanes.waitAcquireChoices(ctx, choices, wait, refresh, false)
 }
 
+// After an upstream 429, rejoin admission with the untried sources, including
+// sources passed over earlier because they were busy. Only time spent waiting
+// for admission is charged against the existing queue limit.
+func (s *Scheduler) claimRateLimitFallback(ctx context.Context, candidates []*CandidateKey, tries []types.Try, limit, queued time.Duration) (CandidateOrder, error) {
+	attempted := make(map[string]bool, len(tries))
+	for _, tr := range tries {
+		attempted[tr.Provider+":"+tr.KeyID+"\x00"+tr.Model] = true
+	}
+	remaining := make([]*CandidateKey, 0, len(candidates))
+	for _, candidate := range candidates {
+		if !attempted[routeCandidateID(candidate)] {
+			remaining = append(remaining, candidate)
+		}
+	}
+	if len(remaining) == 0 || ctx.Err() != nil {
+		return CandidateOrder{}, nil
+	}
+
+	var tag string
+	var release func()
+	if limit > 0 && queued >= limit {
+		_, refresh := s.laneChoices(remaining, true)
+		ready, _ := refresh()
+		tag, release, _ = s.lanes.TryAcquireFirst(ready)
+		if release == nil {
+			return CandidateOrder{}, errLaneQueueTimeout
+		}
+	} else {
+		if limit > 0 {
+			limit -= queued
+		}
+		var err error
+		tag, release, err = s.claimOpening(ctx, remaining, limit, true)
+		if release == nil {
+			return CandidateOrder{}, err
+		}
+	}
+	// A lane can cover several models with different cooldowns.
+	ordered, moved := moveMatchingCandidateFirst(remaining, func(c *CandidateKey) bool {
+		return c.laneTag() == tag && s.isCandidateHealthy(c)
+	})
+	if !moved {
+		ordered, _ = moveMatchingCandidateFirst(remaining, func(c *CandidateKey) bool {
+			return c.laneTag() == tag
+		})
+	}
+	return CandidateOrder{List: ordered, Claim: tag, ClaimRelease: release}, nil
+}
+
 func hardChatAdmission(strategy string) bool {
 	return strategy == "batch" || strategy == "least_busy"
 }

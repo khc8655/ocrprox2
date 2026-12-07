@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -168,6 +169,10 @@ func TestStreamFailuresAndDailyReports(t *testing.T) {
 	const lead = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
 	const partial = "data: {\"choices\":[{\"delta\":{\"content\":\"partial answer\"}}]}\n\n"
 	const limit = "data: {\"error\":{\"code\":429,\"message\":\"too many requests\"}}\n\n"
+	const done = "data: [DONE]\n\n"
+	const hidden = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hidden fixture\"}}]}\n\n"
+	const tagged = "data: {\"choices\":[{\"delta\":{\"content\":\"<think\"}}]}\n\n" +
+		"data: {\"choices\":[{\"delta\":{\"content\":\"ing>hidden fixture</thinking>\"},\"finish_reason\":\"stop\"}]}\n\n"
 	const backup = "data: {\"choices\":[{\"delta\":{\"content\":\"backup answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n"
 	for _, tc := range []struct {
 		name, first string
@@ -175,8 +180,12 @@ func TestStreamFailuresAndDailyReports(t *testing.T) {
 		wantSwitch  bool
 		cutSocket   bool
 	}{
-		{"empty", lead + "data: [DONE]\n\n", http.StatusBadGateway, true, false},
+		{"empty", lead + done, http.StatusBadGateway, true, false},
 		{"empty EOF", lead, http.StatusBadGateway, true, false},
+		{"thinking only", hidden + done, http.StatusBadGateway, true, false},
+		{"tagged thinking only", tagged + done, http.StatusBadGateway, true, false},
+		{"thinking with blank text", hidden + "data: {\"choices\":[{\"delta\":{\"content\":\" \\n\"}}]}\n\n" + done, http.StatusBadGateway, true, false},
+		{"empty tool placeholder", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\"}}]}}]}\n\n" + done, http.StatusBadGateway, true, false},
 		{"429 before content", lead + limit, http.StatusTooManyRequests, true, false},
 		{"upstream HTTP 429", "", http.StatusTooManyRequests, true, false},
 		{"error finish reason", lead + "data: {\"choices\":[{\"finish_reason\":\"error\"}]}\n\n", http.StatusBadGateway, true, false},
@@ -206,6 +215,7 @@ func TestStreamFailuresAndDailyReports(t *testing.T) {
 			}))
 			defer upstream.Close()
 			cfg := orderedKeyPool(upstream.URL, 2)
+			cfg.Providers["p"].AdapterRules = &types.AdapterRules{ThoughtTagMarker: "thinking"}
 			cfg.AgentModels["m"].RoutingOptions.Affinity = "session"
 			sink := newReportTestSink(t, cfg)
 			sched := NewScheduler(&mockConfigSource{config: cfg}, sink, true)
@@ -227,6 +237,9 @@ func TestStreamFailuresAndDailyReports(t *testing.T) {
 				wantKeys["p/k-02"] = usagecount.AttemptStat{Successes: 1}
 				if err != nil || backupHits.Load() != 1 || !strings.Contains(rec.Body.String(), "backup answer") {
 					t.Fatalf("fallback = %d, body %s, error %v", backupHits.Load(), rec.Body.String(), err)
+				}
+				if strings.Contains(rec.Body.String(), "hidden fixture") {
+					t.Fatal("failed source's reasoning leaked into the selected answer")
 				}
 			} else {
 				failures = 1
@@ -263,6 +276,31 @@ func TestStreamFailuresAndDailyReports(t *testing.T) {
 				t.Fatalf("connection cut was recorded as %q", trace.Tries[0].Reason)
 			}
 		})
+	}
+}
+
+func TestPeekStreamWaitsForVisibleOutput(t *testing.T) {
+	for name, body := range map[string]string{
+		"Gemini thought part": "data: {\"choices\":[{\"delta\":{\"content\":\"thinking\",\"extra_content\":{\"google\":{\"thought\":true}}}}]}\n\ndata: [DONE]\n\n",
+		"Anthropic": "data: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"hidden\"}}\n\n" +
+			"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"thinking\"}}\n\n" +
+			"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig\"}}\n\n" +
+			"data: {\"type\":\"message_stop\"}\n\n",
+		"Responses": "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n" +
+			"data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"thinking\"}]}]}}\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := PeekFirstChunk(context.Background(), strings.NewReader(body), 0, 0, nil); !errors.Is(err, ErrEmptyStream) {
+				t.Fatalf("reasoning-only stream: %v", err)
+			}
+		})
+	}
+	const body = "data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"visible answer\"}}]}\n\n" +
+		"data: [DONE]\n\n"
+	peek, err := PeekFirstChunk(context.Background(), strings.NewReader(body), 0, 0, nil)
+	if err != nil || !strings.Contains(string(peek.FirstChunk), "visible answer") {
+		t.Fatalf("another choice can still answer after the first one stops: %v", err)
 	}
 }
 

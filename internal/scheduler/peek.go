@@ -79,6 +79,7 @@ type streamPeekOptions struct {
 	sendKeepalive     func()
 	releaseAt         time.Time
 	releaseLifecycle  func([]byte) error
+	thoughtMarker     string
 }
 
 func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions) (*PeekResult, error) {
@@ -154,6 +155,7 @@ func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions)
 
 	var currentLine bytes.Buffer
 	var event string
+	opening := streamOpening{thoughtMarker: options.thoughtMarker}
 	var sawLifecycle, released bool
 	publish := func() error {
 		err := options.releaseLifecycle(buffered.Bytes())
@@ -165,7 +167,7 @@ func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions)
 	atEOF := func() (*PeekResult, error) {
 		allBytes := buffered.Bytes()
 		if !released && looksLikeBareJSON(allBytes) {
-			frame := inspectStreamEvent("", allBytes, true)
+			frame := inspectStreamEvent("", allBytes, &opening)
 			if frame.failure != nil {
 				return &PeekResult{IsError: true, ErrorSnippet: frame.failure.message}, frame.failure
 			}
@@ -251,7 +253,7 @@ func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions)
 			case bytes.HasPrefix(line, []byte("event:")):
 				event = string(bytes.TrimSpace(line[len("event:"):]))
 			case bytes.HasPrefix(line, []byte("data:")):
-				frame := inspectStreamEvent(event, bytes.TrimSpace(line[len("data:"):]), true)
+				frame := inspectStreamEvent(event, bytes.TrimSpace(line[len("data:"):]), &opening)
 				if frame.failure != nil {
 					return &PeekResult{IsError: true, ErrorSnippet: frame.failure.message}, frame.failure
 				}
@@ -259,7 +261,7 @@ func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions)
 					firstData := buffered.Bytes()
 					return &PeekResult{FirstChunk: firstData, CombinedBody: io.MultiReader(bytes.NewReader(firstData), reader)}, nil
 				}
-				if frame.end {
+				if frame.terminal {
 					return &PeekResult{IsError: true, ErrorSnippet: "stream ended before any output"}, ErrEmptyStream
 				}
 				sawLifecycle = sawLifecycle || (options.releaseLifecycle != nil && frame.lifecycle)

@@ -849,6 +849,7 @@ func (s *Scheduler) Dispatch(
 	releasedLifecycle := false
 	options := route.Options()
 	retried := false
+	allCandidates := candidates
 	for i := 0; i < len(candidates); i++ {
 		cand := candidates[i]
 		claimed := claimRelease != nil && cand.laneTag() == order.Claim
@@ -1219,12 +1220,19 @@ func (s *Scheduler) Dispatch(
 			// Case A: Streaming request (either client requested stream, or provider is StreamOnly)
 			if clientStream || upstreamStream {
 				var peekOptions streamPeekOptions
+				rules := adapters.ResolveAdapterRules(cand.Provider)
+				if rules != nil {
+					peekOptions.thoughtMarker = rules.ThoughtTagMarker
+					if peekOptions.thoughtMarker == "" && rules.GeminiCompat {
+						peekOptions.thoughtMarker = "thought"
+					}
+				}
 				var releasedBytes int
 				var lifecycleWriteErr error
-				if clientStream && fallbackWait == 0 && strings.HasSuffix(endpoint, "/responses") {
+				if clientStream && (options.DisableFailover || i == len(candidates)-1) && strings.HasSuffix(endpoint, "/responses") {
 					// Responses clients count protocol events toward their idle limit.
-					// On the last usable source, forward a real opening event if one
-					// is buffered and the model is taking minutes to start.
+					// Once there are no remaining fallbacks, forward an opening
+					// event if one is buffered and the model is slow to start.
 					peekOptions.releaseAt = reqStart.Add(responsesLifecycleDelay)
 					peekOptions.releaseLifecycle = func(p []byte) error {
 						stream.begin(cand.Provider.ID, false)
@@ -1461,11 +1469,7 @@ func (s *Scheduler) Dispatch(
 					(bytes.HasPrefix(peekRes.FirstChunk, []byte("event: message_start\n")) || bytes.Contains(peekRes.FirstChunk, []byte("\nevent: message_start\n")))
 				stream.begin(cand.Provider.ID, anthropicStarted)
 
-				// Stream Filter for <thought> tags
-				var streamFilter *adapters.ThoughtStreamFilter
-				if rules := adapters.ResolveAdapterRules(cand.Provider); rules != nil {
-					streamFilter = adapters.NewStreamFilterFromRules(rules)
-				}
+				streamFilter := adapters.NewStreamFilterFromRules(rules)
 
 				// Real-Time SSE Usage & StopReason Tracker (only when obsSink attached)
 				var usageTracker *StreamUsageTracker
@@ -1779,6 +1783,22 @@ func (s *Scheduler) Dispatch(
 		if done {
 			return retErr
 		}
+		if hardChatAdmission(strategy) && !options.DisableFailover && !releasedLifecycle &&
+			len(tries) >= attemptNumber && tries[len(tries)-1].Status == http.StatusTooManyRequests {
+			releaseOpeningClaim()
+			queueStart := time.Now()
+			next, err := s.claimRateLimitFallback(ctx, candidates, tries, laneQueueWait, openingQueued)
+			openingQueued += time.Since(queueStart)
+			if next.ClaimRelease == nil {
+				if err != nil && ctx.Err() == nil {
+					setRetryAfter(w, time.Second)
+				}
+				break
+			}
+			candidates, order.Claim, claimRelease = next.List, next.Claim, next.ClaimRelease
+			i = -1
+			continue
+		}
 		if retryDelay >= 0 {
 			retried = true
 			timer := time.NewTimer(retryDelay)
@@ -1829,7 +1849,7 @@ func (s *Scheduler) Dispatch(
 		status = http.StatusServiceUnavailable
 	}
 	problemType := "upstream_error"
-	if clientErr == nil && s.exhaustedQuota(w, candidates) {
+	if clientErr == nil && s.exhaustedQuota(w, allCandidates) {
 		status = http.StatusTooManyRequests
 	}
 	if status == http.StatusTooManyRequests {

@@ -78,6 +78,105 @@ func TestAdmissionFIFOWithLateArrival(t *testing.T) {
 	}
 }
 
+func TestBatchRateLimitWaitsForBackupWithoutBeingOvertaken(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ocr  bool
+	}{
+		{"Chat", false},
+		{"OCR", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const count = 12
+			var primary, backup atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") == "Bearer synthetic-01" {
+					primary.Add(1)
+					http.Error(w, "too many requests", http.StatusTooManyRequests)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":"backup-%02d"}}]}`, backup.Add(1))
+			}))
+			defer upstream.Close()
+
+			cfg := newBatchTestRoute(upstream.URL, 2)
+			sink := newReportTestSink(t, cfg)
+			sched := NewScheduler(&mockConfigSource{config: cfg}, sink, true)
+			release, ok := sched.Lanes().TryAcquireOne("p:k-02|model:target-2", 1)
+			if !ok {
+				t.Fatal("could not hold the backup lane")
+			}
+			defer release()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			done := make([]chan *httptest.ResponseRecorder, count)
+			for i := range done {
+				done[i] = make(chan *httptest.ResponseRecorder, 1)
+				go func() { done[i] <- runAdmissionRequest(ctx, sched, tc.ocr, 4*time.Second) }()
+				waitForWaiters(t, sched.Lanes(), i+1)
+			}
+			if primary.Load() != 1 || backup.Load() != 0 {
+				t.Fatalf("calls before releasing backup: primary=%d backup=%d", primary.Load(), backup.Load())
+			}
+			release()
+			for i, result := range done {
+				select {
+				case rec := <-result:
+					want := fmt.Sprintf("backup-%02d", i+1)
+					if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+						t.Fatalf("call %d: HTTP %d, body %s, want %s", i+1, rec.Code, rec.Body.String(), want)
+					}
+				case <-ctx.Done():
+					t.Fatal("queued retry stalled")
+				}
+			}
+			for name, report := range sink.reports(t, cfg) {
+				if report.Requests != count || report.Successes != count || report.Failed != 0 {
+					t.Fatalf("%s request counts: %+v", name, report)
+				}
+				if stat := report.Providers["p"]; stat.Successes != count || stat.Failed != 1 || stat.RateLimited != 1 {
+					t.Fatalf("%s provider attempt counts: %+v", name, stat)
+				}
+			}
+			if primary.Load() != 1 || backup.Load() != count || len(sched.Lanes().Snapshot()) != 0 {
+				t.Fatalf("primary=%d backup=%d lanes=%v", primary.Load(), backup.Load(), sched.Lanes().Snapshot())
+			}
+		})
+	}
+}
+
+func TestBatchRateLimitBackupWaitExpires(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-01" {
+			t.Error("dialed a backup whose lane was held")
+		}
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+	cfg := newBatchTestRoute(upstream.URL, 2)
+	sink := newReportTestSink(t, cfg)
+	sched := NewScheduler(&mockConfigSource{config: cfg}, sink, true)
+	release, ok := sched.Lanes().TryAcquireOne("p:k-02|model:target-2", 1)
+	if !ok {
+		t.Fatal("could not hold the backup lane")
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	const wait = 40 * time.Millisecond
+	rec := runAdmissionRequest(ctx, sched, true, wait)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("HTTP %d, headers %v, body %s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	trace := sink.RecentTraces(false)[0]
+	if trace.QueuedMillis < (wait/2).Milliseconds() || len(trace.Tries) != 1 || trace.Tries[0].Status != http.StatusTooManyRequests {
+		t.Fatalf("expected one real 429 and a queue wait: %+v", trace)
+	}
+	if lane := sched.Lanes().Snapshot()["p:k-02|model:target-2"]; lane.Waiting != 0 {
+		t.Fatalf("queue entry leaked: %+v", lane)
+	}
+}
+
 func TestAdmissionProtectsQueuedLaneFromUncappedArrivals(t *testing.T) {
 	lanes := NewLaneTracker()
 	hold, _ := lanes.TryAcquireOne("shared", 1)

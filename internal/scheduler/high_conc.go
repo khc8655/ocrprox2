@@ -537,6 +537,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	}()
 
 	attemptedUpstream := false
+	allCandidates := candidates
 	var rpmDeadline, localRPMRetryAt time.Time
 	var rpmQueued time.Duration
 	var rpmDenied, rechecked bool
@@ -684,6 +685,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			succeeded bool
 			abortLoop bool
 		)
+		attemptNumber := len(tries) + 1
 		func() {
 			defer releaseSlot()
 			// Any failure before the request is on the wire gives the RPM tokens
@@ -817,12 +819,12 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			if resp.StatusCode != http.StatusOK {
 				errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 				_ = resp.Body.Close()
-				releaseSlot()
 				lastErrSnippet = string(errBytes)
 
 				reason, errType := ClassifyFailure(resp.StatusCode, errBytes, FailureKindHTTP)
 				cooldownSec := s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
 					resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				releaseSlot()
 
 				currAttempt := TryAttempt{
 					Provider:     cand.Provider.ID,
@@ -848,7 +850,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				})
 				trailParts = append(trailParts, fmt.Sprintf("%s=%d", cand.KeyTag, resp.StatusCode))
 
-				if CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) || (len(candidates) == 1 && resp.StatusCode == http.StatusBadRequest) {
+				if CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) || (len(allCandidates) == 1 && resp.StatusCode == http.StatusBadRequest) {
 					passthrough4xx = &struct {
 						status  int
 						body    []byte
@@ -863,7 +865,6 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
 			_ = resp.Body.Close()
-			releaseSlot()
 			if readErr != nil {
 				lastStatus = http.StatusBadGateway
 				lastErrSnippet = readErr.Error()
@@ -897,6 +898,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					cooldownSec = s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
 						errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 				}
+				releaseSlot()
 				currAttempt := TryAttempt{
 					Provider:     cand.Provider.ID,
 					KeyID:        keyID,
@@ -935,6 +937,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				return
 			}
 
+			releaseSlot()
 			if spec.TransformBody != nil {
 				transformed, transformErr := spec.TransformBody(cand, respBody)
 				if transformErr != nil {
@@ -1028,6 +1031,20 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		if abortLoop {
 			break
 		}
+		if hardChatAdmission(strategy) && !options.DisableFailover &&
+			len(tries) >= attemptNumber && tries[len(tries)-1].Status == http.StatusTooManyRequests {
+			queueStart := time.Now()
+			next, err := s.claimRateLimitFallback(ctx, candidates, tries, wait, openingQueued+rpmQueued)
+			openingQueued += time.Since(queueStart)
+			if next.ClaimRelease == nil {
+				if err != nil && ctx.Err() == nil {
+					setRetryAfter(w, time.Second)
+				}
+				break
+			}
+			candidates, claimTag, claimRel = next.List, next.Claim, next.ClaimRelease
+			i = -1
+		}
 	}
 
 	if passthrough4xx != nil {
@@ -1059,7 +1076,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 		status = http.StatusServiceUnavailable
 	}
 	problemType := "upstream_error"
-	if s.exhaustedQuota(w, candidates) {
+	if s.exhaustedQuota(w, allCandidates) {
 		status = http.StatusTooManyRequests
 	}
 	if !localRPMRetryAt.IsZero() {

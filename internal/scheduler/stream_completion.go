@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/khc8655/llmproxy2/internal/adapters"
 )
 
 var errTruncatedStream = errors.New("upstream stream ended before its completion event")
@@ -28,11 +30,11 @@ type streamEvent struct {
 
 // Inspect the opening for real output and the closing for protocol completion.
 // As in Magpie's fallback.go, an error frame is an upstream failure even under 200.
-func inspectStreamEvent(event string, payload []byte, opening bool) streamEvent {
+func inspectStreamEvent(event string, payload []byte, opening *streamOpening) streamEvent {
 	if bytes.Equal(payload, []byte("[DONE]")) {
 		return streamEvent{end: true, terminal: true}
 	}
-	if !opening && event == "" &&
+	if opening == nil && event == "" &&
 		!bytes.Contains(payload, []byte(`"error"`)) &&
 		!bytes.Contains(payload, []byte(`"finish_reason"`)) &&
 		!bytes.Contains(payload, []byte(`"message_stop"`)) &&
@@ -50,6 +52,7 @@ func inspectStreamEvent(event string, payload []byte, opening bool) streamEvent 
 		Item         json.RawMessage
 		Response     json.RawMessage
 		Choices      []struct {
+			Index        int
 			Delta        json.RawMessage
 			Message      json.RawMessage
 			Text         string
@@ -79,28 +82,28 @@ func inspectStreamEvent(event string, payload []byte, opening bool) streamEvent 
 			return streamEvent{failure: &streamFailure{http.StatusBadGateway, "upstream finished the stream with an error"}}
 		}
 		result.end = result.end || choice.FinishReason != ""
-		if opening {
-			result.content = result.content || choice.Text != "" || choice.FinishReason == "content_filter" ||
-				hasStreamContent(choice.Delta) || hasStreamContent(choice.Message)
+		if opening != nil && !result.content {
+			result.content = strings.TrimSpace(choice.Text) != "" ||
+				opening.chatOutput(choice.Delta, choice.Index, choice.FinishReason != "") ||
+				opening.chatOutput(choice.Message, choice.Index, choice.FinishReason != "")
 		}
 	}
 	switch event {
 	case "response.created", "response.in_progress":
-		result.lifecycle = opening
+		result.lifecycle = opening != nil
 	case "message_stop", "response.completed", "response.incomplete":
 		result.end = true
 		result.terminal = true
-		if opening {
+		if opening != nil {
 			result.content = result.content || responseHasStreamOutput(frame.Response)
 		}
 	case "content_block_start", "content_block_delta":
-		result.content = opening && (hasStreamContent(frame.ContentBlock) || hasStreamContent(frame.Delta))
+		result.content = opening != nil && (hasStreamContent(frame.ContentBlock) || hasStreamContent(frame.Delta))
 	case "response.output_item.added", "response.output_item.done":
-		result.content = opening && hasStreamContent(frame.Item)
-	default:
-		if opening && strings.HasPrefix(event, "response.") && strings.HasSuffix(event, ".delta") {
-			result.content = jsonString(frame.Delta) != ""
-		}
+		result.content = opening != nil && hasStreamContent(frame.Item)
+	case "response.output_text.delta", "response.refusal.delta", "response.function_call_arguments.delta",
+		"response.custom_tool_call_input.delta", "response.output_audio.delta", "response.audio.delta":
+		result.content = opening != nil && strings.TrimSpace(jsonString(frame.Delta)) != ""
 	}
 	return result
 }
@@ -119,28 +122,113 @@ func newStreamFailure(status int, message string, payload []byte) *streamFailure
 	return &streamFailure{status: status, message: message}
 }
 
-func hasStreamContent(raw json.RawMessage) bool {
-	if len(raw) == 0 {
+type streamOutput struct {
+	Type, Text, Refusal string
+	PartialJSON         string `json:"partial_json"`
+	Content, Audio      json.RawMessage
+	ToolCalls           []streamToolCall `json:"tool_calls"`
+	FunctionCall        streamToolCall   `json:"function_call"`
+	ID, Name            string
+	CallID              string `json:"call_id"`
+	ExtraContent        struct {
+		Google struct{ Thought bool }
+	} `json:"extra_content"`
+}
+
+type streamToolCall struct {
+	ID, Name, Arguments string
+	Function            struct{ Name, Arguments string }
+}
+
+func (call streamToolCall) present() bool {
+	return call.ID != "" || call.Name != "" || call.Function.Name != "" ||
+		strings.TrimSpace(call.Arguments) != "" || strings.TrimSpace(call.Function.Arguments) != ""
+}
+
+func (o streamOutput) hasOutputPart() bool {
+	if o.ExtraContent.Google.Thought {
 		return false
 	}
-	var parts map[string]json.RawMessage
+	switch o.Type {
+	case "", "message", "text", "text_delta", "output_text", "refusal":
+		return strings.TrimSpace(o.Text) != "" || strings.TrimSpace(o.Refusal) != "" || hasChatValue(o.Audio)
+	case "audio", "output_audio":
+		return hasChatValue(o.Audio)
+	case "tool_use", "server_tool_use", "function_call", "custom_tool_call":
+		return o.ID != "" || o.CallID != "" || o.Name != ""
+	case "input_json_delta":
+		return strings.TrimSpace(o.PartialJSON) != ""
+	default:
+		return false
+	}
+}
+
+func hasStreamOutputParts(raw json.RawMessage) bool {
+	if len(raw) == 0 || raw[0] != '[' {
+		return false
+	}
+	var parts []streamOutput
 	if json.Unmarshal(raw, &parts) != nil {
 		return false
 	}
-	switch jsonString(parts["type"]) {
-	case "tool_use", "server_tool_use", "function_call", "custom_tool_call", "redacted_thinking":
-		return true
-	}
-	for _, key := range []string{"text", "thinking", "reasoning", "reasoning_content", "reasoning_details",
-		"refusal", "content", "tool_calls", "function_call", "partial_json", "signature", "audio"} {
-		value := bytes.TrimSpace(parts[key])
-		switch string(value) {
-		case "", "null", `""`, "[]", "{}":
-		default:
+	for _, part := range parts {
+		if part.hasOutputPart() {
 			return true
 		}
 	}
 	return false
+}
+
+func hasStreamContent(raw json.RawMessage) bool {
+	var output streamOutput
+	if len(raw) == 0 || json.Unmarshal(raw, &output) != nil {
+		return false
+	}
+	return output.hasOutputPart() || (output.Type == "message" && !output.ExtraContent.Google.Thought &&
+		hasStreamOutputParts(output.Content))
+}
+
+// Track adapted thought tags across frames without transforming the buffered
+// upstream bytes. The selected attempt still uses the normal output filter.
+type streamOpening struct {
+	thoughtMarker string
+	splitters     map[int]*adapters.ThoughtStreamSplitter
+}
+
+func (s *streamOpening) chatOutput(raw json.RawMessage, index int, finished bool) bool {
+	var output streamOutput
+	if len(raw) != 0 && json.Unmarshal(raw, &output) != nil {
+		return false
+	}
+	if output.FunctionCall.present() {
+		return true
+	}
+	for _, call := range output.ToolCalls {
+		if call.present() {
+			return true
+		}
+	}
+	var text string
+	if len(output.Content) != 0 && output.Content[0] == '"' {
+		_ = json.Unmarshal(output.Content, &text)
+	}
+	splitter := s.splitters[index]
+	if splitter == nil && s.thoughtMarker != "" && strings.Contains(text, "<") {
+		if s.splitters == nil {
+			s.splitters = make(map[int]*adapters.ThoughtStreamSplitter)
+		}
+		splitter = adapters.NewThoughtStreamSplitter(s.thoughtMarker)
+		s.splitters[index] = splitter
+	}
+	if splitter != nil {
+		_, text = splitter.Feed(text)
+		if finished {
+			_, tail := splitter.Flush()
+			text += tail
+		}
+	}
+	return output.hasOutputPart() || (!output.ExtraContent.Google.Thought &&
+		(strings.TrimSpace(text) != "" || hasStreamOutputParts(output.Content)))
 }
 
 func responseHasStreamOutput(raw json.RawMessage) bool {
@@ -216,7 +304,7 @@ func (s *streamCompletion) inspectLine(line []byte) {
 			s.event = ""
 		}
 	case bytes.HasPrefix(line, []byte("data:")):
-		frame := inspectStreamEvent(s.event, bytes.TrimSpace(line[len("data:"):]), false)
+		frame := inspectStreamEvent(s.event, bytes.TrimSpace(line[len("data:"):]), nil)
 		s.ended = s.ended || frame.end
 		s.pendingStop = s.pendingStop || frame.terminal
 		s.failure = frame.failure
