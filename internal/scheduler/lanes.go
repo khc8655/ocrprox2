@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -27,18 +28,12 @@ type Lane struct {
 	Limit   int `json:"limit"`
 }
 
-// LaneTracker tracks busy and waiting requests per lane (provider:key).
-//
-// freed wakes a request parked in WaitAcquire. It is closed-and-replaced rather
-// than sent to: every waiter holds the channel it waited on, so one release
-// wakes all of them and each re-checks its own lane under the lock. A capacity
-// of 1 would leave a wake-up behind with no waiter to take it, and a waiter
-// that arrives just after a release would sleep through a free slot.
+// LaneTracker serializes admission and hands a free slot directly to the
+// oldest eligible request. Unrelated lanes can still make progress.
 type LaneTracker struct {
-	mu     sync.RWMutex
-	lanes  map[string]*laneState
-	freed  chan struct{}
-	queued int
+	mu    sync.RWMutex
+	lanes map[string]*laneState
+	queue []*laneWaiter
 }
 
 type laneState struct {
@@ -47,22 +42,22 @@ type laneState struct {
 	limit   int
 }
 
-// NewLaneTracker creates a new thread-safe LaneTracker.
-func NewLaneTracker() *LaneTracker {
-	return &LaneTracker{
-		lanes: make(map[string]*laneState),
-		freed: make(chan struct{}),
-	}
+type laneWaiter struct {
+	ctx             context.Context
+	pref            string
+	choices         []LaneChoice
+	refresh         func() ([]LaneChoice, time.Time)
+	skipUnavailable bool
+	ready           chan laneGrant
 }
 
-// signalLocked wakes every request waiting for a free slot. Called with mu held
-// whenever a busy slot is given back.
-func (lt *LaneTracker) signalLocked() {
-	if lt.freed == nil {
-		lt.freed = make(chan struct{})
-	}
-	close(lt.freed)
-	lt.freed = make(chan struct{})
+type laneGrant struct {
+	tag     string
+	release func()
+}
+
+func NewLaneTracker() *LaneTracker {
+	return &LaneTracker{lanes: make(map[string]*laneState)}
 }
 
 // StartWaiting increments waiting count for a lane and returns a completion func.
@@ -91,7 +86,7 @@ func (lt *LaneTracker) StartWaiting(who string) func() {
 }
 
 // LaneChoice is one key a new request may be placed on: its lane tag and the
-// soft concurrency cap it must stay under (0 = unlimited).
+// concurrency cap (0 = unlimited).
 type LaneChoice struct {
 	Tag string
 	Cap int
@@ -99,9 +94,8 @@ type LaneChoice struct {
 
 // TryAcquire picks and occupies a lane in one step, so two simultaneous arrivals
 // cannot both see room under the last free slot. It walks choices in preference
-// order and takes the first lane still under its cap; when every lane is full it
-// takes the least busy one, so a burst beyond total capacity spreads evenly
-// instead of stacking up on a single key.
+// order and takes the first lane still under its cap. Legacy callers may
+// exceed the cap on the least-busy lane when nobody eligible is queued.
 //
 // The taken slot is an ordinary busy slot: the caller passes the returned release
 // func to the request. One lane count is therefore the only accounting, for both
@@ -113,9 +107,10 @@ func (lt *LaneTracker) TryAcquire(choices []LaneChoice) (string, func(), bool) {
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
 
+	lt.grantQueuedLocked()
 	bestTag, bestLoad := "", -1
 	for _, ch := range choices {
-		if ch.Tag == "" {
+		if ch.Tag == "" || lt.queuedForLocked(ch.Tag) {
 			continue
 		}
 		n := 0
@@ -160,15 +155,13 @@ func (lt *LaneTracker) TryAcquireFirst(choices []LaneChoice) (string, func(), bo
 	}
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
-	return lt.tryAcquireFirstLocked(choices)
+	lt.grantQueuedLocked()
+	return lt.tryAcquireDirectLocked(choices)
 }
 
-func (lt *LaneTracker) tryAcquireFirstLocked(choices []LaneChoice) (string, func(), bool) {
+func (lt *LaneTracker) tryAcquireDirectLocked(choices []LaneChoice) (string, func(), bool) {
 	for _, ch := range choices {
-		if ch.Tag == "" {
-			continue
-		}
-		if ch.Cap <= 0 || lt.busyLocked(ch.Tag) < ch.Cap {
+		if lt.hasRoomLocked(ch) && !lt.queuedForLocked(ch.Tag) {
 			return ch.Tag, lt.acquireLocked(ch.Tag, ch.Cap), true
 		}
 	}
@@ -184,10 +177,9 @@ func (lt *LaneTracker) TryAcquireOne(who string, limit int) (func(), bool) {
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
 
-	if limit > 0 {
-		if st := lt.lanes[who]; st != nil && st.busy >= limit {
-			return nil, false
-		}
+	lt.grantQueuedLocked()
+	if !lt.hasRoomLocked(LaneChoice{Tag: who, Cap: limit}) || lt.queuedForLocked(who) {
+		return nil, false
 	}
 	return lt.acquireLocked(who, limit), true
 }
@@ -199,50 +191,23 @@ func (lt *LaneTracker) WaitAcquire(ctx context.Context, who string, limit int, m
 	return rel, ok
 }
 
-// WaitAcquireChoices waits for a slot on any of choices and reports which lane it
-// took, giving up when ctx ends or maxWait elapses (maxWait <= 0 means no deadline
-// of its own).
-//
-// This is the answer to a full candidate set: the request is delayed, not failed.
-// Magpie's lane queue works the same way — "a request queued is never passed to a
-// fallback for want of a free slot" — because failing over to a candidate that is
-// also full only spends the caller's retry budget.
-//
-// While parked it waits on choices[0], the routing's first choice, but every wake
-// re-walks the whole list: each time a slot of any lane comes back, the first
-// candidate with room takes this request (magpie's waitMate). Waiting only for the
-// preferred lane would leave a sibling slot idle for as long as that lane's turn
-// runs — seconds or minutes under a closed batch, which is exactly the shape of a
-// knowledge-base ingestion burst.
-//
-// While parked the request counts in `waiting` on the preferred lane, which is
-// observability only; the slot it eventually takes is the same `busy` count every
-// other admission uses, so one limit still has exactly one counter.
+// WaitAcquireChoices waits for a slot on any of the requested lanes. The
+// queue retains arrival order across sibling lanes and skips older requests
+// only when none of their eligible lanes can take them.
 func (lt *LaneTracker) WaitAcquireChoices(ctx context.Context, choices []LaneChoice, maxWait time.Duration) (string, func(), bool) {
-	tag, release, _ := lt.waitAcquireChoices(ctx, choices, maxWait, nil)
+	tag, release, _ := lt.waitAcquireChoices(ctx, choices, maxWait, nil, false)
 	return tag, release, release != nil
 }
 
-// refresh returns newly eligible lanes and the next time eligibility can
-// change without any slot being released. It runs outside the lane lock.
-func (lt *LaneTracker) waitAcquireChoices(ctx context.Context, choices []LaneChoice, maxWait time.Duration, refresh func() ([]LaneChoice, time.Time)) (string, func(), error) {
+// refresh supplies cooldown/RPM eligibility and the next known recovery time.
+// It must not enter the lane tracker. Grants recheck it under the lane lock.
+func (lt *LaneTracker) waitAcquireChoices(ctx context.Context, choices []LaneChoice, maxWait time.Duration, refresh func() ([]LaneChoice, time.Time), skipUnavailable bool) (string, func(), error) {
 	if lt == nil || len(choices) == 0 {
 		return "", nil, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	pref := ""
-	for _, ch := range choices {
-		if ch.Tag != "" {
-			pref = ch.Tag
-			break
-		}
-	}
-	if pref == "" {
-		return "", nil, nil
-	}
-
 	waitCtx := ctx
 	if maxWait > 0 {
 		var cancel context.CancelFunc
@@ -250,75 +215,175 @@ func (lt *LaneTracker) waitAcquireChoices(ctx context.Context, choices []LaneCho
 		defer cancel()
 	}
 
-	var queued *laneState
-	defer func() {
-		if queued != nil {
-			lt.mu.Lock()
-			lt.queued--
-			queued.waiting--
-			lt.cleanupLocked(pref, queued)
-			lt.mu.Unlock()
-		}
-	}()
+	pref := slices.IndexFunc(choices, func(ch LaneChoice) bool { return ch.Tag != "" })
+	if pref < 0 {
+		return "", nil, nil
+	}
+	w := &laneWaiter{ctx: waitCtx, pref: choices[pref].Tag, choices: choices, refresh: refresh,
+		skipUnavailable: skipUnavailable, ready: make(chan laneGrant, 1)}
+	lt.mu.Lock()
+	if waitCtx.Err() != nil {
+		lt.mu.Unlock()
+		return "", nil, waitLaneError(ctx)
+	}
+	lt.grantQueuedLocked()
+	ready, recovery := w.eligible()
+	if skipUnavailable && len(ready) == 0 {
+		lt.mu.Unlock()
+		return "", nil, nil
+	}
+	if tag, release, ok := lt.tryAcquireDirectLocked(ready); ok {
+		lt.mu.Unlock()
+		return tag, release, nil
+	}
+	if len(lt.queue) >= maxLaneQueueDepth {
+		lt.mu.Unlock()
+		return "", nil, errLaneQueueFull
+	}
+	lt.queue = append(lt.queue, w)
+	lt.stateLocked(w.pref).waiting++
+	lt.mu.Unlock()
+
 	var timer *time.Timer
-	defer func() {
-		if timer != nil {
-			timer.Stop()
-		}
-	}()
+	if refresh != nil {
+		timer = time.NewTimer(nextLaneCheck(recovery))
+		defer timer.Stop()
+	}
 
 	for {
-		lt.mu.Lock()
-		// Capture the release signal before refreshing eligibility. A slot
-		// released before we park will close this channel and force a recheck.
-		wake := lt.freed
-		var readyAt time.Time
-		if refresh != nil {
-			lt.mu.Unlock()
-			choices, readyAt = refresh()
-			lt.mu.Lock()
-		}
-		if waitCtx.Err() != nil {
-			lt.mu.Unlock()
-			if err := ctx.Err(); err != nil {
-				return "", nil, err
-			}
-			return "", nil, errLaneQueueTimeout
-		}
-		if tag, release, ok := lt.tryAcquireFirstLocked(choices); ok {
-			lt.mu.Unlock()
-			return tag, release, nil
-		}
-		if queued == nil {
-			if lt.queued >= maxLaneQueueDepth {
-				lt.mu.Unlock()
-				return "", nil, errLaneQueueFull
-			}
-			lt.queued++
-			queued = lt.stateLocked(pref)
-			queued.waiting++
-		}
-		lt.mu.Unlock()
-
-		var ready <-chan time.Time
-		if !readyAt.IsZero() {
-			delay := time.Until(readyAt)
-			if timer == nil {
-				timer = time.NewTimer(delay)
-			} else {
-				timer.Reset(delay)
-			}
-			ready = timer.C
+		var tick <-chan time.Time
+		if timer != nil {
+			tick = timer.C
 		}
 		select {
-		case <-wake:
-		case <-ready:
+		case grant := <-w.ready:
+			if waitCtx.Err() != nil {
+				if grant.release != nil {
+					grant.release()
+				}
+				return "", nil, waitLaneError(ctx)
+			}
+			return grant.tag, grant.release, nil
+		case <-tick:
+			lt.mu.Lock()
+			lt.grantQueuedLocked()
+			_, recovery = w.eligible()
+			lt.mu.Unlock()
+			timer.Reset(nextLaneCheck(recovery))
 		case <-waitCtx.Done():
-		}
-		if ready != nil {
-			timer.Stop()
+			lt.mu.Lock()
+			if i := slices.Index(lt.queue, w); i >= 0 {
+				lt.removeWaiterLocked(i)
+			}
+			lt.mu.Unlock()
+			select {
+			case grant := <-w.ready:
+				if grant.release != nil {
+					grant.release()
+				}
+			default:
+			}
+			return "", nil, waitLaneError(ctx)
 		}
 	}
+}
+
+func waitLaneError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errLaneQueueTimeout
+}
+
+func nextLaneCheck(ready time.Time) time.Duration {
+	// Also recheck earlier when an operator clears a cooldown manually.
+	const interval = time.Second
+	if ready.IsZero() {
+		return interval
+	}
+	return min(interval, max(time.Millisecond, time.Until(ready)))
+}
+
+func (w *laneWaiter) eligible() ([]LaneChoice, time.Time) {
+	if w.refresh != nil {
+		return w.refresh()
+	}
+	return w.choices, time.Time{}
+}
+
+func (lt *LaneTracker) removeWaiterLocked(index int) {
+	w := lt.queue[index]
+	lt.queue = slices.Delete(lt.queue, index, index+1)
+	st := lt.lanes[w.pref]
+	st.waiting--
+	lt.cleanupLocked(w.pref, st)
+}
+
+func (lt *LaneTracker) queuedForLocked(tag string) bool {
+	return lt.olderQueuedForLocked(tag, len(lt.queue))
+}
+
+func (lt *LaneTracker) olderQueuedForLocked(tag string, end int) bool {
+	matches := func(ch LaneChoice) bool { return ch.Tag == tag }
+	for _, w := range lt.queue[:end] {
+		if w.ctx.Err() == nil && slices.ContainsFunc(w.choices, matches) {
+			ready, _ := w.eligible()
+			if slices.ContainsFunc(ready, matches) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The grant owns its slot before the waiter wakes. New arrivals cannot steal
+// it, and releases never wake unrelated waiters to compete for it.
+func (lt *LaneTracker) grantQueuedLocked() {
+	for i := 0; i < len(lt.queue); {
+		w := lt.queue[i]
+		if w.ctx.Err() != nil {
+			lt.removeWaiterLocked(i)
+			continue
+		}
+		if !w.skipUnavailable && !slices.ContainsFunc(w.choices, lt.hasRoomLocked) {
+			i++
+			continue
+		}
+		choices, _ := w.eligible()
+		if w.skipUnavailable && len(choices) == 0 {
+			lt.removeWaiterLocked(i)
+			w.ready <- laneGrant{}
+			continue
+		}
+		choice := slices.IndexFunc(choices, func(ch LaneChoice) bool {
+			return lt.hasRoomLocked(ch) && !lt.olderQueuedForLocked(ch.Tag, i)
+		})
+		if choice >= 0 {
+			ch := choices[choice]
+			release := lt.acquireLocked(ch.Tag, ch.Cap)
+			lt.removeWaiterLocked(i)
+			w.ready <- laneGrant{tag: ch.Tag, release: release}
+			continue
+		}
+		i++
+	}
+}
+
+func (lt *LaneTracker) hasRoomLocked(ch LaneChoice) bool {
+	if ch.Tag == "" {
+		return false
+	}
+	st := lt.lanes[ch.Tag]
+	if st == nil || st.busy == 0 {
+		return true
+	}
+	limit := ch.Cap
+	// Routes can share a lane with different caps. An uncapped arrival
+	// still observes the tighter limit of work already admitted to it.
+	if st.limit > 0 && (limit <= 0 || st.limit < limit) {
+		limit = st.limit
+	}
+	return limit <= 0 || st.busy < limit
 }
 
 // busyLocked is the held-slot count of a lane; mu must be held. Only held slots
@@ -348,7 +413,7 @@ func (lt *LaneTracker) acquireLocked(who string, limit int) func() {
 		lt.lanes[who] = st
 	}
 	st.busy++
-	if limit > 0 {
+	if limit > 0 && (st.limit == 0 || limit < st.limit) {
 		st.limit = limit
 	}
 
@@ -360,8 +425,11 @@ func (lt *LaneTracker) acquireLocked(who string, limit int) func() {
 			if st.busy < 0 {
 				st.busy = 0
 			}
-			lt.signalLocked()
+			if st.busy == 0 {
+				st.limit = 0
+			}
 			lt.cleanupLocked(who, st)
+			lt.grantQueuedLocked()
 			lt.mu.Unlock()
 		})
 	}

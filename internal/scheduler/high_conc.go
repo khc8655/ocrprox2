@@ -194,8 +194,7 @@ func (s *Scheduler) orderWeighted(candidates []*CandidateKey, modelKey string) [
 	return s.partitionFreeCandidates(reordered)
 }
 
-// orderLeastBusy sorts candidates by lowest active utilization (ActiveCount / MaxConc,
-// or raw ActiveCount when MaxConc == 0), rotating ties via rrIndex.
+// orderLeastBusy sorts a stable load snapshot, rotating ties via rrIndex.
 func (s *Scheduler) orderLeastBusy(candidates []*CandidateKey, modelKey string) []*CandidateKey {
 	n := len(candidates)
 	s.mu.Lock()
@@ -204,60 +203,68 @@ func (s *Scheduler) orderLeastBusy(candidates []*CandidateKey, modelKey string) 
 	s.mu.Unlock()
 
 	rotated := make([]*CandidateKey, n)
-	for i := 0; i < n; i++ {
+	for i := range rotated {
 		rotated[i] = candidates[(idx+i)%n]
 	}
-
+	load := s.lanes.Snapshot()
 	sort.SliceStable(rotated, func(i, j int) bool {
 		ci, cj := rotated[i], rotated[j]
-		si, sj := s.isCandidateSaturated(ci), s.isCandidateSaturated(cj)
-		if si != sj {
-			return !si
+		si, sj := candidateLoadSnapshot(ci, load), candidateLoadSnapshot(cj, load)
+		fullI, fullJ := ci.MaxConc > 0 && si >= ci.MaxConc, cj.MaxConc > 0 && sj >= cj.MaxConc
+		if fullI != fullJ {
+			return !fullI
 		}
-		ai, aj := 0, 0
-		if s.lanes != nil {
-			ai = s.lanes.ActiveCount(ci.KeyTag)
-			aj = s.lanes.ActiveCount(cj.KeyTag)
-		}
-		// Compare relative utilization when both specify MaxConc
 		if ci.MaxConc > 0 && cj.MaxConc > 0 {
-			li := float64(ai) / float64(ci.MaxConc)
-			lj := float64(aj) / float64(cj.MaxConc)
+			li, lj := float64(si)/float64(ci.MaxConc), float64(sj)/float64(cj.MaxConc)
 			if li != lj {
 				return li < lj
 			}
 		}
-		return ai < aj
+		return si < sj
 	})
 	return rotated
 }
 
-// orderFast sorts candidates by lowest EWMA latency (Magpie "fast" strategy),
-// placing unsaturated & unmeasured candidates ahead so new keys get sampled.
+func candidateLoadSnapshot(c *CandidateKey, snapshot map[string]Lane) int {
+	lane := snapshot[c.laneTag()]
+	return lane.Busy + lane.Waiting
+}
+
+// orderFast snapshots load and latency before sorting so a concurrent release
+// or metric update cannot change the ordering during a comparison.
 func (s *Scheduler) orderFast(candidates []*CandidateKey) []*CandidateKey {
-	copied := append([]*CandidateKey(nil), candidates...)
-	sort.SliceStable(copied, func(i, j int) bool {
-		ci, cj := copied[i], copied[j]
-		si, sj := s.isCandidateSaturated(ci), s.isCandidateSaturated(cj)
-		if si != sj {
-			return !si
+	type ranked struct {
+		candidate *CandidateKey
+		active    int
+		full      bool
+		latency   float64
+		measured  bool
+	}
+	load := s.lanes.Snapshot()
+	ranks := make([]ranked, len(candidates))
+	for i, c := range candidates {
+		active := candidateLoadSnapshot(c, load)
+		latency, measured := s.latency.Get(routeCandidateID(c))
+		ranks[i] = ranked{c, active, c.MaxConc > 0 && active >= c.MaxConc, latency, measured}
+	}
+	sort.SliceStable(ranks, func(i, j int) bool {
+		a, b := ranks[i], ranks[j]
+		if a.full != b.full {
+			return !a.full
 		}
-		li, oki := s.latency.Get(routeCandidateID(ci))
-		lj, okj := s.latency.Get(routeCandidateID(cj))
-		if oki != okj {
-			return !oki // Probe unmeasured candidates first
+		if a.measured != b.measured {
+			return !a.measured
 		}
-		if oki && okj && li != lj {
-			return li < lj
+		if a.measured && a.latency != b.latency {
+			return a.latency < b.latency
 		}
-		ai, aj := 0, 0
-		if s.lanes != nil {
-			ai = s.lanes.ActiveCount(ci.KeyTag)
-			aj = s.lanes.ActiveCount(cj.KeyTag)
-		}
-		return ai < aj
+		return a.active < b.active
 	})
-	return copied
+	sorted := make([]*CandidateKey, len(ranks))
+	for i, r := range ranks {
+		sorted[i] = r.candidate
+	}
+	return sorted
 }
 
 // ResolveRoute resolves an AgentModelRoute from unified AgentModels first, falling back
@@ -447,7 +454,8 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	}
 	strategy := effectiveStrategy(route, fallbackStrat)
 	ident := routeIdentity(r, normBody, route, strategy)
-	candidates := s.orderCandidates(route, snap.Config.Providers, orderModelKey, fallbackStrat, ident, false).List
+	order := s.orderCandidates(route, snap.Config.Providers, orderModelKey, fallbackStrat, ident, false)
+	candidates := order.List
 	if len(candidates) == 0 {
 		msg := fmt.Sprintf("no candidate keys available for %s", orderModelKey)
 		if notes := DescribeRouteCandidates(route, snap.Config.Providers); len(notes) > 0 {
@@ -492,12 +500,17 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	if wait <= 0 {
 		wait = laneQueueWait
 	}
-	checkRPM := strategy == "batch" || spec.Category == "ocr"
+	checkRPM := hardChatAdmission(strategy) || spec.Category == "ocr"
 	var openingQueued time.Duration
 	claimOpening := func(wait time.Duration) (string, func(), error) {
 		queueStart := time.Now()
 		tag, release, err := s.claimOpening(ctx, candidates, wait, checkRPM)
 		openingQueued += time.Since(queueStart)
+		if release != nil && candidates[0].laneTag() != tag {
+			candidates, _ = moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool {
+				return c.laneTag() == tag
+			})
+		}
 		return tag, release, err
 	}
 	rejectOpening := func(err error, queued time.Duration) {
@@ -596,6 +609,10 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 		// Check cooldown BEFORE acquiring RPM token so cooled-down keys never burn RPM quota
 		if s.cooldowns.IsCooledDown(cand.Provider.ID, cand.TargetModel, keyID) {
+			if claimRel != nil && claimTag == cand.laneTag() {
+				claimRel()
+				claimRel = nil
+			}
 			skips = append(skips, fmt.Sprintf("%s (cooling down %s)", keyID, s.cooldowns.RemainingFor(cand.Provider.ID, cand.TargetModel, keyID)))
 			continue
 		}
@@ -938,7 +955,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			// Only a usable response counts toward latency and session affinity.
 			s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
 			if usesRouteOrder(route, strategy) {
-				s.updateStickyKey(orderModelKey, ident, route, fallbackStrat, cand)
+				s.updateStickyKey(orderModelKey, ident, route, fallbackStrat, cand, order.Home)
 			}
 
 			w.Header().Set("Content-Type", "application/json")

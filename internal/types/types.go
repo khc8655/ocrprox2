@@ -124,7 +124,7 @@ type RouteCandidate struct {
 	TargetModel string `json:"target_model,omitempty"` // 显式指定上游真实模型名（为空则走 ModelAliases 或原名）
 	Enabled     bool   `json:"enabled"`
 	Weight      int    `json:"weight,omitempty"`          // weighted 策略权重（默认 1）
-	MaxConc     int    `json:"max_concurrency,omitempty"` // 单候选软并发阈值（0 表示不限，超限优先分流到其他空闲候选）
+	MaxConc     int    `json:"max_concurrency,omitempty"` // 单候选并发设置（0 表示不限，具体行为由调度策略决定）
 	// ReasoningEffort 该候选的上游思考档位：空 = 跟随客户端（原样透传客户端参数），
 	// 具体档位名按模型目录（models.dev）给出，仅开关的模型用 "on" / "off"。
 	// 目前仅由控制台写入并持久化，调度器尚未消费（phase 报告 contractNotes 有说明）。

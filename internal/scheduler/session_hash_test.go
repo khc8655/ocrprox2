@@ -25,7 +25,7 @@ func TestStickySessionDistributionAcrossRestarts(t *testing.T) {
 	for i := range sessions {
 		id := SessionIdentity{Key: fmt.Sprintf("hdr:fixture-%d", i), PrefixKey: "shared-prefix"}
 		home := first.orderCandidates(route, cfg.Providers, model, "", id, false).List[0]
-		first.updateStickyKey(model, id, route, "", home)
+		first.updateStickyKey(model, id, route, "", home, routeCandidateID(home))
 		hits[home.KeyTag]++
 		homes[i] = home.KeyTag
 		id.AgentID = "test-subagent"

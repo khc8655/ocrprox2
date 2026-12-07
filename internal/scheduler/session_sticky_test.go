@@ -291,7 +291,7 @@ func TestScheduler_GlobalRoutingStrategyFallbackAndFailoverIsolation(t *testing.
 	sched.SessionSticky().Set(routeAffinityKey("gpt-4o", "auto"), "hdr:X", "", "p1:k1\x00gpt-4o")
 	sched.SessionSticky().Set(routeAffinityKey("gpt-4o", "auto"), "hdr:Y", "", "p1:k1\x00gpt-4o")
 	// Simulate X failing over to k2
-	sched.updateStickyKey("gpt-4o", SessionIdentity{Key: "hdr:X"}, &types.AgentModelRoute{Enabled: true, RoutingStrategy: "sticky_failover"}, "", &CandidateKey{KeyTag: "p1:k2", TargetModel: "gpt-4o"})
+	sched.updateStickyKey("gpt-4o", SessionIdentity{Key: "hdr:X"}, &types.AgentModelRoute{Enabled: true, RoutingStrategy: "sticky_failover"}, "", &CandidateKey{KeyTag: "p1:k2", TargetModel: "gpt-4o"}, "p1:k1\x00gpt-4o")
 
 	ordX := sched.OrderCandidatesForSession(route, cfg.Providers, "gpt-4o", "sticky_failover", "hdr:X")
 	ordY := sched.OrderCandidatesForSession(route, cfg.Providers, "gpt-4o", "sticky_failover", "hdr:Y")
@@ -362,8 +362,8 @@ func TestScheduler_ConcurrentMultiSessionRaceFree(t *testing.T) {
 	if okCount.Load() != 48 {
 		t.Errorf("expected 48 successful requests, got %d", okCount.Load())
 	}
-	if n := sched.SessionSticky().Len(); n != 16 {
-		t.Errorf("expected 16 isolated sticky sessions, got %d", n)
+	if n := sched.SessionSticky().overflow.len(); n != 0 {
+		t.Errorf("uncapped home sources should not create overflow state, got %d entries", n)
 	}
 }
 
@@ -418,7 +418,7 @@ func TestSessionSticky_SubagentFailoverIsolationViaScheduler(t *testing.T) {
 	sched.SessionSticky().Set(routeAffinityKey("gpt-4o", "auto"), sess, "", "p1:lead\x00gpt-4o")
 
 	// The subagent's request fails over to the sibling key.
-	sched.updateStickyKey("gpt-4o", SessionIdentity{Key: sess, AgentID: "claude-code-1"}, route, "", &CandidateKey{KeyTag: "p1:sub", TargetModel: "gpt-4o"})
+	sched.updateStickyKey("gpt-4o", SessionIdentity{Key: sess, AgentID: "claude-code-1"}, route, "", &CandidateKey{KeyTag: "p1:sub", TargetModel: "gpt-4o"}, "p1:lead\x00gpt-4o")
 
 	leadOrd := sched.orderCandidates(route, cfg.Providers, "gpt-4o", "sticky_failover", SessionIdentity{Key: sess}, false).List
 	if leadOrd[0].KeyTag != "p1:lead" {
@@ -658,11 +658,11 @@ func TestSessionSticky_ConcurrentBurstSpreadsAcrossSaturatedKeys(t *testing.T) {
 	}
 }
 
-// A burst larger than the key count must stay balanced, not stack onto the first
-// key once the others have one request each.
-func TestSessionSticky_BurstStaysBalancedBeyondKeyCount(t *testing.T) {
+// A burst larger than the key count must queue once all three caps are reached.
+func TestSessionSticky_BurstQueuesBeyondKeyCapacity(t *testing.T) {
 	var mu sync.Mutex
 	hits := map[string]int{}
+	active := map[string]int{}
 	gate := make(chan struct{})
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -675,7 +675,16 @@ func TestSessionSticky_BurstStaysBalancedBeyondKeyCount(t *testing.T) {
 		}
 		mu.Lock()
 		hits[used]++
+		active[used]++
+		if active[used] > 1 {
+			t.Errorf("%s exceeded cap", used)
+		}
 		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			active[used]--
+			mu.Unlock()
+		}()
 		<-gate
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"ok","choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}]}`))
@@ -709,7 +718,7 @@ func TestSessionSticky_BurstStaysBalancedBeyondKeyCount(t *testing.T) {
 	}
 	sched := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
 
-	const total = 9
+	const total = 12
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := 0; i < total; i++ {
@@ -732,14 +741,14 @@ func TestSessionSticky_BurstStaysBalancedBeyondKeyCount(t *testing.T) {
 		mu.Lock()
 		n := hits["k1"] + hits["k2"] + hits["k3"]
 		mu.Unlock()
-		if n >= total {
+		if n >= 3 {
 			break
 		}
 		select {
 		case <-deadline:
 			close(gate)
 			wg.Wait()
-			t.Fatalf("timed out waiting for %d in-flight requests, got %d", total, n)
+			t.Fatalf("timed out waiting for three in-flight requests, got %d", n)
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
@@ -748,11 +757,11 @@ func TestSessionSticky_BurstStaysBalancedBeyondKeyCount(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	for _, k := range []string{"k1", "k2", "k3"} {
-		if hits[k] != total/3 {
-			t.Errorf("expected %d requests per key, got k1=%d k2=%d k3=%d", total/3, hits["k1"], hits["k2"], hits["k3"])
-			break
-		}
+	if got := hits["k1"] + hits["k2"] + hits["k3"]; got != total {
+		t.Errorf("dialed %d requests, want %d", got, total)
+	}
+	if lanes := sched.Lanes().Snapshot(); len(lanes) != 0 {
+		t.Errorf("lanes still occupied after all requests completed: %v", lanes)
 	}
 }
 

@@ -15,13 +15,17 @@ import (
 	"github.com/khc8655/llmproxy2/internal/types"
 )
 
-func (s *Scheduler) claimOpening(ctx context.Context, candidates []*CandidateKey, wait time.Duration, checkRPM bool) (string, func(), error) {
-	choices := make([]LaneChoice, 0, len(candidates))
-	available := func() ([]LaneChoice, time.Time) {
-		choices = choices[:0]
+func (s *Scheduler) laneChoices(candidates []*CandidateKey, checkRPM bool) ([]LaneChoice, func() ([]LaneChoice, time.Time)) {
+	choices := make([]LaneChoice, len(candidates))
+	for i, candidate := range candidates {
+		choices[i] = LaneChoice{Tag: candidate.laneTag(), Cap: candidate.MaxConc}
+	}
+	ready := make([]LaneChoice, 0, len(choices))
+	refresh := func() ([]LaneChoice, time.Time) {
+		ready = ready[:0]
 		now := time.Now()
 		var nextReady time.Time
-		for _, candidate := range candidates {
+		for i, candidate := range candidates {
 			keyID := candidate.KeyEntry.ID
 			if keyID == "" {
 				keyID = candidate.KeyEntry.Label
@@ -39,27 +43,35 @@ func (s *Scheduler) claimOpening(ctx context.Context, candidates []*CandidateKey
 					at = keyAt
 				}
 			}
-			if !at.IsZero() {
-				if nextReady.IsZero() || at.Before(nextReady) {
-					nextReady = at
-				}
-				continue
+			if at.IsZero() {
+				ready = append(ready, choices[i])
+			} else if nextReady.IsZero() || at.Before(nextReady) {
+				nextReady = at
 			}
-			choices = append(choices, LaneChoice{Tag: candidate.laneTag(), Cap: candidate.MaxConc})
 		}
-		return choices, nextReady
+		return ready, nextReady
 	}
+	return choices, refresh
+}
 
-	ready, _ := available()
+func (s *Scheduler) claimOpening(ctx context.Context, candidates []*CandidateKey, wait time.Duration, checkRPM bool) (string, func(), error) {
+	choices, refresh := s.laneChoices(candidates, checkRPM)
+	ready, nextReady := refresh()
 	if len(ready) == 0 {
-		// Preserve the existing exhausted-quota and short OCR RPM paths when
-		// the request arrives with no eligible sources.
-		return "", nil, nil
+		// Keep immediate quota errors for long cooldowns. If a source should
+		// recover shortly, it can admit waiting requests in order even when
+		// all sources were cooling or RPM-capped at arrival.
+		recoveryWait := min(wait, ocrRPMMaxWait)
+		if nextReady.IsZero() || time.Until(nextReady) > recoveryWait {
+			return "", nil, nil
+		}
+		wait = recoveryWait
 	}
-	if tag, release, ok := s.lanes.TryAcquireFirst(ready); ok {
-		return tag, release, nil
-	}
-	return s.lanes.waitAcquireChoices(ctx, ready, wait, available)
+	return s.lanes.waitAcquireChoices(ctx, choices, wait, refresh, false)
+}
+
+func hardChatAdmission(strategy string) bool {
+	return strategy == "batch" || strategy == "least_busy"
 }
 
 func writeLaneQueueRejection(w http.ResponseWriter, err error) {
@@ -100,17 +112,98 @@ func usesRouteOrder(route *types.AgentModelRoute, strategy string) bool {
 	return strategy == "ordered" || strategy == "batch" || route.RoutingOptions != nil
 }
 
+type stickyStage uint8
+
+const (
+	stickyNew stickyStage = iota
+	stickyNextTurn
+	stickyToolTurn
+)
+
 func routeIdentity(r *http.Request, body []byte, route *types.AgentModelRoute, strategy string) SessionIdentity {
 	mode := routeAffinity(route, strategy)
+	var ident SessionIdentity
 	switch {
 	case mode == "off":
-		return SessionIdentity{}
+		return ident
 	case mode == "turn":
-		return SessionIdentity{Key: turnIdentity(r, body, ExtractSessionKey(r, body)), AgentID: ExtractAgentID(r)}
+		ident = SessionIdentity{Key: turnIdentity(r, body, ExtractSessionKey(r, body)), AgentID: ExtractAgentID(r)}
 	case mode == "session" || strategy == "sticky_failover":
-		return SessionIdentity{Key: ExtractSessionKey(r, body), AgentID: ExtractAgentID(r)}
+		ident = SessionIdentity{Key: ExtractSessionKey(r, body), AgentID: ExtractAgentID(r)}
 	default:
 		return ExtractSessionIdentity(r, body)
+	}
+	if hashesSession(strategy, mode, ident) {
+		ident.stage = stickyRequestStage(body)
+	}
+	return ident
+}
+
+// Read only the roles and types. Image and tool payloads remain slices of the
+// original request and are not copied or unmarshaled.
+func stickyRequestStage(body []byte) stickyStage {
+	fields := scanTopLevelJSONFields(body)
+	items := fields["messages"]
+	if len(items) == 0 {
+		items = fields["input"]
+	}
+	hasHistory := string(fields["previous_response_id"]) != "" && string(fields["previous_response_id"]) != "null" &&
+		string(fields["previous_response_id"]) != `""`
+	toolTail := false
+	for i := skipWS(items, 1); len(items) > 0 && items[0] == '[' && i < len(items) && items[i] != ']'; {
+		end := skipJSONValue(items, i)
+		if end <= i {
+			break
+		}
+		item := scanTopLevelJSONFields(items[i:end])
+		role, kind := string(item["role"]), string(item["type"])
+		toolTail = role == `"tool"` || role == `"function"` || kind == `"function_call_output"` ||
+			(role == `"user"` && onlyToolResults(item["content"]))
+		hasHistory = hasHistory || role == `"assistant"` || toolTail
+		i = skipWS(items, end)
+		if i < len(items) && items[i] == ',' {
+			i = skipWS(items, i+1)
+		}
+	}
+	if toolTail {
+		return stickyToolTurn
+	}
+	if hasHistory {
+		return stickyNextTurn
+	}
+	return stickyNew
+}
+
+func onlyToolResults(content []byte) bool {
+	if len(content) == 0 || content[0] != '[' {
+		return false
+	}
+	i := skipWS(content, 1)
+	if i >= len(content) || content[i] == ']' {
+		return false
+	}
+	for i < len(content) {
+		end := skipJSONValue(content, i)
+		if end <= i || string(scanTopLevelJSONFields(content[i:end])["type"]) != `"tool_result"` {
+			return false
+		}
+		i = skipWS(content, end)
+		if i == len(content) || content[i] != ',' {
+			return i < len(content) && content[i] == ']'
+		}
+		i = skipWS(content, i+1)
+	}
+	return false
+}
+
+func (stage stickyStage) wait() time.Duration {
+	switch stage {
+	case stickyToolTurn:
+		return 10 * time.Second
+	case stickyNextTurn:
+		return 3 * time.Second
+	default:
+		return 0
 	}
 }
 
@@ -139,15 +232,8 @@ func turnIdentity(r *http.Request, body []byte, session string) string {
 		}
 		// Anthropic wraps tool results in a user message. They are part of
 		// the last human turn and must keep its binding.
-		var parts []struct{ Type string }
-		if json.Unmarshal(message.Content, &parts) == nil && len(parts) > 0 {
-			toolOnly := true
-			for _, part := range parts {
-				toolOnly = toolOnly && part.Type == "tool_result"
-			}
-			if toolOnly {
-				continue
-			}
+		if onlyToolResults(message.Content) {
+			continue
 		}
 		digest := sha256.Sum256(items[i])
 		return session + "\x00" + strconv.Itoa(i) + ":" + hex.EncodeToString(digest[:12])
@@ -163,11 +249,11 @@ func hashesSession(strategy, mode string, id SessionIdentity) bool {
 	return strategy == "sticky_failover" && mode != "off" && id.Key != ""
 }
 
-func (s *Scheduler) orderStickySession(candidates []*CandidateKey, route *types.AgentModelRoute, model, mode string, id SessionIdentity, claimOpening bool) CandidateOrder {
+func (s *Scheduler) orderStickySession(candidates []*CandidateKey, route *types.AgentModelRoute, model, mode string, id SessionIdentity) CandidateOrder {
 	scope := routeAffinityKey(model, mode)
 	if route.ActiveKey != "" {
 		if pinned, moved := moveCandidateFirst(candidates, route.ActiveKey); moved {
-			return CandidateOrder{List: pinned}
+			return CandidateOrder{List: pinned, Home: routeCandidateID(pinned[0])}
 		}
 	}
 
@@ -194,12 +280,64 @@ func (s *Scheduler) orderStickySession(candidates []*CandidateKey, route *types.
 	for i := range ranked {
 		candidates[i] = ranked[i].candidate
 	}
-	if tag, ok := s.sessionSticky.GetWithLead(scope, id.Key, id.AgentID); ok {
-		if bound, moved := moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool { return routeCandidateID(c) == tag }); moved {
-			return CandidateOrder{List: s.applyRateLimitOrder(bound, route, model)}
+	home := routeCandidateID(candidates[0])
+	composite := makeStickyCompositeKey(scope, id.Key, id.AgentID)
+	entry, bound := s.sessionSticky.overflow.lookup(composite)
+	if !bound && id.AgentID != "" {
+		entry, bound = s.sessionSticky.overflow.lookup(makeStickyCompositeKey(scope, id.Key, ""))
+	}
+	if bound && id.stage != stickyToolTurn && s.sessionSticky.nowFunc().Sub(entry.lastUsed) >= 5*time.Minute &&
+		s.candidateHasRoom(candidates[0]) {
+		bound = false
+	}
+	if bound {
+		candidates, _ = moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool { return routeCandidateID(c) == entry.keyTag })
+	} else if tag, ok := s.sessionSticky.GetWithLead(scope, id.Key, id.AgentID); ok {
+		candidates, _ = moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool { return routeCandidateID(c) == tag })
+	}
+	candidates = s.applyRateLimitOrder(candidates, route, model)
+	return CandidateOrder{List: candidates, Home: home}
+}
+
+// Established conversations briefly wait for their preferred source when it
+// is healthy but busy. New conversations use any available source immediately.
+func (s *Scheduler) claimStickyRequest(ctx context.Context, candidates []*CandidateKey, stage stickyStage) (string, func(), error) {
+	if !s.anyCandidateCapped(candidates) {
+		return "", nil, nil
+	}
+	if len(candidates) > 1 && stage != stickyNew && s.isCandidateHealthy(candidates[0]) {
+		tag, release := s.waitStickySource(ctx, candidates[0], stage.wait())
+		if release != nil {
+			return tag, release, nil
 		}
 	}
-	return s.claimStickyOpening(s.applyRateLimitOrder(candidates, route, model), claimOpening)
+	return s.claimOpening(ctx, candidates, laneQueueWait, true)
+}
+
+func (s *Scheduler) waitStickySource(ctx context.Context, candidate *CandidateKey, wait time.Duration) (string, func()) {
+	choices, refresh := s.laneChoices([]*CandidateKey{candidate}, true)
+	tag, release, _ := s.lanes.waitAcquireChoices(ctx, choices, wait, refresh, true)
+	return tag, release
+}
+
+func stickyRetryDelay(status int, reason, kind, retryAfter string) (time.Duration, bool) {
+	if reason == ReasonRateLimited || reason == ReasonQuotaExhausted ||
+		(kind != FailureKindTimeout && (kind != FailureKindHTTP || status < 500 || status > 599)) {
+		return 0, false
+	}
+	const fallbackDelay = 2 * time.Second
+	hint := strings.TrimSpace(retryAfter)
+	delay, err := time.ParseDuration(hint + "s")
+	if err != nil {
+		if deadline, dateErr := http.ParseTime(hint); dateErr == nil {
+			delay = time.Until(deadline)
+		} else {
+			delay = fallbackDelay
+		}
+	}
+	// Longer upstream delays use the normal failover, without parking clients
+	// on an unhealthy source or retrying sooner than it instructed.
+	return max(0, delay), delay <= 3*time.Second
 }
 
 // Reserve a slot while choosing the first source so parallel new sessions do

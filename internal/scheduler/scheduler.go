@@ -307,6 +307,7 @@ func (s *Scheduler) OrderCandidatesForIdentity(
 // key's lane, or releases it when it never gets there.
 type CandidateOrder struct {
 	List         []*CandidateKey
+	Home         string
 	Claim        string
 	ClaimRelease func()
 }
@@ -384,11 +385,15 @@ func (s *Scheduler) orderCandidates(
 		}
 	}
 	if len(candidates) <= 1 {
-		return CandidateOrder{List: candidates}
+		order := CandidateOrder{List: candidates}
+		if len(candidates) == 1 && hashesSession(strategy, routeAffinity(route, strategy), ident) {
+			order.Home = routeCandidateID(candidates[0])
+		}
+		return order
 	}
 
 	if mode := routeAffinity(route, strategy); hashesSession(strategy, mode, ident) {
-		return s.orderStickySession(candidates, route, reqModel, mode, ident, claimOpening)
+		return s.orderStickySession(candidates, route, reqModel, mode, ident)
 	}
 	if usesRouteOrder(route, strategy) && strategy != "manual" {
 		return CandidateOrder{List: s.orderRouteCandidates(candidates, route, strategy, reqModel, ident)}
@@ -741,9 +746,19 @@ func (s *Scheduler) Dispatch(
 	order := s.orderCandidates(route, snap.Config.Providers, reqModel, globalStrategy, ident, true)
 	candidates := order.List
 	var openingQueued time.Duration
-	if strategy == "batch" && s.anyCandidateCapped(candidates) {
+	sticky := order.Home != ""
+	preferred := ""
+	if sticky {
+		preferred = routeCandidateID(candidates[0])
+	}
+	if sticky || (hardChatAdmission(strategy) && s.anyCandidateCapped(candidates)) {
 		queueStart := time.Now()
-		tag, release, err := s.claimOpening(ctx, candidates, laneQueueWait, true)
+		var err error
+		if sticky {
+			order.Claim, order.ClaimRelease, err = s.claimStickyRequest(ctx, candidates, ident.stage)
+		} else {
+			order.Claim, order.ClaimRelease, err = s.claimOpening(ctx, candidates, laneQueueWait, true)
+		}
 		openingQueued = time.Since(queueStart)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -754,19 +769,23 @@ func (s *Scheduler) Dispatch(
 			}
 			return err
 		}
-		order.Claim, order.ClaimRelease = tag, release
+	}
+	if order.ClaimRelease != nil && candidates[0].laneTag() != order.Claim {
+		candidates, _ = moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool {
+			return c.laneTag() == order.Claim
+		})
 	}
 	// The claim is a real lane slot, taken while ordering so a burst cannot all
 	// see the same free slot. The attempt loop reuses it for the claimed key; if
 	// this request never reaches that key, the slot is given back on return.
 	claimRelease := order.ClaimRelease
-	if claimRelease != nil {
-		defer func() {
-			if claimRelease != nil {
-				claimRelease()
-			}
-		}()
+	releaseOpeningClaim := func() {
+		if claimRelease != nil {
+			claimRelease()
+			claimRelease = nil
+		}
 	}
+	defer releaseOpeningClaim()
 	if len(candidates) == 0 {
 		lastStatus = http.StatusServiceUnavailable
 		msg := fmt.Sprintf("no candidate keys available for model %q", reqModel)
@@ -829,7 +848,31 @@ func (s *Scheduler) Dispatch(
 	attemptedUpstream := false
 	releasedLifecycle := false
 	options := route.Options()
-	for i, cand := range candidates {
+	retried := false
+	for i := 0; i < len(candidates); i++ {
+		cand := candidates[i]
+		claimed := claimRelease != nil && cand.laneTag() == order.Claim
+		releaseIfClaimed := func() {
+			if claimed {
+				releaseOpeningClaim()
+			}
+		}
+		attemptNumber := len(tries) + 1
+		retryDelay := time.Duration(-1)
+		scheduleRetry := func(status int, reason, kind, hint string) bool {
+			if !sticky || ident.stage == stickyNew || options.DisableFailover ||
+				retried || i != 0 || routeCandidateID(cand) != preferred || releasedLifecycle || ctx.Err() != nil {
+				return false
+			}
+			delay, ok := stickyRetryDelay(status, reason, kind, hint)
+			if deadline, hasDeadline := ctx.Deadline(); hasDeadline && time.Until(deadline) <= delay {
+				return false
+			}
+			if ok {
+				retryDelay = delay
+			}
+			return ok
+		}
 		if ctx.Err() != nil || releasedLifecycle || (attemptedUpstream && options.DisableFailover) {
 			break
 		}
@@ -841,6 +884,7 @@ func (s *Scheduler) Dispatch(
 
 		// 1. Check cooldown BEFORE acquiring RPM token so cooled-down keys never burn RPM quota
 		if s.cooldowns.IsCooledDown(cand.Provider.ID, cand.TargetModel, keyID) {
+			releaseIfClaimed()
 			skips = append(skips, fmt.Sprintf("%s (cooling down %s)", keyID, s.cooldowns.RemainingFor(cand.Provider.ID, cand.TargetModel, keyID)))
 			continue
 		}
@@ -858,6 +902,7 @@ func (s *Scheduler) Dispatch(
 		if cand.Provider != nil && cand.Provider.RPMPerKey > 0 {
 			rel, ok := s.providerRPMLimiter.TryAcquireToken(providerRPMKey(cand.Provider.ID), cand.Provider.RPMPerKey)
 			if !ok {
+				releaseIfClaimed()
 				skips = appendSkipOnce(skips, fmt.Sprintf("%s (provider RPM limit)", cand.Provider.ID))
 				continue
 			}
@@ -866,6 +911,7 @@ func (s *Scheduler) Dispatch(
 		if rpmLimit := cand.KeyEntry.MaxRPM; rpmLimit > 0 {
 			rel, ok := s.rpmLimiter.TryAcquireToken(cand.KeyTag, rpmLimit)
 			if !ok {
+				releaseIfClaimed()
 				// Over quota! Skip key cleanly before dialing upstream and hand the
 				// provider token back — this candidate will not make a request.
 				if releaseProviderRPM != nil {
@@ -882,6 +928,7 @@ func (s *Scheduler) Dispatch(
 			retErr error
 		)
 		func() {
+			defer releaseIfClaimed()
 			// Any failure before the request is on the wire gives the RPM tokens
 			// back: the sliding windows must count requests that were actually
 			// sent, not attempts that never dialed. onWire flips just before the
@@ -918,7 +965,7 @@ func (s *Scheduler) Dispatch(
 					cooldownSec, _ := s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, http.StatusUnauthorized, durRateLimit, durServerError, durNetwork, durAuth)
 					reason, errType := ClassifyFailure(http.StatusUnauthorized, []byte(lastErrSnippet), FailureKindHTTP)
 					tries = append(tries, types.Try{
-						Attempt:            i + 1,
+						Attempt:            attemptNumber,
 						Provider:           cand.Provider.ID,
 						KeyID:              cand.KeyEntry.Label,
 						Model:              cand.TargetModel,
@@ -992,7 +1039,7 @@ func (s *Scheduler) Dispatch(
 			if claimRelease != nil && cand.laneTag() == order.Claim {
 				// Ordering already took this slot; the attempt inherits it.
 				releaseBusy, claimRelease = claimRelease, nil
-			} else if strategy == "batch" {
+			} else if hardChatAdmission(strategy) || sticky {
 				var ok bool
 				releaseBusy, ok = s.lanes.TryAcquireOne(cand.laneTag(), cand.MaxConc)
 				if !ok {
@@ -1000,7 +1047,12 @@ func (s *Scheduler) Dispatch(
 					return
 				}
 			} else {
-				releaseBusy = s.lanes.Acquire(cand.laneTag(), cand.MaxConc)
+				var ok bool
+				_, releaseBusy, ok = s.lanes.TryAcquire([]LaneChoice{{Tag: cand.laneTag(), Cap: cand.MaxConc}})
+				if !ok {
+					skips = append(skips, fmt.Sprintf("%s (waiting requests)", keyID))
+					return
+				}
 			}
 			var relOnce sync.Once
 			rel := func() { relOnce.Do(releaseBusy) }
@@ -1012,7 +1064,8 @@ func (s *Scheduler) Dispatch(
 			}
 			hasFallback := func() bool {
 				for _, next := range candidates[i+1:] {
-					if (strategy == "batch" && s.candidateHasRoom(next)) || (strategy != "batch" && s.isCandidateHealthy(next)) {
+					if ((hardChatAdmission(strategy) || sticky) && s.candidateHasRoom(next)) ||
+						(!hardChatAdmission(strategy) && !sticky && s.isCandidateHealthy(next)) {
 						return true
 					}
 				}
@@ -1024,7 +1077,7 @@ func (s *Scheduler) Dispatch(
 			}
 			stopFirstWait := stopAfter(fallbackWait, func() {
 				// A backup that was free when we started may have filled up.
-				if strategy != "batch" || hasFallback() {
+				if (!hardChatAdmission(strategy) && !sticky) || hasFallback() {
 					cancelAttempt(ErrFirstByteTimeout)
 				}
 			})
@@ -1045,13 +1098,15 @@ func (s *Scheduler) Dispatch(
 				kind := classifyTransportError(callErr, ctx)
 				reason, errType := ClassifyFailure(504, []byte(lastErrSnippet), kind)
 				var cooldownSec int
-				if kind == FailureKindTimeout && ctx.Err() == nil {
-					cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
-				} else if kind != FailureKindClientAbort && ctx.Err() == nil {
-					cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, 504, durRateLimit, durServerError, durNetwork, durAuth)
+				if ctx.Err() == nil && !scheduleRetry(504, reason, kind, "") {
+					if kind == FailureKindTimeout {
+						cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
+					} else if kind != FailureKindClientAbort {
+						cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, 504, durRateLimit, durServerError, durNetwork, durAuth)
+					}
 				}
 				tries = append(tries, types.Try{
-					Attempt:            i + 1,
+					Attempt:            attemptNumber,
 					Provider:           cand.Provider.ID,
 					KeyID:              cand.KeyEntry.Label,
 					Model:              cand.TargetModel,
@@ -1076,12 +1131,14 @@ func (s *Scheduler) Dispatch(
 			if resp.StatusCode != http.StatusOK {
 				errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 				resp.Body.Close()
-				rel()
 				lastErrSnippet = string(errBytes)
 
 				reason, errType := ClassifyFailure(resp.StatusCode, errBytes, FailureKindHTTP)
-				cooldownSec := s.applyUpstreamCooldown(route, reqModel, cand, keyID,
-					resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				var cooldownSec int
+				if !scheduleRetry(resp.StatusCode, reason, FailureKindHTTP, resp.Header.Get("Retry-After")) {
+					cooldownSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
+						resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				}
 
 				requestID := ExtractRequestID(resp.Header)
 
@@ -1094,7 +1151,7 @@ func (s *Scheduler) Dispatch(
 				}
 
 				tries = append(tries, types.Try{
-					Attempt:            i + 1,
+					Attempt:            attemptNumber,
 					Provider:           cand.Provider.ID,
 					KeyID:              cand.KeyEntry.Label,
 					Model:              cand.TargetModel,
@@ -1187,7 +1244,7 @@ func (s *Scheduler) Dispatch(
 				ttftMillis := time.Since(reqStart).Milliseconds()
 				tryTTFT := time.Since(tryStart).Milliseconds()
 
-				recordStreamFailure := func(streamErr error, message, kind string) {
+				recordStreamFailure := func(streamErr error, message, kind string, beforeOutput bool) {
 					lastErrSnippet = message
 					lastStatus = http.StatusBadGateway
 					var framed *streamFailure
@@ -1200,7 +1257,7 @@ func (s *Scheduler) Dispatch(
 					}
 					reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 					entry := types.Try{
-						Attempt:      i + 1,
+						Attempt:      attemptNumber,
 						Model:        cand.TargetModel,
 						Status:       lastStatus,
 						Millis:       time.Since(tryStart).Milliseconds(),
@@ -1215,6 +1272,7 @@ func (s *Scheduler) Dispatch(
 					if kind != FailureKindClientAbort && ctx.Err() == nil {
 						entry.Provider, entry.KeyID = cand.Provider.ID, cand.KeyEntry.Label
 						switch {
+						case beforeOutput && scheduleRetry(lastStatus, reason, kind, resp.Header.Get("Retry-After")):
 						case kind == FailureKindTimeout:
 							entry.CooldownAppliedSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 						case lastStatus >= 500:
@@ -1229,7 +1287,6 @@ func (s *Scheduler) Dispatch(
 
 				if peekErr != nil {
 					resp.Body.Close()
-					rel()
 					message := peekErr.Error()
 					if peekRes != nil {
 						message = peekRes.ErrorSnippet
@@ -1238,7 +1295,7 @@ func (s *Scheduler) Dispatch(
 					if lifecycleWriteErr != nil {
 						kind = FailureKindClientAbort
 					}
-					recordStreamFailure(peekErr, message, kind)
+					recordStreamFailure(peekErr, message, kind, true)
 					return
 				}
 
@@ -1261,7 +1318,7 @@ func (s *Scheduler) Dispatch(
 					if aggErr != nil {
 						// A 200 stream that cannot be aggregated into JSON is an
 						// unusable body, not a success — record it and fail over.
-						recordStreamFailure(aggErr, aggErr.Error(), classifyPeekError(aggErr, ctx))
+						recordStreamFailure(aggErr, aggErr.Error(), classifyPeekError(aggErr, ctx), true)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -1269,7 +1326,7 @@ func (s *Scheduler) Dispatch(
 					w.WriteHeader(http.StatusOK)
 					_, _ = w.Write(aggBytes)
 					s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
-					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand)
+					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand, order.Home)
 
 					var usageTracker *StreamUsageTracker
 					if hasObs {
@@ -1288,7 +1345,7 @@ func (s *Scheduler) Dispatch(
 							ownMillis = 0
 						}
 						tries = append(tries, types.Try{
-							Attempt:     i + 1,
+							Attempt:     attemptNumber,
 							Provider:    cand.Provider.ID,
 							KeyID:       cand.KeyEntry.Label,
 							Model:       cand.TargetModel,
@@ -1454,7 +1511,6 @@ func (s *Scheduler) Dispatch(
 					}
 				}
 				resp.Body.Close()
-				rel()
 
 				stream.stop()
 				if cause := context.Cause(attemptCtx); cause != nil {
@@ -1464,13 +1520,13 @@ func (s *Scheduler) Dispatch(
 				switch {
 				case clientWriteErr != nil && completion.failure == nil:
 					streamErr = clientWriteErr
-					recordStreamFailure(streamErr, streamErr.Error(), FailureKindClientAbort)
+					recordStreamFailure(streamErr, streamErr.Error(), FailureKindClientAbort, false)
 				case streamErr != nil:
 					kind := classifyPeekError(streamErr, ctx)
 					if streamErr != errTruncatedStream && kind == FailureKindBadResponse {
 						kind = classifyTransportError(streamErr, ctx)
 					}
-					recordStreamFailure(streamErr, streamErr.Error(), kind)
+					recordStreamFailure(streamErr, streamErr.Error(), kind, false)
 					if kind != FailureKindClientAbort {
 						s.forgetStreamAffinity(reqModel, ident, route, strategy, cand, reqStart)
 						if completion.failure == nil && ctx.Err() == nil {
@@ -1480,10 +1536,10 @@ func (s *Scheduler) Dispatch(
 				default:
 					lastStatus = http.StatusOK
 					s.latency.Record(routeCandidateID(cand), time.Since(sendStart).Milliseconds())
-					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand)
+					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand, order.Home)
 					if hasObs {
 						tries = append(tries, types.Try{
-							Attempt: i + 1, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
+							Attempt: attemptNumber, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
 							Model: cand.TargetModel, Status: http.StatusOK,
 							Millis: time.Since(tryStart).Milliseconds(), TTFTMillis: tryTTFT, RespHeaders: tryRespHeaders,
 						})
@@ -1540,7 +1596,6 @@ func (s *Scheduler) Dispatch(
 				readErr = cause
 			}
 			resp.Body.Close()
-			rel()
 			if readErr != nil {
 				// Truncated body (connection reset mid-body, malformed JSON): the
 				// 200 header alone is not a usable answer. Record it and fail over.
@@ -1550,7 +1605,7 @@ func (s *Scheduler) Dispatch(
 				var cooldownSec int
 				if kind == FailureKindTimeout {
 					lastStatus = http.StatusGatewayTimeout
-					if ctx.Err() == nil {
+					if ctx.Err() == nil && !scheduleRetry(lastStatus, "", kind, resp.Header.Get("Retry-After")) {
 						cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 					}
 				} else if kind != FailureKindClientAbort {
@@ -1558,7 +1613,7 @@ func (s *Scheduler) Dispatch(
 				}
 				reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 				tries = append(tries, types.Try{
-					Attempt:            i + 1,
+					Attempt:            attemptNumber,
 					Provider:           cand.Provider.ID,
 					KeyID:              cand.KeyEntry.Label,
 					Model:              cand.TargetModel,
@@ -1583,7 +1638,7 @@ func (s *Scheduler) Dispatch(
 				lastErrSnippet = errSnippet
 				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), kind)
 				var cooldownSec int
-				if kind == FailureKindHTTP {
+				if kind == FailureKindHTTP && !scheduleRetry(errStatus, reason, kind, resp.Header.Get("Retry-After")) {
 					cooldownSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
 						errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 				}
@@ -1595,7 +1650,7 @@ func (s *Scheduler) Dispatch(
 					ErrorSnippet: errSnippet,
 				}
 				tries = append(tries, types.Try{
-					Attempt:            i + 1,
+					Attempt:            attemptNumber,
 					Provider:           cand.Provider.ID,
 					KeyID:              cand.KeyEntry.Label,
 					Model:              cand.TargetModel,
@@ -1663,7 +1718,7 @@ func (s *Scheduler) Dispatch(
 			_, _ = w.Write(respBody)
 
 			s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
-			s.updateStickyKey(reqModel, ident, route, globalStrategy, cand)
+			s.updateStickyKey(reqModel, ident, route, globalStrategy, cand, order.Home)
 			if hasObs {
 				usageTracker := NewStreamUsageTracker(reqStart, tryElapsed)
 				var respMap map[string]any
@@ -1678,7 +1733,7 @@ func (s *Scheduler) Dispatch(
 					ownMillis = 0
 				}
 				tries = append(tries, types.Try{
-					Attempt:     i + 1,
+					Attempt:     attemptNumber,
 					Provider:    cand.Provider.ID,
 					KeyID:       cand.KeyEntry.Label,
 					Model:       cand.TargetModel,
@@ -1723,6 +1778,21 @@ func (s *Scheduler) Dispatch(
 
 		if done {
 			return retErr
+		}
+		if retryDelay >= 0 {
+			retried = true
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+			case <-timer.C:
+				queueStart := time.Now()
+				order.Claim, claimRelease = s.waitStickySource(ctx, cand, stickyNextTurn.wait())
+				openingQueued += time.Since(queueStart)
+				if claimRelease != nil {
+					i--
+				}
+			}
 		}
 	}
 
@@ -1796,16 +1866,17 @@ func (s *Scheduler) Dispatch(
 	}
 
 	s.recordFinalTrace(types.RequestTrace{
-		ID:          traceID,
-		Timestamp:   time.Now().Unix(),
-		Mode:        "agent",
-		Endpoint:    endpoint,
-		ReqModel:    reqModel,
-		Status:      status,
-		Stream:      clientStream,
-		TotalMillis: time.Since(reqStart).Milliseconds(),
-		ReqHeaders:  reqHeaders,
-		Tries:       tries,
+		ID:           traceID,
+		Timestamp:    time.Now().Unix(),
+		Mode:         "agent",
+		Endpoint:     endpoint,
+		ReqModel:     reqModel,
+		Status:       status,
+		Stream:       clientStream,
+		QueuedMillis: openingQueued.Milliseconds(),
+		TotalMillis:  time.Since(reqStart).Milliseconds(),
+		ReqHeaders:   reqHeaders,
+		Tries:        tries,
 	})
 	if clientErr != nil {
 		return clientErr
@@ -1813,7 +1884,7 @@ func (s *Scheduler) Dispatch(
 	return ErrAllRetriesExhausted
 }
 
-func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, route *types.AgentModelRoute, globalStrategy string, cand *CandidateKey) {
+func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, route *types.AgentModelRoute, globalStrategy string, cand *CandidateKey, home string) {
 	if route == nil || cand == nil || s.sessionSticky == nil {
 		return
 	}
@@ -1823,7 +1894,13 @@ func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, rout
 		return
 	}
 	if hashesSession(strategy, mode, ident) {
-		s.sessionSticky.Set(routeAffinityKey(reqModel, mode), ident.Key, ident.AgentID, routeCandidateID(cand))
+		key := makeStickyCompositeKey(routeAffinityKey(reqModel, mode), ident.Key, ident.AgentID)
+		tag := routeCandidateID(cand)
+		if tag == home {
+			s.sessionSticky.overflow.forget(key, "", s.sessionSticky.nowFunc())
+		} else {
+			s.sessionSticky.overflow.set(key, tag)
+		}
 		return
 	}
 	if usesRouteOrder(route, strategy) && strategy != "manual" {
@@ -1850,7 +1927,12 @@ func (s *Scheduler) forgetStreamAffinity(model string, ident SessionIdentity, ro
 		return
 	}
 	tag := cand.KeyTag
-	if hashesSession(strategy, mode, ident) || (usesRouteOrder(route, strategy) && strategy != "manual") {
+	if hashesSession(strategy, mode, ident) {
+		key := makeStickyCompositeKey(routeAffinityKey(model, mode), ident.Key, ident.AgentID)
+		s.sessionSticky.overflow.forget(key, routeCandidateID(cand), started)
+		return
+	}
+	if usesRouteOrder(route, strategy) && strategy != "manual" {
 		model, tag = routeAffinityKey(model, mode), routeCandidateID(cand)
 	}
 	if ident.Key != "" {

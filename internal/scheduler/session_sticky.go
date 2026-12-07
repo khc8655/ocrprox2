@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	stickyOverflowTTL           = time.Hour
 	defaultSessionStickyTTL     = 15 * time.Minute
 	defaultSessionStickyMaxSize = 4096
 	maxCompactSectionBytes      = 256 * 1024
@@ -76,21 +77,26 @@ func newStickySet(ttl time.Duration, maxEntries int, now func() time.Time) *stic
 }
 
 func (c *stickySet) get(k string) (string, bool) {
+	entry, ok := c.lookup(k)
+	return entry.keyTag, ok
+}
+
+func (c *stickySet) lookup(k string) (stickyEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	elem, ok := c.items[k]
 	if !ok {
-		return "", false
+		return stickyEntry{}, false
 	}
 	ent := elem.Value.(*stickyEntry)
 	if c.ttl > 0 && c.now().Sub(ent.lastUsed) > c.ttl {
 		c.lru.Remove(elem)
 		delete(c.items, k)
-		return "", false
+		return stickyEntry{}, false
 	}
 	c.lru.MoveToFront(elem)
-	return ent.keyTag, true
+	return *ent, true
 }
 
 func (c *stickySet) set(k, keyTag string) {
@@ -126,7 +132,7 @@ func (c *stickySet) forget(k, keyTag string, started time.Time) {
 	defer c.mu.Unlock()
 	if elem := c.items[k]; elem != nil {
 		entry := elem.Value.(*stickyEntry)
-		if entry.keyTag == keyTag && !entry.lastUsed.After(started) {
+		if (keyTag == "" || entry.keyTag == keyTag) && !entry.lastUsed.After(started) {
 			c.lru.Remove(elem)
 			delete(c.items, k)
 		}
@@ -165,6 +171,7 @@ type SessionStickyCache struct {
 	// construction.
 	nowFunc     func() time.Time
 	sessions    *stickySet
+	overflow    *stickySet
 	prefixes    *stickySet
 	mu          sync.Mutex
 	modelSticky map[string]string
@@ -178,6 +185,7 @@ func NewSessionStickyCache(ttl time.Duration, maxEntries int) *SessionStickyCach
 	}
 	now := func() time.Time { return c.nowFunc() }
 	c.sessions = newStickySet(ttl, maxEntries, now)
+	c.overflow = newStickySet(stickyOverflowTTL, maxEntries, now)
 	c.prefixes = newStickySet(ttl, maxEntries, now)
 	return c
 }
@@ -198,6 +206,7 @@ type SessionIdentity struct {
 	Key       string
 	AgentID   string
 	PrefixKey string
+	stage     stickyStage
 }
 
 // ExtractAgentID returns the subagent id a request names, or "" for a lead
