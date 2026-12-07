@@ -78,6 +78,7 @@
     section.addEventListener('change', settingsSaveBarUpdate);
     // UI v2.2 §3.5：不再有左侧锚点导航，一页从上往下排；分节标题按角色显示。
     applySettingsSections();
+    markSettingsBaseline();
   }
 
   function renderSettingsLegacyStrategy(value) {
@@ -717,19 +718,10 @@
     const data = res?.data || res || {};
     if (isSaveConflict(res, data)) return false;
     if (!(res?.status === 200 || data?.ok || data?._version !== undefined)) return false;
-    if (data.config) {
-      state.config = data.config;
-      if (data._version) state.config._version = data._version;
-    } else if (data._version !== undefined || data.providers) {
-      state.config = data;
-    }
-    const ver = state.config?._version || data._version;
-    const verEl = $('configVersionDisplay');
-    if (verEl && ver) verEl.textContent = `配置 v${ver}`;
+    const config = data.config || (data._version !== undefined || data.providers ? data : state.config);
+    if (data.config && data._version) config._version = data._version;
+    if (config) displayConfig(config, { saved: true });
     toast(successMsg || '保存成功', 'ok');
-    renderProvidersList();
-    renderModelsList();
-    renderSettingsView();
     return true;
   }
 

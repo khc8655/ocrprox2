@@ -130,6 +130,7 @@
   const HOST = {
     kind: hostKind,
     capabilities,
+    get sessionRevision() { return authEpoch; },
 
     getToken() {
       // Hub has no login endpoint (the admin password IS the bearer credential), so
@@ -243,9 +244,10 @@
           return { ok: false, error: errMsg };
         }
         if (!testRes.ok) return { ok: false, error: `登录失败（HTTP ${testRes.status}）` };
+        const config = await testRes.json();
         HOST.setToken(password);
         HOST.hideLogin();
-        return { ok: true };
+        return { ok: true, config };
       } catch (err) {
         return { ok: false, error: err.message || '网络连接失败' };
       }

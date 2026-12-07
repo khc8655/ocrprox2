@@ -1429,16 +1429,6 @@
     box.innerHTML = `
       <label for="ed_m_name">对外模型名</label>
       <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="${edDlg.creating ? '填写对外模型名' : '留空则用第一个来源的上游模型 ID'}"></div>
-      <label id="ed_route_label" hidden>路由策略</label>
-      <div id="ed_route_strategies" hidden>
-        <div class="route-strategies" role="group" aria-labelledby="ed_route_label">
-          ${MODEL_ROUTE_PURPOSES.map(({ value, label }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span id="ed_purpose_${value}"></span></button>`).join('')}
-        </div>
-        <div id="ed_route_legacy" class="text-xs text-muted mt-2" hidden><span id="ed_route_legacy_text"></span><p>选择上面的用途可迁移配置。</p></div>
-        <div class="fields mt-2"><span class="text-xs text-muted" id="ed_route_global"></span><button id="ed_route_reset" class="text-link" type="button">恢复跟随全局</button></div>
-      </div>
-      <div class="col-full" id="ed_route_options" hidden></div>
-      <label id="ed_concurrent_label" hidden>关闭思考</label><div id="ed_concurrent_slot" hidden></div>
       <div class="dlg-secline"><span id="me_source_title">来源</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button>'}</div>
       <div class="col-full">
         <div class="table-wrap"><table class="data-table data-table--compact sources-table">
@@ -1451,6 +1441,16 @@
         </div>
         <div class="mt-2" id="me_add_box" hidden></div>
       </div>
+      <label id="ed_route_label" hidden>路由策略</label>
+      <div id="ed_route_strategies" hidden>
+        <div class="route-strategies" role="group" aria-labelledby="ed_route_label">
+          ${MODEL_ROUTE_PURPOSES.map(({ value, label }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span id="ed_purpose_${value}"></span></button>`).join('')}
+        </div>
+        <div id="ed_route_legacy" class="text-xs text-muted mt-2" hidden><span id="ed_route_legacy_text"></span><p>选择上面的用途可迁移配置。</p></div>
+        <div class="fields mt-2"><span class="text-xs text-muted" id="ed_route_global"></span><button id="ed_route_reset" class="text-link" type="button">恢复跟随全局</button></div>
+      </div>
+      <div class="col-full" id="ed_route_options" hidden></div>
+      <label id="ed_concurrent_label" hidden>关闭思考</label><div id="ed_concurrent_slot" hidden></div>
       <details class="adv-details"${draft.active_key || draft.no_reasoning || draft.force_non_stream ? ' open' : ''}>
         <summary>高级</summary>
         <div class="form-2col adv-body">
@@ -1512,7 +1512,10 @@
 
   function syncEdAddButton() {
     const button = $('me_ac_ok');
-    if (button) button.disabled = !edAdd.keyLabel || edAdd.pickedModels.size === 0;
+    if (!button) return;
+    const count = edAdd.pickedModels.size;
+    button.disabled = !edAdd.keyLabel || !count;
+    button.textContent = count ? `添加 ${count} 个来源` : '添加来源';
   }
 
   function drawEdAddModels() {
@@ -1729,6 +1732,7 @@
   let hubRouteBusy = false;
   let hubRouteLoad = 0;
   let pickedHubRoute = '';
+  let hubRouteBlocked = false;
 
   function routeNameTaken(name) {
     return Object.hasOwn(state.config?.agent_models || {}, name) || Boolean(state.config?.kb_models?.[name]?.length);
@@ -1742,13 +1746,15 @@
     input.setAttribute('aria-invalid', String(Boolean(conflict)));
     const picker = $('hubRoutePicker').querySelector('button.pillsel');
     if (picker) picker.disabled = hubRouteBusy;
-    $('hubRouteMessage').textContent = message || (conflict ? '本地已有同名配置，请换个名称。' : '');
-    $('btnSaveHubRoute').disabled = Boolean(hubRouteBusy || !pickedHubRoute || !name || conflict);
+    $('hubRouteMessage').textContent = message || (conflict ? '本地已有同名配置，请换个名称。'
+      : hubRouteBlocked ? '请先处理下列不可用的来源。' : '');
+    $('btnSaveHubRoute').disabled = Boolean(hubRouteBusy || !pickedHubRoute || !name || conflict || hubRouteBlocked);
   }
 
   async function openHubRouteDialog() {
     const request = ++hubRouteLoad;
     pickedHubRoute = '';
+    hubRouteBlocked = false;
     $('hubRouteName').value = '';
     $('hubRoutePicker').replaceChildren();
     $('hubRoutePreview').replaceChildren();
@@ -1759,7 +1765,7 @@
     if (request !== hubRouteLoad || $('hubRouteDialog').hidden) return;
     if (!manifest) return syncHubRouteSave('无法读取 Hub。请检查设置中的中枢连接。');
     const templates = Object.entries(manifest.agent_models || {});
-    if (!templates.length) return syncHubRouteSave('当前节点范围内暂无可用模板。');
+    if (!templates.length) return syncHubRouteSave('Hub 暂无可导入的模板。');
     const eligible = templates.filter(([, route]) => route?.candidates?.length &&
       route.candidates.every((source) => manifest.providers[source?.provider]?.enabled === true));
     if (!eligible.length) return syncHubRouteSave('Hub 暂未提供可用的供应商状态，请检查 Hub 版本。');
@@ -1774,9 +1780,29 @@
         const preview = $('hubRoutePreview');
         const sources = ce('div');
         sources.className = 'gcard';
+        hubRouteBlocked = false;
         for (const source of route.candidates) {
-          sources.append(listRow({ title: eh(source.target_model || name), sub: eh(
-            [manifest.providers[source.provider]?.name || source.provider, source.key_label].join(' · ')) }));
+          const hubProvider = manifest.providers[source.provider];
+          const local = state.config?.providers?.[source.provider];
+          const key = local?.api_keys?.find((item) => item?.label === source.key_label);
+          let problem = '';
+          if (source.enabled === false || !source.key_label || !hubProvider.keys?.includes(source.key_label)) {
+            problem = 'Hub 来源或 Key 已不可用';
+          } else if (local && local.origin !== 'vault') {
+            problem = '与本地供应商冲突';
+          } else if (local?.enabled === false) {
+            problem = '本机供应商已停用';
+          } else if (key?.enabled === false) {
+            problem = '本机 Key 已停用';
+          }
+          const status = problem || (!local ? '导入时拉取供应商及此 Key'
+            : !key?.key ? '导入时从 Hub 补拉此 Key' : '本机已可用');
+          hubRouteBlocked ||= Boolean(problem);
+          sources.append(listRow({
+            title: eh(source.target_model || name),
+            sub: eh([hubProvider.name || source.provider, source.key_label].join(' · ')),
+            note: eh(status),
+          }));
         }
         const caption = ce('p');
         caption.className = 'text-xs text-muted';
@@ -1784,6 +1810,7 @@
         caption.textContent = `${count > 1 ? '路由' : '普通模型'} · ${count} 家供应商 · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
         preview.replaceChildren(caption, sources);
         syncHubRouteSave();
+        if (routeNameTaken(name)) { $('hubRouteName').focus(); $('hubRouteName').select(); }
       },
     });
     $('hubRoutePicker').replaceChildren(picker.el);

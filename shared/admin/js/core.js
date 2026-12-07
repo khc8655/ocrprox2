@@ -797,6 +797,7 @@
     const el = ce('button');
     el.type = 'button';
     el.className = `chip${on ? ' chip--on' : ''}`;
+    el.setAttribute('aria-pressed', String(on));
     el.innerHTML = lineText(label);
     el.firstElementChild.title = title || String(label);
     el.title = el.firstElementChild.title;
@@ -804,6 +805,7 @@
     clk(el, () => {
       const next = !el.classList.contains('chip--on');
       el.classList.toggle('chip--on', next);
+      el.setAttribute('aria-pressed', String(next));
       if (typeof onClick === 'function') onClick(next);
     });
     return el;

@@ -1339,12 +1339,14 @@
       if (v) v.hidden = k !== tab;
     }
 
+    renderConfigTab();
     if (tab === 'activity') {
       if (window.HOST.capabilities.usageAndTraces) loadActivityData();
-      if (isHubMode() && window.HOST.getToken() && leaving !== tab) loadNodesData();
+      if (isHubMode() && window.HOST.getToken() && leaving !== tab) { renderStatsView(); loadNodesData(); }
     }
 
     if (tab === 'nodes') {
+      renderNodesList();
       loadNodesData();
     }
 
@@ -1358,11 +1360,12 @@
       refreshModelsConfig();
     }
 
-    if (tab === 'settings' && !isHubMode() && window.HOST.getToken()) refreshCooldowns();
+    if (tab === 'settings' && !isHubMode() && window.HOST.getToken()) { loadProviderMetadata(); refreshCooldowns(); }
 
     if (tab === 'providers' && window.HOST.getToken()) {
       if (isHubMode()) loadNodesData();
       else {
+        loadProviderMetadata();
         refreshProviderUsage();
         refreshCooldowns();
       }
@@ -1377,12 +1380,18 @@
     }
   }
 
-  function displayConfig(cfg) {
+  function renderConfigTab({ saved = false } = {}) {
+    if (!state.config) return;
+    const tab = state.activeTab;
+    if (tab === 'providers' || tab === 'models') renderTabList(tab);
+    else if (tab === 'settings' && (saved || !settingsDirtyCount())) renderSettingsView();
+  }
+
+  function displayConfig(cfg, options) {
     state.config = cfg;
     $('configVersionDisplay').textContent = `配置 v${cfg._version || 1}`;
-    renderProvidersList();
-    renderModelsList();
-    renderSettingsView();
+    renderConfigTab(options);
+    if (!isHubMode() && state.activeTab === 'activity') refreshOverviewProviderNames();
   }
 
   let refreshingModelsConfig = false;
@@ -1413,76 +1422,92 @@
     }
   }
 
-  async function loadData() {
+  let configLoadID = 0;
+  let configRevision;
+
+  async function loadData(prefetchedConfig) {
+    if (!window.HOST.getToken()) return;
+    const revision = window.HOST.sessionRevision;
+    const loadID = ++configLoadID;
+    const configTask = prefetchedConfig ? Promise.resolve(prefetchedConfig) : window.HOST.getConfig();
+    const tab = state.activeTab;
+    const overview = tab === 'activity';
+    const otherTask = isHubMode()
+      ? (['activity', 'nodes', 'providers'].includes(tab) ? loadNodesData({ renderOverview: !overview }) : null)
+      : overview ? loadActivityData() : null;
     try {
-      const cfg = await window.HOST.getConfig();
-      if (cfg && (cfg.ok || cfg.providers || cfg._version !== undefined)) displayConfig(cfg);
-
-      if (window.HOST.capabilities.nodeManager) {
-        await loadNodesData();
+      const cfg = await configTask;
+      if (loadID !== configLoadID || revision !== window.HOST.sessionRevision) return;
+      if (cfg?._version !== undefined && (configRevision !== revision || Number(cfg._version) >= Number(state.config?._version || 0))) {
+        configRevision = revision;
+        displayConfig(cfg);
       }
 
-      if (!isHubMode() && !state.extraPresetsLoaded && window.HOST.getPresetsExtra) {
-        state.extraPresetsLoaded = true;
-        window.HOST.getPresetsExtra().then((res) => {
-          if (res && res.ok && Array.isArray(res.presets)) {
-            mergeExtraPresets(res.presets);
-            // The first paint already used the table literals: re-render so the
-            // version text reflects the server-refreshed adapter metadata.
-            renderProvidersList();
-          }
-        }).catch(() => {});
-      }
-
-      if (!isHubMode() && window.HOST.capabilities.vaultClient) {
-        loadVaultManifest();
-      }
-
-      // Full 端：preset-status 一次查询 → 列表行「可更新」标记 + 设置页同步行说明。
-      if (!isHubMode() && window.HOST.capabilities.kbModels) {
-        refreshPresetUpdateFlags();
-      }
-
+      if (!isHubMode() && (state.activeTab === 'providers' || state.activeTab === 'settings')) loadProviderMetadata();
       if (window.HOST.capabilities.systemUpdate && !state.systemVersion && window.HOST.getSystemVersion) {
         window.HOST.getSystemVersion().then((v) => {
+          if (revision !== window.HOST.sessionRevision) return;
           setBrandVersion(v);
-          if (v && v.ok) {
+          if (v?.ok) {
             state.systemVersion = v;
             renderSystemVersion();
           }
         }).catch(() => {});
       }
-
-      if (window.HOST.kind === 'hub' && state.activeTab === 'activity') {
-        renderStatsView();
-      } else if (window.HOST.capabilities.usageAndTraces && state.activeTab === 'activity') {
-        await loadActivityData();
-      }
     } catch (e) {
-      toast(`数据加载失败: ${e.message}`, 'err');
+      if (revision === window.HOST.sessionRevision) toast(`数据加载失败: ${e.message}`, 'err');
     }
+    await otherTask;
+    if (loadID === configLoadID && revision === window.HOST.sessionRevision && isHubMode() && overview && state.activeTab === 'activity') renderStatsView();
   }
 
-  async function loadNodesData(usage = true) {
-    try {
-      const res = await window.HOST.getNodes(usage);
-      if (res && res.ok) {
+  function loadProviderMetadata() {
+    if (!state.extraPresetsLoaded && window.HOST.getPresetsExtra) {
+      state.extraPresetsLoaded = true;
+      window.HOST.getPresetsExtra().then((res) => {
+        if (res?.ok && Array.isArray(res.presets)) {
+          mergeExtraPresets(res.presets);
+          if (state.activeTab === 'providers') renderProvidersList();
+        }
+      }).catch(() => {});
+    }
+    refreshPresetUpdateFlags();
+  }
+
+  const nodesUsageTTL = 15000;
+  let cachedNodesUsage;
+  let nodesRequest;
+
+  function loadNodesData({ usage = true, force = false, renderOverview = true } = {}) {
+    const revision = window.HOST.sessionRevision;
+    if (!window.HOST.getToken()) return;
+    if (!force && nodesRequest?.revision === revision && (nodesRequest.usage || !usage)) return nodesRequest.promise;
+    if (!force && usage && cachedNodesUsage?.revision === revision && Date.now() < cachedNodesUsage.until) return;
+    if (force) cachedNodesUsage = null;
+    const request = { revision, usage };
+    nodesRequest = request;
+    request.promise = (async () => {
+      try {
+        const res = await window.HOST.getNodes(usage);
+        if (request !== nodesRequest || revision !== window.HOST.sessionRevision || !res?.ok) return;
         const previous = new Map(state.nodes.map((node) => [node.id, node]));
         state.nodes = (res.nodes || []).map((node) => {
           const prior = previous.get(node.id);
-          if (usage || !prior?.usage?.date) return node;
+          if (usage || cachedNodesUsage?.revision !== revision || !prior?.usage?.date) return node;
           return { ...node, usage: prior.usage, provider_use: prior.provider_use, key_use: prior.key_use,
             last_binary_version: !node.last_seen || prior.usage.updated_at >= node.last_seen ? prior.last_binary_version : node.last_binary_version };
         });
-        renderNodesList();
-        if (state.activeTab === 'providers') renderProvidersList();
-        if (window.HOST.kind === 'hub' && state.activeTab === 'activity') {
-          renderStatsView();
-        }
+        if (usage) cachedNodesUsage = { revision, until: Date.now() + nodesUsageTTL };
+        if (state.activeTab === 'nodes' && !nodeDialogState.open) renderNodesList();
+        if (state.activeTab === 'providers') repaintProviderStatuses();
+        if (renderOverview && state.activeTab === 'activity' && state.config) renderStatsView();
+      } catch (e) {
+        if (usage && revision === window.HOST.sessionRevision) toast(`节点加载失败: ${e.message}`, 'err');
+      } finally {
+        if (nodesRequest === request) nodesRequest = null;
       }
-    } catch (e) {
-      if (usage) toast(`节点加载失败: ${e.message}`, 'err');
-    }
+    })();
+    return request.promise;
   }
 
   async function refreshPresetUpdateFlags() {
@@ -1494,7 +1519,7 @@
     state.presetUpdateFlags = Object.fromEntries(rows.filter((row) => row?.has_update && row.latest_version)
       .map((row) => [row.id, row.latest_version]));
     updatePresetSyncStatus(res);
-    renderProvidersList();
+    if (state.activeTab === 'providers') renderProvidersList();
     renderProviderPresetUpdate($('providerDialog').dataset.providerId);
   }
 
@@ -1636,7 +1661,8 @@
     head.setAttribute('aria-hidden', 'true');
     head.innerHTML = `<span>供应商</span><span>接入协议</span><span>${isHubMode() ? '最近成功（节点日报）' : '状态'}</span><span>Key</span>`;
     list.appendChild(head);
-    for (const { pId, p, keys, off, status, statusTitle } of views) {
+    for (const view of views) {
+      const { pId, p, keys, off, status } = view;
       const name = p.name || pId;
       const origin = isHubMode() ? '' : p.origin === 'vault' ? 'Hub 同步' : '本地添加';
       const update = state.presetUpdateFlags[pId];
@@ -1657,11 +1683,48 @@
         },
       });
       row.dataset.provider = pId;
-      row.querySelector('.row-status').title = statusTitle ? `${status.label} · ${statusTitle}` : status.label;
+      paintProviderStatus(row, view);
       row.querySelector('.row-count').title = `${keys.length} 把 Key`;
       list.appendChild(row);
     }
     return list;
+  }
+
+  function paintProviderStatus(row, { status, statusTitle, rank, lastUsed }) {
+    const cell = row.querySelector('.row-status');
+    cell.firstElementChild.className = `dot dot--${status.dot}`;
+    cell.lastElementChild.textContent = status.label;
+    cell.title = statusTitle ? `${status.label} · ${statusTitle}` : status.label;
+    row.dataset.rank = String(rank);
+    row.dataset.lastUsed = lastUsed;
+  }
+
+  function repaintProviderStatuses(affected) {
+    const rows = [...$('providersList').querySelectorAll('.provider-row:not(.row--off)')];
+    const reportDay = isHubMode() ? hubReportDay() : '';
+    let reorder = false;
+    for (const row of rows) {
+      const id = row.dataset.provider;
+      if (affected && !affected.has(id)) continue;
+      const provider = state.config?.providers?.[id];
+      if (!provider) continue;
+      const view = providerView(id, provider, reportDay);
+      reorder ||= row.dataset.rank !== String(view.rank);
+      paintProviderStatus(row, view);
+    }
+    if (reorder && rows.length) {
+      const sorted = rows.slice().sort((a, b) => Number(a.dataset.rank) - Number(b.dataset.rank) ||
+        b.dataset.lastUsed.localeCompare(a.dataset.lastUsed) ||
+        a.querySelector('.name').firstElementChild.textContent.localeCompare(b.querySelector('.name').firstElementChild.textContent));
+      const group = rows[0].parentNode;
+      const focused = document.activeElement;
+      let next = null;
+      for (const row of sorted.reverse()) {
+        if (row.nextElementSibling !== next) group.insertBefore(row, next);
+        next = row;
+      }
+      if (rows.includes(focused)) focused.focus({ preventScroll: true });
+    }
   }
 
   function renderProvidersList() {

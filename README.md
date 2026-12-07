@@ -122,6 +122,7 @@ llmproxy2/
 ## 5. 常用开发与发版验证命令
 
 ```bash
+npm ci
 # 1. 构建共享预设与管理端单文件产物
 npm run build:admin
 

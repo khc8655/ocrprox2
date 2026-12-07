@@ -245,7 +245,7 @@
       if (!$('nodeInstallOverlay')?.hidden) return;
       // 节点弹框（详情 / 添加）开着时不动列表：改到一半的数据不能被轮询冲掉。
       if (nodeDialogState.open) return;
-      loadNodesData(false);
+      loadNodesData({ usage: false });
     }, 15000);
   }
 
@@ -535,26 +535,28 @@
   }
 
   // 范围芯片（组件 · 芯片）：「全部」= * 全量；点具体项即从「全部」切到指定清单。
-  function mountNodeScopeChips(hostId, kind) {
+  function mountNodeScopeChips(hostId, kind, focus) {
     const host = $(hostId);
     if (!host) return;
     const isProv = kind === 'providers';
     const allOn = isProv ? nodeScopeDraft.provAll : nodeScopeDraft.modelAll;
     const items = isProv ? nodeScopeDraft.provs : nodeScopeDraft.models;
     host.innerHTML = '';
-    host.appendChild(buildChip({
+    const all = buildChip({
       label: '全部',
       on: allOn,
       title: `允许全部${isProv ? '供应商' : '模型'}（* 全量下发）`,
       onClick: () => {
         if (isProv) nodeScopeDraft.provAll = true;
         else nodeScopeDraft.modelAll = true;
-        mountNodeScopeChips(hostId, kind);
+        mountNodeScopeChips(hostId, kind, '*');
       },
-    }));
+    });
+    host.appendChild(all);
+    if (focus === '*') all.focus({ preventScroll: true });
     const options = isProv ? templateScopeOptions().providers : templateScopeOptions().models;
     for (const opt of options) {
-      host.appendChild(buildChip({
+      const chip = buildChip({
         label: opt,
         on: !allOn && items.includes(opt),
         onClick: (next) => {
@@ -576,10 +578,17 @@
               ? [...new Set([...nodeScopeDraft.models, opt])]
               : nodeScopeDraft.models.filter((v) => v !== opt);
           }
-          mountNodeScopeChips(hostId, kind);
+          mountNodeScopeChips(hostId, kind, opt);
         },
-      }));
+      });
+      host.appendChild(chip);
+      if (focus === opt) chip.focus({ preventScroll: true });
     }
+    const count = ce('span');
+    count.className = 'text-xs text-muted';
+    count.setAttribute('role', 'status');
+    count.textContent = allOn ? '已选全部' : `已选 ${items.length} 项`;
+    host.appendChild(count);
   }
 
   // 节点最近生效的配置版本 vs 中枢当前版本（都是后端已有字段）。
@@ -647,8 +656,8 @@
       ].map(([v, lbl]) => `<button class="segp-btn${role === v ? ' on' : ''}" data-node-role="${v}" type="button">${lbl}</button>`).join('')}</div>`,
       `<label>租约${fieldHint('节点配置在租约到期前无需重新拉取；单位小时（24 小时 = 86400 秒）', '租约')}</label><div id="nodeEditLeaseSlot"></div>`,
       `<label>宽限${fieldHint('中枢暂不可达时，节点凭缓存配置继续服务的最大时长；选「无」表示租约到期即停服', '宽限')}</label><div id="nodeEditGraceSlot"></div>`,
-      `<label data-lite-scope>供应商范围</label><div class="fields" data-lite-scope id="nodeEditProvChips"></div>`,
-      `<label data-lite-scope>模型范围</label><div class="fields" data-lite-scope id="nodeEditModelChips"></div>`,
+      `<label data-lite-scope>供应商范围</label><div class="fields node-scope" data-lite-scope id="nodeEditProvChips"></div>`,
+      `<label data-lite-scope>模型范围</label><div class="fields node-scope" data-lite-scope id="nodeEditModelChips"></div>`,
     ];
 
     if (isCreate) {
@@ -911,7 +920,7 @@
         const newId = res.node?.id || '';
         if (newId && res.node_token) nodeTokenMem.set(newId, res);
         closeNodeEditDialog();
-        await loadNodesData();
+        await loadNodesData({ force: true });
         // 一次性材料（安装命令 / 新 Token / 后台密码）只此一次：独立弹框显示。
         if (newId) openNodeInstallOverlay(newId, res, {});
       } catch (e) {
@@ -920,13 +929,27 @@
       return;
     }
 
+    const previousRole = currentNodeFromDialog()?.role;
+    const role = nodeScopeDraft.role;
+    if (previousRole && previousRole !== role) {
+      const full = role === 'full';
+      const ok = await confirmDialog({
+        title: `将节点切换为 ${full ? 'Full' : 'Lite'}？`,
+        message: full
+          ? '节点 Token 将能拉取 Hub 共享的供应商、Key 和路由模板。保存后请按新角色重新安装节点。'
+          : '节点 Token 将失去 Full 的中枢拉取权限，并按所选范围获取配置。保存后请按新角色重新安装节点。',
+        confirmText: '切换并保存',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const id = nodeDialogState.nodeId;
     try {
       const res = await window.HOST.patchNode(id, { name, role: nodeScopeDraft.role, lease_ttl: leaseTtl, grace_ttl: graceTtl, scope });
       if (res && res.ok) {
         toast('节点配置更新成功', 'ok');
         closeNodeEditDialog();
-        await loadNodesData();
+        await loadNodesData({ force: true });
       } else {
         toast((res && res.error) || '更新失败', 'err');
       }
@@ -951,7 +974,7 @@
       const res = await window.HOST.patchNode(node.id, { enabled: enable });
       if (res && res.ok) {
         toast(enable ? '节点已恢复' : '节点已吊销', 'ok');
-        await loadNodesData();
+        await loadNodesData({ force: true });
         const fresh = (state.nodes || []).find((n) => n.id === node.id);
         if (fresh && nodeDialogState.open && nodeDialogState.nodeId === node.id && !nodeDialogState.suspended) {
           initNodeScopeDraft(fresh, 'edit');
@@ -982,7 +1005,7 @@
         nodeAdminPassMem.delete(node.id);
         delete state.nodeSecrets[node.id];
         closeNodeEditDialog();
-        await loadNodesData();
+        await loadNodesData({ force: true });
       } else {
         toast((res && res.error) || '删除失败', 'err');
       }
@@ -1010,7 +1033,7 @@
       if (res && res.ok && res.node_token) {
         nodeTokenMem.set(id, res);
         openNodeInstallOverlay(id, res, { rotated: true });
-        await loadNodesData();
+        await loadNodesData({ force: true });
       } else {
         toast((res && res.error) || '获取安装命令失败', 'err');
       }
@@ -1035,7 +1058,7 @@
       }
       nodeTokenMem.set(node.id, res);
       openNodeInstallOverlay(node.id, res, { rotated: true });
-      await loadNodesData();
+      await loadNodesData({ force: true });
       toast('Token 已轮换', 'ok');
     } catch (e) {
       toast(e.message, 'err');

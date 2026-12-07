@@ -25,6 +25,7 @@
     "magpie:presets:check": "node scripts/magpie-presets.mjs check",
     "magpie:presets:import": "node scripts/magpie-presets.mjs import"
   },
-  "devDependencies": {},
-  "dependencies": {}
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
 }

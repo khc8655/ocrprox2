@@ -1,7 +1,7 @@
 {
   "name": "llmproxy2-edgeone-hub",
   "buildCommand": "npm run build:admin",
-  "installCommand": "npm install",
+  "installCommand": "npm ci --include=dev",
   "outputDirectory": ".",
   "nodeVersion": "20.18.0",
   "headers": [
@@ -19,15 +19,13 @@
     {
       "source": "/admin",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, max-age=0" },
-        { "key": "Pragma", "value": "no-cache" }
+        { "key": "Cache-Control", "value": "no-cache" }
       ]
     },
     {
       "source": "/admin/*",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, max-age=0" },
-        { "key": "Pragma", "value": "no-cache" }
+        { "key": "Cache-Control", "value": "no-cache" }
       ]
     },
     {

@@ -93,7 +93,7 @@
             errEl.hidden = true;
             errEl.classList.add('hidden');
           }
-          await loadData();
+          await loadData(res.config);
         } else {
           if (errEl) {
             errEl.textContent = res.error || '密码验证失败，请重试';
@@ -447,13 +447,15 @@
     try {
       const res = await window.HOST.getCooldowns();
       if (requestId !== cooldownRefreshID || !res?.ok) return;
+      const previous = state.cooldownsAll;
       state.cooldownsAll = res.cooldowns || [];
       const next = Object.fromEntries(state.cooldownsAll.map((entry) => [entry.target, entry.remaining_sec || 0]));
-      const activeChanged = Object.keys(state.cooldowns).some((target) => state.cooldowns[target] > 0 && !(next[target] > 0)) ||
-        Object.keys(next).some((target) => next[target] > 0 && !(state.cooldowns[target] > 0));
+      const affected = new Set([...previous, ...state.cooldownsAll]
+        .filter(({ target }) => (state.cooldowns[target] > 0) !== (next[target] > 0))
+        .map(({ provider }) => provider).filter(Boolean));
       state.cooldowns = next;
       renderSettingsCooldown();
-      if (activeChanged && state.activeTab === 'providers') renderProvidersList();
+      if (affected.size && state.activeTab === 'providers') repaintProviderStatuses(affected);
     } catch (_) {}
   }
 
@@ -465,7 +467,6 @@
       if (res && res.ok) {
         toast(`已解除冷却: ${target}`, 'ok');
         await refreshCooldowns();
-        if (state.activeTab === 'providers') renderProvidersList();
       }
     } catch (e) {
       toast(`解除冷却失败: ${e.message}`, 'err');
@@ -681,8 +682,8 @@
     }
 
     // 节点页的「刷新」。
-    clk($('btnHubRefreshOverview'), loadNodesData);
-    if (isHubMode()) clk($('btnStatsRefresh'), loadNodesData);
+    clk($('btnHubRefreshOverview'), () => loadNodesData({ force: true }));
+    if (isHubMode()) clk($('btnStatsRefresh'), () => loadNodesData({ force: true }));
   }
 
   function setupConfigBackup() {

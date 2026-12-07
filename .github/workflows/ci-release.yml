@@ -29,6 +29,9 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Install frontend build dependencies
+        run: npm ci
+
       - name: Setup Go 1.22+
         uses: actions/setup-go@v5
         with:
@@ -51,6 +54,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Install frontend build dependencies
+        run: npm ci
 
       - name: Setup Go 1.22+
         uses: actions/setup-go@v5

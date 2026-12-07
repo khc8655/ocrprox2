@@ -26,6 +26,7 @@
   const errorPageSize = 50;
   const errorReplayLimit = 200;
   let overviewLoaded = false;
+  let latestOverviewUsage;
   let overviewLoadID = 0;
   let overviewErrors = [];
   let overviewErrorLimit = errorPageSize;
@@ -68,6 +69,13 @@
     $('statFailuresSub').textContent = `${formatRate(failures, requests)} · ${retryLabel}`;
 
     renderUsageChart(Array.isArray(usage.series) ? usage.series : []);
+    renderOverviewRanks(usage);
+  }
+
+  function renderOverviewRanks(usage) {
+    const { formatRate, formatTokens } = window.USAGE;
+    const { input_tokens = 0, output_tokens = 0 } = usage.totals || {};
+    const input = input_tokens, output = output_tokens;
     const rank = $('usageModelRanks');
     const entries = Object.entries(usage.models || {}).map(([model, row]) => ({
       model, requests: Number(row.requests) || 0,
@@ -98,6 +106,11 @@
         count: formatTokens(tokens),
       }));
     }
+  }
+
+  function refreshOverviewProviderNames() {
+    if (latestOverviewUsage) renderOverviewRanks(latestOverviewUsage);
+    if (overviewErrors.length) renderRecentRequests();
   }
 
   function errorTarget(rec) {
@@ -274,6 +287,7 @@
 
   async function loadActivityData({ refreshRecent = true } = {}) {
     if (!window.HOST.getToken()) return;
+    const revision = window.HOST.sessionRevision;
     if (refreshRecent) loadRecentTraffic();
     else overviewErrorLimit = errorPageSize;
     const loadID = ++overviewLoadID;
@@ -287,6 +301,7 @@
       window.HOST.getRecentRequests(errorReplayLimit, true, true),
     ]);
     if (loadID !== overviewLoadID) return;
+    if (revision !== window.HOST.sessionRevision) { box.removeAttribute('aria-busy'); return; }
     box.removeAttribute('aria-busy');
     overviewLoaded = true;
     const replay = recent.value?.requests || [];
@@ -299,8 +314,9 @@
       renderRecentRequests();
       $('recentReqList').replaceChildren(listRow({ title: '错误日志加载失败', cls: 'text-muted' }));
     }
-    if (usage.value?.ok) {
-      renderOverviewUsage(usage.value);
+    latestOverviewUsage = usage.value?.ok ? usage.value : null;
+    if (latestOverviewUsage) {
+      renderOverviewUsage(latestOverviewUsage);
     } else {
       for (const id of ['statRequests', 'statRequestsSub', 'statTokens', 'statTokensSub', 'statFailures', 'statFailuresSub']) {
         $(id).textContent = '—';

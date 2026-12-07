@@ -58,6 +58,29 @@
     }
   }
 
+  let accessLoadID = 0;
+
+  function renderAccessModelState(loading) {
+    for (const id of ['accessOpenAIModels', 'accessClaudeModels']) $(id).textContent = '—';
+    $('gwModelCount').textContent = '模型';
+    $('btnCopyAllModels').disabled = true;
+    const box = $('gwModelChips');
+    box.setAttribute('aria-busy', String(loading));
+    const message = ce('span');
+    message.className = 'card-pad text-muted text-sm';
+    message.setAttribute('role', 'status');
+    message.textContent = loading ? '正在读取模型…' : '模型列表读取失败';
+    box.replaceChildren(message);
+    if (!loading) {
+      const retry = ce('button');
+      retry.type = 'button';
+      retry.className = 'text-link';
+      retry.textContent = '重试';
+      clk(retry, renderAccessView);
+      message.append(' · ', retry);
+    }
+  }
+
   async function renderAccessView() {
     const values = accessCopyValues();
     $('accessOpenAI').title = $('accessOpenAI').textContent = values.openai;
@@ -75,15 +98,17 @@
     });
     $('btnCopyAllModels').innerHTML = `${window.uiIcon('copy')}复制全部`;
     $('btnCopyAllModels').onclick = () => copyToClipboard((state.gwModels || []).join('\n'), '已复制全部模型');
+    const loadID = ++accessLoadID;
+    renderAccessModelState(true);
+    const info = await window.HOST.getAccessInfo().catch(() => null);
+    if (loadID !== accessLoadID) return;
+    if (!info?.ok || !Array.isArray(info.models)) {
+      renderAccessModelState(false);
+      return;
+    }
+    state.gwModels = info.models;
+    $('gwModelChips').removeAttribute('aria-busy');
     renderGatewayModels();
-
-    try {
-      const info = await window.HOST.getAccessInfo();
-      if (Array.isArray(info?.models)) {
-        state.gwModels = info.models;
-        renderGatewayModels();
-      }
-    } catch (_) {}
   }
 
   // --- Per-model capability (model catalog) ---

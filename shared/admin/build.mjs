@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSy
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { transformSync } from 'esbuild';
 import { PRESET_MAP } from '../../edgeone-hub/lib/generated-presets.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -301,13 +302,14 @@ function cleanJs(src) {
     .join('\n')
     .replace(/>\n+</g, '><');
 }
-const cleanIconsJs = cleanJs(iconsJs)
+const minJS = (code) => transformSync(code, { minify: true, charset: 'utf8' }).code.trim();
+const cleanIconsJs = minJS(cleanJs(iconsJs)
   .replace(/ xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g, '')
   .replace(/<title>[^<]*<\/title>/g, '')
-  .replace(/\\"/g, "'");
-const cleanUsageJs = cleanJs(usageJs);
-const cleanHostJs = cleanJs(hostJs);
-const cleanAppJs = cleanJs(appJs);
+  .replace(/\\"/g, "'"));
+const cleanUsageJs = minJS(cleanJs(usageJs));
+const cleanHostJs = minJS(cleanJs(hostJs));
+const cleanAppJs = minJS(cleanJs(appJs));
 let bundledHtml = html
   .replace(/<!--[\s\S]*?-->/g, '')
   .replace(/>\s+</g, '><')

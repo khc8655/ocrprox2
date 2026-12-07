@@ -191,6 +191,7 @@ func (s *Server) RegisterRoutes(r any) {
 		panic(fmt.Sprintf("admin: unsupported router type %T", r))
 	}
 
+	adminPage()
 	register("GET /", s.handleIndexHTML)
 	register("GET /admin", s.handleIndexHTML)
 	register("GET /admin/", s.handleIndexHTML)
@@ -295,13 +296,6 @@ func (s *Server) writeAuthFailure(w http.ResponseWriter, r *http.Request, blocke
 	})
 }
 
-func loadAdminHTML() []byte {
-	if diskData, err := os.ReadFile("shared/admin/dist/index.html"); err == nil && len(diskData) > 0 {
-		return injectHostKind(diskData)
-	}
-	return injectHostKind(embeddedIndexHTML)
-}
-
 func injectHostKind(data []byte) []byte {
 	s := string(data)
 	if strings.Contains(s, `window.__HOST_KIND__="full"`) || strings.Contains(s, `window.__HOST_KIND__ = "full"`) {
@@ -313,17 +307,6 @@ func injectHostKind(data []byte) []byte {
 		return []byte(res)
 	}
 	return append([]byte(injection), data...)
-}
-
-func (s *Server) handleIndexHTML(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" && r.URL.Path != "/admin" && r.URL.Path != "/admin/" {
-		http.NotFound(w, r)
-		return
-	}
-	html := loadAdminHTML()
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(html)
 }
 
 func (s *Server) maskedEffectiveVault(cfgVault *types.VaultClientConfig) *types.VaultClientConfig {

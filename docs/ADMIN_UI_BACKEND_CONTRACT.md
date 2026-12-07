@@ -20,6 +20,8 @@
 
 ---
 
+Hub 与 Full 的静态管理页可通过 HTTP 条件请求重新验证。Full 按客户端支持返回 gzip，并为每种编码提供 ETag。静态页缓存与管理员 API 的授权及缓存策略独立。
+
 ## 二、 EdgeOne 中枢节点管理 API 契约（`/api/admin/nodes`）
 
 全部接口受 `ADMIN_PASSWORD` 保护：

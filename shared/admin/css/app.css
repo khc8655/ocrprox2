@@ -2193,6 +2193,11 @@ button.row {
   background-color: var(--hover);
 }
 
+.node-scope .chip--on::before {
+  content: "✓";
+  margin-inline-end: var(--gap-1);
+}
+
 .chip--on,
 .chip--on:hover {
   background-color: var(--accent-soft);
