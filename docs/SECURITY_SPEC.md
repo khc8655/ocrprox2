@@ -58,7 +58,7 @@
 ## 四、 `origin` 密钥归属隔离与 Kernel Guard
 
 1. **`origin: "local"` vs `origin: "vault"` 物理隔离**：
-   - 在 EdgeOne 中枢，凡标记为 `origin === "local"` 或 `is_local === true` 的供应商与 Key，在 `POST /api/node/config`、`/api/vault/manifest`、`/api/vault/fetch` 中**一律在序列化前物理剔除**，绝不下发给任何 VM 节点；同时受 `node.scope.providers` 过滤。
+   - 在 EdgeOne 中枢，凡标记为 `origin === "local"` 或 `is_local === true` 的供应商与 Key，在 `POST /api/node/config`、`/api/vault/manifest`、`/api/vault/fetch` 中**一律在序列化前物理剔除**，绝不下发给任何 VM 节点。Lite 配置拉取另受 `node.scope.providers` 过滤。
    - 在 Go Full 节点，凡从中枢同步下来的 `origin === "vault"` 供应商，其连接核心字段（`base_url`、`anthropic_base_url`）在本地 UI 锁定只读，但允许管理员追加本地私有 Key（标记为 `origin: "local"`）。
 2. **Kernel Guard（防掩码覆盖内核守卫）**：
    - 在 EdgeOne `api/config` 与 Go Full `internal/config/local_source.go` 的保存路径中，强制检测所有传入的密钥字符串：若包含掩码字符 `●`、全星号 `***` 或与脱敏预览格式匹配，**强制回退保留原存储中的真实明文 Key**，从内核层杜绝前端误把脱敏占位符写回磁盘。

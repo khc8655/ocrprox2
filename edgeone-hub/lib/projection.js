@@ -14,8 +14,8 @@ export function projectConfigForNode(node, config, presetsMap = {}) {
   const scopeProviders = node.scope?.providers || ['*'];
   const scopeModels = node.scope?.models || ['*'];
 
-  const allowAllProviders = scopeProviders.includes('*');
-  const allowAllModels = scopeModels.includes('*');
+  const allowAllProviders = isFullNode || scopeProviders.includes('*');
+  const allowAllModels = isFullNode || scopeModels.includes('*');
 
   const projectedProviders = {};
   const projectedAdapterRules = {};
@@ -148,7 +148,6 @@ export function projectConfigForNode(node, config, presetsMap = {}) {
     const projectedKbModels = {};
     const sourceKb = config.kb_models || {};
     for (const cat of FIXED_KB_CHANNELS) {
-      if (!allowAllModels && !scopeModels.includes(cat)) continue;
       if (Array.isArray(sourceKb[cat]) && sourceKb[cat].length > 0) {
         const validKb = sourceKb[cat]
           .filter((c) => c?.key_label && c.enabled !== false && projectedProviders[c.provider]?.enabled &&

@@ -110,7 +110,7 @@
       ],
       "response": {
         "ok": true,
-        "nodes": "node records with last_config_at for configuration access, last_seen for older clients, and latest usage when usage=1 (Full includes its admin_password as before)"
+        "nodes": "node records with last_config_at for configuration access, last_seen for older clients, and latest usage when usage=1, including usage.access_url for Full when reported (Full includes its admin_password as before)"
       }
     },
     "nodes_issue": {
@@ -126,8 +126,8 @@
         "lease_ttl": "integer",
         "grace_ttl": "integer",
         "scope": {
-          "models": "array of strings",
-          "providers": "array of strings"
+          "models": "array of strings (Lite only)",
+          "providers": "array of strings (Lite only)"
         }
       },
       "response": {
@@ -233,6 +233,7 @@
       "request": {
         "date": "completed calendar day in UTC+08:00, YYYY-MM-DD",
         "version": "node binary version",
+        "access_url": "optional Full-only HTTP(S) inference base URL ending in /v1, without credentials, query, or fragment",
         "requests": "integer",
         "successes": "integer",
         "failed": "integer",
@@ -472,7 +473,7 @@
           }
         }
       },
-      "semantics": "Hub metadata only. A route candidate is listed only if enabled and backed by an enabled in-scope provider and its explicitly bound usable Key. Routes without usable candidates are omitted. The independent provider list and existing provider-fetch behavior remain available."
+      "semantics": "Hub metadata only. A route candidate is listed only if enabled and backed by an enabled shared provider and its explicitly bound usable Key. Routes without usable candidates are omitted. The independent provider list and existing provider-fetch behavior remain available."
     },
     "vault_route_import": {
       "method": "POST",
@@ -518,7 +519,7 @@
       },
       "errors": {
         "400": "invalid_json / provider_required / vault hub url not configured",
-        "403": "provider_out_of_node_scope (hub, node token out of provider scope)",
+        "403": "Lite node tokens cannot access the vault",
         "404": "provider_not_found_or_local (hub)",
         "409": {
           "body": {
@@ -817,7 +818,7 @@
         "500": "catalog_invalid (slimmed payload empty, or the stored-text validation rejected it)",
         "502": "models.dev_unreachable (network failure/timeout/non-2xx) / models.dev_invalid (upstream body is not JSON)"
       },
-      "semantics": "Explicit operator action only (the console never refreshes in the background). Pulls https://models.dev/api.json with a 20s AbortSignal timeout, slims it on the edge, validates it, then writes KV. Every failure path returns before kv.put, so the previous catalog stays byte-for-byte intact."
+      "semantics": "Explicit operator action only (the console never refreshes in the background). Pulls the official models.dev API, with the OpenCode host of the same catalog as a fallback for network failure. Slims and validates before writing KV. Every failure path returns before kv.put, so the previous catalog stays byte-for-byte intact."
     },
     "model_catalog_data": {
       "method": "GET",

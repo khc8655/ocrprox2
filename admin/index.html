@@ -313,7 +313,8 @@ HOST.showLogin();
 return res;
 },
 async getConfig() {
-const res = await HOST.request('/api/config');
+const headers = hostKind === 'full' ? { 'X-LLMProxy-Access-Origin': location.origin } : undefined;
+const res = await HOST.request('/api/config', { headers });
 return res.json();
 },
 async saveConfig(config) {
@@ -984,10 +985,12 @@ toast('请一次只粘贴一把 Key', 'warn');
 function maskKeyForDisplay(raw) {
 const s = String(raw || '');
 if (!s) return '';
-if (s.includes('●') || s.includes('-...')) return s;
-if (s.length <= 8) return '***';
-const head = s.slice(0, 3).replace(/[-_]+$/, '') || s.slice(0, 1);
-return `${head}-...${s.slice(-4)}`;
+const legacy = s.match(/^(.*?)(?:[●•]+|-?\.{3,}|…)(.*)$/);
+if (legacy) return legacy[1] || legacy[2] ? `${legacy[1]}****${legacy[2]}` : '****';
+if (s.includes('****')) return s;
+const chars = [...s];
+if (chars.length <= 8) return '****';
+return `${chars.slice(0, 3).join('')}****${chars.slice(-4).join('')}`;
 }
 function renderKeyCell(k, vaultKey, idx) {
 const raw = String(k.key || '');
@@ -2648,7 +2651,7 @@ $('accessOpenAI').title = $('accessOpenAI').textContent = values.openai;
 $('accessClaude').title = $('accessClaude').textContent = values.claude;
 const key = values.key;
 $('accessKey').textContent = key
-? (key.length > 12 ? `${key.slice(0, 6)}••••••••${key.slice(-4)}` : '••••••••')
+? maskKeyForDisplay(key)
 : '未配置，可在设置中生成';
 const copyLabels = { openai: 'OpenAI 兼容地址', claude: 'Anthropic 地址', key: 'API Key' };
 $('gwCopyChips').querySelectorAll('[data-copy]').forEach((btn) => {
@@ -4612,7 +4615,6 @@ host.querySelectorAll('[data-once-copy]').forEach((btn) => {
 clk(btn, () => copyToClipboard(btn.getAttribute('data-once-copy') === 'token' ? token : env, '已复制'));
 });
 }
-const CRED_PASS_MASK = '●●●●●●●●●●●●';
 const NODE_DETAIL_SECRET_LABELS = { node_token: '节点 Token', client_key: '客户端密钥', admin_password: '后台登录密码' };
 async function fetchNodeCredentials(nodeId) {
 const res = await window.HOST.request(`/api/admin/nodes/${encodeURIComponent(nodeId)}/credentials`);
@@ -4948,8 +4950,10 @@ name: $('nodeEditName')?.value.trim(),
 role: nodeScopeDraft.role,
 lease: nodeHoursToSeconds($('nodeEditLease')?.value, 24),
 grace: nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true),
+...(nodeScopeDraft.role === 'lite' && {
 providers: collectNodeScope('providers').sort(),
 models: collectNodeScope('models').sort(),
+}),
 });
 }
 function currentNodeFromDialog() {
@@ -4991,13 +4995,13 @@ const rows = [
 ].map(([v, lbl]) => `<button class="segp-btn${role === v ? ' on' : ''}" data-node-role="${v}" type="button">${lbl}</button>`).join('')}</div>`,
 `<label>租约${fieldHint('节点配置在租约到期前无需重新拉取；单位小时（24 小时 = 86400 秒）', '租约')}</label><div id="nodeEditLeaseSlot"></div>`,
 `<label>宽限${fieldHint('中枢暂不可达时，节点凭缓存配置继续服务的最大时长；选「无」表示租约到期即停服', '宽限')}</label><div id="nodeEditGraceSlot"></div>`,
-`<label>供应商范围</label><div class="fields" id="nodeEditProvChips"></div>`,
-`<label>模型范围</label><div class="fields" id="nodeEditModelChips"></div>`,
+`<label data-lite-scope>供应商范围</label><div class="fields" data-lite-scope id="nodeEditProvChips"></div>`,
+`<label data-lite-scope>模型范围</label><div class="fields" data-lite-scope id="nodeEditModelChips"></div>`,
 ];
 if (isCreate) {
 body.innerHTML = rows.join('');
 } else {
-const secretRow = (key, label, emptyNote) => `<label>${label}</label><div class="fields secret-line"><span class="text-sm tabular clip-text" data-detail-secret="${key}" data-detail-empty="${eh(emptyNote)}">${CRED_PASS_MASK}</span><button class="btn btn--sm btn--ghost" type="button" data-detail-eye="${key}" aria-pressed="false">显示</button><button class="btn btn--sm btn--ghost" type="button" data-detail-copy="${key}">复制</button></div>`;
+const secretRow = (key, label, emptyNote) => `<label>${label}</label><div class="fields secret-line"><span class="text-sm tabular clip-text" data-detail-secret="${key}" data-detail-empty="${eh(emptyNote)}">读取中…</span><button class="btn btn--sm btn--ghost" type="button" hidden data-detail-eye="${key}" aria-pressed="false">显示</button><button class="btn btn--sm btn--ghost" type="button" hidden data-detail-copy="${key}">复制</button></div>`;
 const accessed = node.last_config_at ? fmtTime(node.last_config_at) : '暂无记录';
 rows.push(
 `<div class="dlg-secline">节点记录</div>`,
@@ -5007,7 +5011,9 @@ rows.push(
 secretRow('node_token', '节点 Token', '未保存明文（旧版本节点，轮换后可回看）'),
 secretRow('client_key', '客户端密钥', 'Hub 未配置主客户端密钥'),
 );
-if ((node.role || 'lite') !== 'lite') {
+if (node.role === 'full') {
+const accessURL = node.usage?.access_url;
+rows.push(`<label>请求 URL</label><div class="fields secret-line">${lineText(accessURL || '尚未上报')}${accessURL ? '<button class="btn btn--sm btn--ghost" id="btnCopyNodeAccessURL" type="button">复制</button>' : ''}</div>`);
 rows.push(secretRow('admin_password', '后台密码', '该节点未存有后台密码'));
 }
 rows.push(`<label>常用模型</label><div class="text-sm tabular" id="node_model_usage_${eh(id)}"></div>`);
@@ -5045,9 +5051,14 @@ step: 'any',
 }
 mountNodeScopeChips('nodeEditProvChips', 'providers');
 mountNodeScopeChips('nodeEditModelChips', 'models');
+const syncScopeVisibility = () => {
+body.querySelectorAll('[data-lite-scope]').forEach((el) => { el.hidden = nodeScopeDraft.role !== 'lite'; });
+};
+syncScopeVisibility();
 body.querySelectorAll('[data-node-role]').forEach((btn) => {
 clk(btn, () => {
 nodeScopeDraft.role = btn.getAttribute('data-node-role') || 'full';
+syncScopeVisibility();
 body.querySelectorAll('[data-node-role]').forEach((b) => b.classList.toggle('on', b === btn));
 });
 });
@@ -5072,6 +5083,7 @@ footLeft.appendChild(delBtn);
 }
 if (!isCreate) {
 wireNodeDialogSecrets(node);
+clk($('btnCopyNodeAccessURL'), () => copyToClipboard(node.usage.access_url, '已复制请求 URL'));
 renderNodeModelUsage(node, $(`node_model_usage_${id}`));
 }
 }
@@ -5094,7 +5106,7 @@ return;
 }
 if (eye) eye.hidden = false;
 if (copy) copy.hidden = false;
-el.textContent = CRED_PASS_MASK;
+el.textContent = maskKeyForDisplay(val);
 });
 };
 body.querySelectorAll('[data-detail-eye]').forEach((btn) => {
@@ -5105,7 +5117,7 @@ const revealed = btn.getAttribute('aria-pressed') === 'true';
 const secrets = state.nodeSecrets[id];
 const val = secrets ? String(secrets[key] || '') : '';
 if (!val) return toast('该凭据暂不可回看', 'warn');
-if (valEl) valEl.textContent = revealed ? CRED_PASS_MASK : val;
+if (valEl) valEl.textContent = revealed ? maskKeyForDisplay(val) : val;
 btn.setAttribute('aria-pressed', revealed ? 'false' : 'true');
 btn.textContent = revealed ? '显示' : '隐藏';
 });
@@ -5120,11 +5132,15 @@ copyToClipboard(val, `${NODE_DETAIL_SECRET_LABELS[key] || '凭据'} 已复制`);
 });
 });
 const cached = state.nodeSecrets[id];
-applySecrets(cached || null);
-if (!cached) {
+if (cached) applySecrets(cached);
+else {
+const current = body.querySelector('[data-detail-secret]');
+const isCurrent = () => current?.isConnected && nodeDialogState.open && nodeDialogState.nodeId === id;
 loadNodeSecrets(id).then((secrets) => {
-if (nodeDialogState.open && nodeDialogState.nodeId === id) applySecrets(secrets);
-}).catch(() => {});
+if (isCurrent()) applySecrets(secrets);
+}).catch(() => {
+if (isCurrent()) applySecrets(null);
+});
 }
 }
 function openNodeEditDialog(mode, node) {
@@ -5190,12 +5206,11 @@ if (nameEl) nameEl.setAttribute('aria-invalid', 'true');
 return toast('请输入节点名称', 'warn');
 }
 if (nameEl) nameEl.removeAttribute('aria-invalid');
-const scope = {
-providers: collectNodeScope('providers'),
-models: collectNodeScope('models'),
-};
+let scope;
+if (nodeScopeDraft.role === 'lite') {
+scope = { providers: collectNodeScope('providers'), models: collectNodeScope('models') };
 const node = currentNodeFromDialog();
-if (!isCreate && node) {
+if (!isCreate && node?.role === 'lite') {
 const options = templateScopeOptions();
 for (const kind of ['providers', 'models']) {
 if (!scope[kind].includes('*')) {
@@ -5204,6 +5219,7 @@ scope[kind] = [...new Set([...scope[kind], ...staleScopeEntries(node.scope?.[kin
 }
 }
 if (!scope.providers.length || !scope.models.length) return toast('请为供应商和模型各选至少一项，或选择「全部」', 'warn');
+}
 const leaseTtl = nodeHoursToSeconds($('nodeEditLease')?.value, 24);
 const graceTtl = nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true);
 if (isCreate) {
@@ -7590,9 +7606,9 @@ syncRows.innerHTML = settingRow('预设同步',
 }
 }
 const MODEL_CATALOG_ERROR_TEXT = {
-'models.dev_unreachable': '连不上 models.dev（20 秒超时），已保留现有目录；节点仍使用内嵌目录',
+'models.dev_unreachable': '两个官方目录地址均未能读取，已保留现有目录',
 'models.dev_invalid': 'models.dev 返回的不是合法 JSON，已保留现有目录',
-catalog_invalid: '拉取到的目录校验不通过，已保留现有目录',
+catalog_invalid: '目录校验或写入失败，已保留现有目录',
 catalog_not_found: '中枢还没有模型目录',
 method_not_allowed: '当前接口不接受该操作',
 };
@@ -7643,8 +7659,18 @@ state.modelInfoCache = {};
 toast(`模型目录已更新：${Number(res.model_count || 0).toLocaleString('en-US')} 个模型`, 'ok');
 } else {
 const code = String(res?.error || '');
-toast(MODEL_CATALOG_ERROR_TEXT[code] || `更新失败：${scrubUiText(code || '未知错误')}`, 'err');
-console.warn('[model-catalog] update failed', code, String(res?.detail || ''));
+const status = Number(res?.status) || 0;
+const message = MODEL_CATALOG_ERROR_TEXT[code] || (status === 545
+? 'Hub 边缘网关返回 HTTP 545，请稍后重试'
+: status >= 400 ? `Hub 返回 HTTP ${status}` : 'Hub 返回了无法识别的响应');
+const detail = code === 'models.dev_unreachable'
+? (res.detail || '').split(' / ').map((value) => {
+if (value === 'timeout') return '超时';
+if (/^http_[1-5]\d{2}$/.test(value)) return `HTTP ${value.slice(5)}`;
+return '连接失败';
+}).join(' / ')
+: '';
+toast(`更新失败：${message}${detail ? `（${detail}）` : ''}`, 'err');
 }
 } catch (e) {
 toast(`更新失败：${scrubUiText(e.message)}`, 'err');

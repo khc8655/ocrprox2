@@ -52,18 +52,40 @@ function safeName(value, limit) {
     !/[\x00-\x1f\x7f]/.test(value);
 }
 
+function normalizeAccessURL(raw) {
+  if (!safeName(raw, 512) || !/^https?:\/\//i.test(raw) || /[\s?#\\%]/.test(raw)) return '';
+  // Check the raw path too, since URL resolves away dot segments.
+  const path = raw.slice(raw.indexOf('//') + 2).match(/\/.*$/)?.[0] || '';
+  if (!['', '/', '/v1', '/v1/'].includes(path) || raw.includes('@')) return '';
+  try {
+    const url = new URL(raw);
+    return url.hostname && url.port !== '0' ? url.origin + '/v1' : '';
+  } catch (_) {
+    return '';
+  }
+}
+
 // Each node writes its own KV entry. Reports cannot overwrite the node list,
 // config edits, or another node's counters.
 export async function saveNodeUsage(node, config, kv, report) {
   const old = await loadNodeUsage(kv, node.id);
   const date = report.date;
   const requests = count(report.requests);
-  if (old?.usage && (old.usage.date > date || (old.usage.date === date && old.usage.requests >= requests))) return;
+  if (old?.usage?.date > date) return;
+  const previousURL = node.role === 'full' ? old?.usage?.access_url : '';
+  const accessURL = node.role === 'full' ? normalizeAccessURL(report.access_url) : '';
+  if (old?.usage?.date === date && old.usage.requests >= requests) {
+    if (accessURL && accessURL !== previousURL) {
+      old.usage.access_url = accessURL;
+      await kv.put(PREFIX + node.id, JSON.stringify(old));
+    }
+    return;
+  }
 
   const providers = config.providers || {};
   const allowed = node.scope?.providers || ['*'];
   const getProvider = (id) => safeName(id, 64) && Object.hasOwn(providers, id) &&
-    (allowed.includes('*') || allowed.includes(id)) ? providers[id] : null;
+    (node.role === 'full' || allowed.includes('*') || allowed.includes(id)) ? providers[id] : null;
   const modelStats = Object.create(null);
   for (const [model, raw] of Object.entries(report.model_stats || {}).slice(0, 50)) {
     if (!safeName(model, 96) || !count(raw?.calls)) continue;
@@ -108,6 +130,7 @@ export async function saveNodeUsage(node, config, kv, report) {
     date, requests, successes: count(report.successes), failed: count(report.failed),
     in_tokens: count(report.in_tokens), out_tokens: count(report.out_tokens),
     model_stats: modelStats, providers: providerStats, keys: keyStats, updated_at: new Date().toISOString(),
+    ...(accessURL || previousURL ? { access_url: accessURL || previousURL } : {}),
   };
   const version = typeof report.version === 'string' && /^v[0-9][0-9A-Za-z.-]{0,30}$/.test(report.version)
     ? report.version : '';

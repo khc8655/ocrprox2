@@ -1182,7 +1182,7 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     }
   });
 
-  test('SEC-01: Vault enforces Full-only role (403 on Lite) and provider scope isolation on manifest & fetch', async () => {
+  test('SEC-01: only Lite config is scoped; Vault accepts Full and excludes local providers', async () => {
     const kv = new MockKV();
     await handleConfigRequest(
       makeAdminReq('POST', '/api/config', {
@@ -1210,7 +1210,7 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
       kv
     );
 
-    // 1. Issue a scoped Full node allowed ONLY 'openrouter'
+    // Full creation ignores scope from older clients.
     const fullScoped = await (
       await handleNodesRequest(
         makeAdminReq('POST', '/api/admin/nodes', {
@@ -1223,7 +1223,11 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
       )
     ).json();
 
-    // Manifest for scoped Full node only lists 'openrouter', never 'deepseek' or 'local_is_local'
+    assert.equal(fullScoped.node.scope, undefined);
+    // Simulate a Full node created before scope was limited to Lite.
+    const legacyNodes = await loadNodes(kv);
+    legacyNodes[0].scope = {providers: ['openrouter'], models: ['*']};
+    await saveNodes(legacyNodes, kv);
     const mfResp = await handleVaultManifestRequest(
       new Request('https://hub.example.com/api/vault/manifest', {
         headers: { authorization: `Bearer ${fullScoped.node_token}` },
@@ -1233,7 +1237,7 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     );
     assert.equal(mfResp.status, 200);
     const mfData = await mfResp.json();
-    assert.deepEqual(Object.keys(mfData.providers), ['openrouter']);
+    assert.deepEqual(Object.keys(mfData.providers), ['openrouter', 'deepseek']);
 
     // Fetch in-scope provider -> 200
     const okFetch = await handleVaultFetchRequest(
@@ -1243,15 +1247,17 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     );
     assert.equal(okFetch.status, 200);
 
-    // Fetch out-of-scope provider -> 403 provider_out_of_node_scope
-    const forbiddenFetch = await handleVaultFetchRequest(
+    const otherFetch = await handleVaultFetchRequest(
       makeNodeReq('POST', '/api/vault/fetch', fullScoped.node_token, null, { provider: 'deepseek' }),
       TEST_ENV,
       kv
     );
-    assert.equal(forbiddenFetch.status, 403);
-    const fbBody = await forbiddenFetch.json();
-    assert.equal(fbBody.error, 'provider_out_of_node_scope');
+    assert.equal(otherFetch.status, 200);
+    const patched = await handleNodesRequest(makeAdminReq('PATCH', `/api/admin/nodes/${fullScoped.node.id}`, {
+      scope: {providers: ['openrouter'], models: ['restricted']},
+    }), TEST_ENV, kv).then(r => r.json());
+    assert.equal(patched.node.scope, undefined);
+    assert.equal((await loadNodes(kv))[0].scope, undefined);
 
     // Admin fetch on is_local provider -> 404
     const localFlagResp = await handleVaultFetchRequest(
@@ -1267,12 +1273,17 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
         makeAdminReq('POST', '/api/admin/nodes', {
           name: 'lite-only',
           role: 'lite',
-          scope: { providers: ['*'], models: ['*'] },
+          scope: { providers: ['openrouter'], models: ['*'] },
         }),
         TEST_ENV,
         kv
       )
     ).json();
+
+    const liteConfig = await handleNodeConfigRequest(
+      makeNodeReq('POST', '/api/node/config', liteIssued.node_token), TEST_ENV, kv
+    ).then(r => r.json());
+    assert.deepEqual(Object.keys(liteConfig.payload.providers), ['openrouter']);
 
     const liteMf = await handleVaultManifestRequest(
       new Request('https://hub.example.com/api/vault/manifest', {
@@ -2065,7 +2076,7 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
     ).json();
   }
 
-  test('model-scope whitelist filters routes; admin call is treated as scope ["*"]', async () => {
+  test('Full and admin can pull all enabled shared routes regardless of a submitted model scope', async () => {
     const kv = new MockKV();
     await handleConfigRequest(
       makeAdminReq(
@@ -2104,14 +2115,14 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
     const nodeMf = await (
       await handleVaultManifestRequest(makeNodeReq('GET', '/api/vault/manifest', scoped.node_token), TEST_ENV, kv)
     ).json();
-    assert.deepEqual(Object.keys(nodeMf.agent_models), ['m-in'], 'out-of-model-scope routes must not be listed');
+    assert.deepEqual(Object.keys(nodeMf.agent_models), ['m-in', 'm-out']);
     assert.deepEqual(nodeMf.agent_models['m-in'].routing_options, {
       affinity: 'turn', rate_limit_policy: 'last', first_byte_timeout_sec: 8,
     });
     assert.deepEqual(
       nodeMf.agent_models['m-in'].candidates.map((c) => c.provider),
       ['prov_alpha', 'prov_beta'],
-      'in-scope route keeps candidates whose providers are alive in the node manifest'
+      'route keeps candidates whose providers are alive in the node manifest'
     );
 
     const adminMf = await (
@@ -2180,21 +2191,12 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
     );
     assert.ok(adminMf.agent_models['m-beta-only'], 'live routes stay listed for admin');
 
-    // Scoped node: prov_beta is out of provider scope, so it never reaches the node's
-    // manifest providers section — candidates referencing it count as dead.
+    // Full sees the same shared templates even when a caller supplies a scope.
     const scoped = await issueFullNode(kv, 'zz_route_dead', { providers: ['prov_alpha'], models: ['*'] });
     const nodeMf = await (
       await handleVaultManifestRequest(makeNodeReq('GET', '/api/vault/manifest', scoped.node_token), TEST_ENV, kv)
     ).json();
-    assert.equal(
-      nodeMf.agent_models['m-beta-only'],
-      undefined,
-      'route whose only candidate is out of provider scope is dropped for the node'
-    );
-    assert.deepEqual(
-      nodeMf.agent_models['m-mixed'].candidates.map((c) => c.provider),
-      ['prov_alpha']
-    );
+    assert.deepEqual(nodeMf.agent_models, adminMf.agent_models);
   });
 
   test('agent_models carries metadata only — key labels, never plaintext key material', async () => {
@@ -2843,6 +2845,20 @@ describe('15. Model catalog storage & admin API', () => {
     assert.deepEqual(modelIds, modelIds.slice().sort());
   });
 
+  test('falls back to the official OpenCode host when the primary is unavailable', async () => {
+    const kv = new MockKV();
+    const urls = [];
+    const resp = await handleModelCatalogRequest(updateReq(), TEST_ENV, kv, async (url, options) => {
+      urls.push(url);
+      assert.equal(options.headers['accept-encoding'], 'gzip');
+      if (urls.length === 1) return new Response(null, {status: 503});
+      return new Response(JSON.stringify(sampleRaw()));
+    });
+    assert.deepEqual(urls, ['https://models.dev/api.json', 'https://models.opencode.ai/api.json']);
+    assert.equal(resp.status, 200);
+    assert.ok((await meta(kv)).model_count > 0);
+  });
+
   test('timeout while fetching returns 502 and leaves the stored catalog untouched', async () => {
     const kv = new MockKV();
     const before = oldCatalogText();
@@ -3393,7 +3409,13 @@ test('daily usage accepts completed days for both roles, scopes Key metadata, an
   const writes = await Promise.all(issued.map((node) => send(node.node_token, data)));
   assert.deepEqual(writes.map((res) => res.status), [204, 204]);
   assert.equal(kv.store.get(NODES_KV_KEY), before, 'concurrent reports leave node records and sync counters unchanged');
-  assert.equal((await send(issued[0].node_token, data)).status, 204);
+  const url = 'https://[2001:db8::1]:8443';
+  for (const issuedNode of issued) {
+    assert.equal((await send(issuedNode.node_token, {...data, access_url: url})).status, 204);
+  }
+  for (const access_url of ['https://user:pass@example.net', 'https://example.net/v1?key=secret', 'https://example.net/v1#secret', 'https:///example.net', 'https://example.net/a/../v1']) {
+    assert.equal((await send(issued[1].node_token, {...data, access_url})).status, 204);
+  }
   assert.equal((await send(issued[0].node_token, {...data, date: today})).status, 400);
   const raw = await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes'), TEST_ENV, kv).then(r => r.json());
   assert.ok(raw.nodes.every(node => !node.usage?.date));
@@ -3403,12 +3425,23 @@ test('daily usage accepts completed days for both roles, scopes Key metadata, an
     assert.equal(node.usage.date, day);
     assert.equal(node.usage.requests, 3);
     assert.equal(node.usage.model_stats.public.calls, 3);
-    assert.deepEqual(node.provider_use, { known: day });
-    assert.deepEqual(node.key_use, { known: { zz_named_key: day } });
-    assert.deepEqual(node.usage.providers, {known: {successes: 2, failed: 3, rate_limited: 2}});
-    assert.deepEqual(node.usage.keys, [
+    const knownAttempts = {successes: 2, failed: 3, rate_limited: 2};
+    const knownKeys = [
       {provider: 'known', label: 'zz_named_key', successes: 2, failed: 1, rate_limited: 1},
       {provider: 'known', label: 'zz_failed_only', successes: 0, failed: 2, rate_limited: 1},
-    ]);
+    ];
+    if (node.role === 'lite') {
+      assert.equal(node.usage.access_url, undefined);
+      assert.deepEqual(node.provider_use, { known: day });
+      assert.deepEqual(node.key_use, { known: { zz_named_key: day } });
+      assert.deepEqual(node.usage.providers, {known: knownAttempts});
+      assert.deepEqual(node.usage.keys, knownKeys);
+    } else {
+      assert.equal(node.usage.access_url, url + '/v1');
+      assert.deepEqual(node.provider_use, { known: day, outside: day });
+      assert.deepEqual(node.key_use, { known: {zz_named_key: day}, outside: {zz_named_key: day} });
+      assert.deepEqual(node.usage.providers, {known: knownAttempts, outside: {successes: 1, failed: 0, rate_limited: 0}});
+      assert.deepEqual(node.usage.keys, [...knownKeys, {provider: 'outside', label: 'zz_named_key', successes: 1, failed: 0, rate_limited: 0}]);
+    }
   }
 });

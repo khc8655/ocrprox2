@@ -31,14 +31,9 @@ usage: usageDigest,
 });
 } catch (_) {}
 }
-const scopeProvs = !auth.isAdmin ? (auth.node?.scope?.providers || ['*']) : ['*'];
-const allowAllProvs = auth.isAdmin || scopeProvs.includes('*');
-const scopeModels = !auth.isAdmin ? (auth.node?.scope?.models || ['*']) : ['*'];
-const allowAllModels = auth.isAdmin || scopeModels.includes('*');
 const manifest = {};
 for (const [pId, pData] of Object.entries(config.providers || {})) {
 if (!pData || pData.origin === 'local' || pData.is_local) continue;
-if (!allowAllProvs && !scopeProvs.includes(pId)) continue;
 const exportableKeys = (pData.api_keys || [])
 .filter((k) => k && k.enabled && k.origin !== 'local' && !k.is_local && k.key)
 .map((k) => k.label || k.id);
@@ -65,7 +60,6 @@ rpm_per_key: Number(pData.rpm_per_key) || 0,
 const agentModels = {};
 for (const [mName, mRoute] of Object.entries(config.agent_models || {})) {
 if (!mRoute || !mRoute.enabled) continue;
-if (!allowAllModels && !scopeModels.includes(mName)) continue;
 const candidates = (mRoute.candidates || [])
 .filter((c) => {
 if (!c?.enabled || !Object.hasOwn(manifest, c.provider)) return false;

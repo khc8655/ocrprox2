@@ -130,7 +130,6 @@
   }
 
   // --- Node credentials (read-only GET: viewing must never rotate the token) ---
-  const CRED_PASS_MASK = '●●●●●●●●●●●●';
   const NODE_DETAIL_SECRET_LABELS = { node_token: '节点 Token', client_key: '客户端密钥', admin_password: '后台登录密码' };
 
   async function fetchNodeCredentials(nodeId) {
@@ -597,8 +596,10 @@
       role: nodeScopeDraft.role,
       lease: nodeHoursToSeconds($('nodeEditLease')?.value, 24),
       grace: nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true),
-      providers: collectNodeScope('providers').sort(),
-      models: collectNodeScope('models').sort(),
+      ...(nodeScopeDraft.role === 'lite' && {
+        providers: collectNodeScope('providers').sort(),
+        models: collectNodeScope('models').sort(),
+      }),
     });
   }
 
@@ -646,15 +647,15 @@
       ].map(([v, lbl]) => `<button class="segp-btn${role === v ? ' on' : ''}" data-node-role="${v}" type="button">${lbl}</button>`).join('')}</div>`,
       `<label>租约${fieldHint('节点配置在租约到期前无需重新拉取；单位小时（24 小时 = 86400 秒）', '租约')}</label><div id="nodeEditLeaseSlot"></div>`,
       `<label>宽限${fieldHint('中枢暂不可达时，节点凭缓存配置继续服务的最大时长；选「无」表示租约到期即停服', '宽限')}</label><div id="nodeEditGraceSlot"></div>`,
-      `<label>供应商范围</label><div class="fields" id="nodeEditProvChips"></div>`,
-      `<label>模型范围</label><div class="fields" id="nodeEditModelChips"></div>`,
+      `<label data-lite-scope>供应商范围</label><div class="fields" data-lite-scope id="nodeEditProvChips"></div>`,
+      `<label data-lite-scope>模型范围</label><div class="fields" data-lite-scope id="nodeEditModelChips"></div>`,
     ];
 
     if (isCreate) {
       body.innerHTML = rows.join('');
     } else {
       // 凭据行：掩码默认，显示 / 复制走只读凭据接口的内存缓存。
-      const secretRow = (key, label, emptyNote) => `<label>${label}</label><div class="fields secret-line"><span class="text-sm tabular clip-text" data-detail-secret="${key}" data-detail-empty="${eh(emptyNote)}">${CRED_PASS_MASK}</span><button class="btn btn--sm btn--ghost" type="button" data-detail-eye="${key}" aria-pressed="false">显示</button><button class="btn btn--sm btn--ghost" type="button" data-detail-copy="${key}">复制</button></div>`;
+      const secretRow = (key, label, emptyNote) => `<label>${label}</label><div class="fields secret-line"><span class="text-sm tabular clip-text" data-detail-secret="${key}" data-detail-empty="${eh(emptyNote)}">读取中…</span><button class="btn btn--sm btn--ghost" type="button" hidden data-detail-eye="${key}" aria-pressed="false">显示</button><button class="btn btn--sm btn--ghost" type="button" hidden data-detail-copy="${key}">复制</button></div>`;
       const accessed = node.last_config_at ? fmtTime(node.last_config_at) : '暂无记录';
       rows.push(
         `<div class="dlg-secline">节点记录</div>`,
@@ -664,7 +665,9 @@
         secretRow('node_token', '节点 Token', '未保存明文（旧版本节点，轮换后可回看）'),
         secretRow('client_key', '客户端密钥', 'Hub 未配置主客户端密钥'),
       );
-      if ((node.role || 'lite') !== 'lite') {
+      if (node.role === 'full') {
+        const accessURL = node.usage?.access_url;
+        rows.push(`<label>请求 URL</label><div class="fields secret-line">${lineText(accessURL || '尚未上报')}${accessURL ? '<button class="btn btn--sm btn--ghost" id="btnCopyNodeAccessURL" type="button">复制</button>' : ''}</div>`);
         rows.push(secretRow('admin_password', '后台密码', '该节点未存有后台密码'));
       }
       rows.push(`<label>常用模型</label><div class="text-sm tabular" id="node_model_usage_${eh(id)}"></div>`);
@@ -706,9 +709,14 @@
     mountNodeScopeChips('nodeEditProvChips', 'providers');
     mountNodeScopeChips('nodeEditModelChips', 'models');
 
+    const syncScopeVisibility = () => {
+      body.querySelectorAll('[data-lite-scope]').forEach((el) => { el.hidden = nodeScopeDraft.role !== 'lite'; });
+    };
+    syncScopeVisibility();
     body.querySelectorAll('[data-node-role]').forEach((btn) => {
       clk(btn, () => {
         nodeScopeDraft.role = btn.getAttribute('data-node-role') || 'full';
+        syncScopeVisibility();
         body.querySelectorAll('[data-node-role]').forEach((b) => b.classList.toggle('on', b === btn));
       });
     });
@@ -736,6 +744,7 @@
 
     if (!isCreate) {
       wireNodeDialogSecrets(node);
+      clk($('btnCopyNodeAccessURL'), () => copyToClipboard(node.usage.access_url, '已复制请求 URL'));
       renderNodeModelUsage(node, $(`node_model_usage_${id}`));
     }
   }
@@ -761,7 +770,7 @@
         }
         if (eye) eye.hidden = false;
         if (copy) copy.hidden = false;
-        el.textContent = CRED_PASS_MASK;
+        el.textContent = maskKeyForDisplay(val);
       });
     };
     body.querySelectorAll('[data-detail-eye]').forEach((btn) => {
@@ -772,7 +781,7 @@
         const secrets = state.nodeSecrets[id];
         const val = secrets ? String(secrets[key] || '') : '';
         if (!val) return toast('该凭据暂不可回看', 'warn');
-        if (valEl) valEl.textContent = revealed ? CRED_PASS_MASK : val;
+        if (valEl) valEl.textContent = revealed ? maskKeyForDisplay(val) : val;
         btn.setAttribute('aria-pressed', revealed ? 'false' : 'true');
         btn.textContent = revealed ? '显示' : '隐藏';
       });
@@ -787,11 +796,15 @@
       });
     });
     const cached = state.nodeSecrets[id];
-    applySecrets(cached || null);
-    if (!cached) {
+    if (cached) applySecrets(cached);
+    else {
+      const current = body.querySelector('[data-detail-secret]');
+      const isCurrent = () => current?.isConnected && nodeDialogState.open && nodeDialogState.nodeId === id;
       loadNodeSecrets(id).then((secrets) => {
-        if (nodeDialogState.open && nodeDialogState.nodeId === id) applySecrets(secrets);
-      }).catch(() => {});
+        if (isCurrent()) applySecrets(secrets);
+      }).catch(() => {
+        if (isCurrent()) applySecrets(null);
+      });
     }
   }
 
@@ -867,21 +880,20 @@
     }
     if (nameEl) nameEl.removeAttribute('aria-invalid');
 
-    const scope = {
-      providers: collectNodeScope('providers'),
-      models: collectNodeScope('models'),
-    };
-    const node = currentNodeFromDialog();
-    if (!isCreate && node) {
-      // Preserve saved scope entries that no longer appear in the template.
-      const options = templateScopeOptions();
-      for (const kind of ['providers', 'models']) {
-        if (!scope[kind].includes('*')) {
-          scope[kind] = [...new Set([...scope[kind], ...staleScopeEntries(node.scope?.[kind], options[kind])])];
+    let scope;
+    if (nodeScopeDraft.role === 'lite') {
+      scope = { providers: collectNodeScope('providers'), models: collectNodeScope('models') };
+      const node = currentNodeFromDialog();
+      if (!isCreate && node?.role === 'lite') {
+        const options = templateScopeOptions();
+        for (const kind of ['providers', 'models']) {
+          if (!scope[kind].includes('*')) {
+            scope[kind] = [...new Set([...scope[kind], ...staleScopeEntries(node.scope?.[kind], options[kind])])];
+          }
         }
       }
+      if (!scope.providers.length || !scope.models.length) return toast('请为供应商和模型各选至少一项，或选择「全部」', 'warn');
     }
-    if (!scope.providers.length || !scope.models.length) return toast('请为供应商和模型各选至少一项，或选择「全部」', 'warn');
     const leaseTtl = nodeHoursToSeconds($('nodeEditLease')?.value, 24);
     const graceTtl = nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true);
 

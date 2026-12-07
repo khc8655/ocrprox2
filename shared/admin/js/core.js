@@ -331,12 +331,12 @@
   function maskKeyForDisplay(raw) {
     const s = String(raw || '');
     if (!s) return '';
-    // Already a server-issued hint (either legacy dots or the short "sk-...7Yjl" form).
-    if (s.includes('●') || s.includes('-...')) return s;
-    if (s.length <= 8) return '***';
-    // Match the server format so the list stays readable without revealing the key.
-    const head = s.slice(0, 3).replace(/[-_]+$/, '') || s.slice(0, 1);
-    return `${head}-...${s.slice(-4)}`;
+    const legacy = s.match(/^(.*?)(?:[●•]+|-?\.{3,}|…)(.*)$/);
+    if (legacy) return legacy[1] || legacy[2] ? `${legacy[1]}****${legacy[2]}` : '****';
+    if (s.includes('****')) return s;
+    const chars = [...s];
+    if (chars.length <= 8) return '****';
+    return `${chars.slice(0, 3).join('')}****${chars.slice(-4).join('')}`;
   }
 
   // Key cell visibility rules:

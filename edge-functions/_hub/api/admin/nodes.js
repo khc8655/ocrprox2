@@ -38,6 +38,7 @@ await Promise.all(nodes.map(async (node) => {
 const daily = await loadNodeUsage(kv, node.id);
 if (!daily?.usage) return;
 node.usage = daily.usage;
+if (node.role !== 'full') delete node.usage.access_url;
 node.provider_use = Object.assign(Object.create(null), node.provider_use);
 for (const [id, date] of Object.entries(daily.provider_use || {})) {
 if (!Object.hasOwn(node.provider_use, id) || date > node.provider_use[id]) node.provider_use[id] = date;

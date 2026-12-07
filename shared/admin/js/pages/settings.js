@@ -234,12 +234,10 @@
   // Model catalog card (Hub only). The catalog itself never rides on /api/config
   // (1.6 MB): the page gets meta only, and this card is the single place that
   // asks for a refresh — no background polling, no automatic network call.
-  // Backend error codes (edgeone-hub/api/admin/model-catalog.js) are dotted for the
-// upstream failures — match them verbatim, or the card would print a raw code.
   const MODEL_CATALOG_ERROR_TEXT = {
-    'models.dev_unreachable': '连不上 models.dev（20 秒超时），已保留现有目录；节点仍使用内嵌目录',
+    'models.dev_unreachable': '两个官方目录地址均未能读取，已保留现有目录',
     'models.dev_invalid': 'models.dev 返回的不是合法 JSON，已保留现有目录',
-    catalog_invalid: '拉取到的目录校验不通过，已保留现有目录',
+    catalog_invalid: '目录校验或写入失败，已保留现有目录',
     catalog_not_found: '中枢还没有模型目录',
     method_not_allowed: '当前接口不接受该操作',
   };
@@ -302,9 +300,18 @@
             toast(`模型目录已更新：${Number(res.model_count || 0).toLocaleString('en-US')} 个模型`, 'ok');
           } else {
             const code = String(res?.error || '');
-            toast(MODEL_CATALOG_ERROR_TEXT[code] || `更新失败：${scrubUiText(code || '未知错误')}`, 'err');
-            // detail is bounded server-side and carries no key material.
-            console.warn('[model-catalog] update failed', code, String(res?.detail || ''));
+            const status = Number(res?.status) || 0;
+            const message = MODEL_CATALOG_ERROR_TEXT[code] || (status === 545
+              ? 'Hub 边缘网关返回 HTTP 545，请稍后重试'
+              : status >= 400 ? `Hub 返回 HTTP ${status}` : 'Hub 返回了无法识别的响应');
+            const detail = code === 'models.dev_unreachable'
+              ? (res.detail || '').split(' / ').map((value) => {
+                  if (value === 'timeout') return '超时';
+                  if (/^http_[1-5]\d{2}$/.test(value)) return `HTTP ${value.slice(5)}`;
+                  return '连接失败';
+                }).join(' / ')
+              : '';
+            toast(`更新失败：${message}${detail ? `（${detail}）` : ''}`, 'err');
           }
         } catch (e) {
           toast(`更新失败：${scrubUiText(e.message)}`, 'err');

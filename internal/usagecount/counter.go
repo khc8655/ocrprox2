@@ -62,6 +62,7 @@ type KeyStat struct {
 type Report struct {
 	Date       string                 `json:"date"`
 	Version    string                 `json:"version"`
+	AccessURL  string                 `json:"access_url,omitempty"`
 	Requests   int64                  `json:"requests"`
 	Successes  int64                  `json:"successes"`
 	Failed     int64                  `json:"failed"`

@@ -389,6 +389,7 @@ func main() {
 	mux.HandleFunc("POST /v1/responses", handleInference)
 	mux.HandleFunc("POST /api/v1/responses", handleInference)
 
+	var adminSrv *admin.Server
 	// 5. Full Mode: Specialized KB/RAG endpoints (/v1/ocr, /v1/embeddings, /v1/rerank) always active & Admin management
 	if role == types.RoleFull {
 		wrapKBRoute := func(handler http.HandlerFunc) http.HandlerFunc {
@@ -409,8 +410,9 @@ func main() {
 		mux.HandleFunc("POST /v1/rerank", wrapKBRoute(kbPipeline.HandleRerank))
 		mux.HandleFunc("POST /api/v1/rerank", wrapKBRoute(kbPipeline.HandleRerank))
 
-		adminSrv := admin.NewServer(authMgr, localSrc, obsMgr, sched)
+		adminSrv = admin.NewServer(authMgr, localSrc, obsMgr, sched)
 		adminSrv.SetAllowPrivate(*allowPrivateFlag)
+		adminSrv.SetAccessURL(os.Getenv("LLMPROXY_ACCESS_URL"))
 		adminSrv.SetOAuthManager(oauthMgr)
 		adminSrv.SetBuildInfo(version, AppVersion, commit)
 		adminSrv.SetAdminPassword(*adminPassFlag)
@@ -491,7 +493,9 @@ func main() {
 				if vault == nil || vault.URL == "" || vault.NodeToken == "" {
 					return nil, usagecount.Report{}
 				}
-				return vault, obsMgr.DailyUsage(day, cfg)
+				report := obsMgr.DailyUsage(day, cfg)
+				report.AccessURL = adminSrv.AccessURL()
+				return vault, report
 			}, nil)
 		}
 	}()

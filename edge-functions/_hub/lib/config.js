@@ -19,12 +19,13 @@ this.status = 400;
 export function isMaskedSecret(val) {
 if (!val) return false;
 if (typeof val !== 'string') return false;
-return val.includes('●') || val.includes('***') || val.startsWith('sk-●') || val.includes('...');
+return val.includes('●') || val.includes('•') || val.includes('***') || val.includes('...') || val.includes('…');
 }
 export function maskSecret(val) {
 if (!val || typeof val !== 'string') return '';
-if (val.length <= 8) return '●●●●●●●●';
-return `${val.slice(0, 3)}●●●●●●${val.slice(-4)}`;
+const chars = [...val];
+if (chars.length <= 8) return '****';
+return `${chars.slice(0, 3).join('')}****${chars.slice(-4).join('')}`;
 }
 function maskKeysInProviderMap(providerMap) {
 if (!providerMap || typeof providerMap !== 'object') return;

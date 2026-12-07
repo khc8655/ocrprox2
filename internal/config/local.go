@@ -150,7 +150,7 @@ func IsMaskedSecret(val string) bool {
 	if s == "" {
 		return false
 	}
-	if strings.Contains(s, "●") || strings.Contains(s, "•") || s == "********" || strings.HasPrefix(s, "***") || strings.Contains(s, "…") {
+	if strings.Contains(s, "●") || strings.Contains(s, "•") || strings.Contains(s, "****") || strings.HasPrefix(s, "***") || strings.Contains(s, "…") {
 		return true
 	}
 	// Short hint format emitted by maskSecret: "sk--...7Yjl" (prefix-...-suffix).

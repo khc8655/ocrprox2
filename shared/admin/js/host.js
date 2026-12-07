@@ -312,7 +312,8 @@
     },
 
     async getConfig() {
-      const res = await HOST.request('/api/config');
+      const headers = hostKind === 'full' ? { 'X-LLMProxy-Access-Origin': location.origin } : undefined;
+      const res = await HOST.request('/api/config', { headers });
       return res.json();
     },
 

@@ -26,12 +26,14 @@ delete copy.mcp_url;
 delete copy.telemetry;
 delete copy.kind;
 delete copy.service_type;
-const scope = n.scope && typeof n.scope === 'object' ? n.scope : {};
-copy.scope = {
-models: Array.isArray(scope.models) ? scope.models : ['*'],
-providers: Array.isArray(scope.providers) ? scope.providers : ['*'],
-};
+if (n.role === 'full') delete copy.scope;
+else copy.scope = normalizeLiteScope(n.scope);
 return copy;
+}
+function normalizeLiteScope(scope, fallback) {
+return Object.fromEntries(['models', 'providers'].map((kind) => [
+kind, Array.isArray(scope?.[kind]) ? scope[kind] : Array.isArray(fallback?.[kind]) ? fallback[kind] : ['*'],
+]));
 }
 export function sanitizeShellToken(val) {
 if (!val || typeof val !== 'string') return '';
@@ -119,10 +121,7 @@ token_sha256: tokenSha,
 node_token_plaintext: rawToken,
 lease_ttl: Number(params.lease_ttl) || 86400,
 grace_ttl: Number(params.grace_ttl) || 3600,
-scope: {
-models: Array.isArray(params.scope?.models) ? params.scope.models : ['*'],
-providers: Array.isArray(params.scope?.providers) ? params.scope.providers : ['*'],
-},
+...(params.role !== 'full' ? { scope: normalizeLiteScope(params.scope) } : {}),
 created_at: nowIso,
 last_seen: null,
 last_config_at: null,
@@ -172,13 +171,8 @@ node.enabled = Boolean(patch.enabled);
 }
 if (patch.lease_ttl !== undefined) node.lease_ttl = Number(patch.lease_ttl);
 if (patch.grace_ttl !== undefined) node.grace_ttl = Number(patch.grace_ttl);
-if (patch.scope !== undefined && typeof patch.scope === 'object') {
-const existingScope = node.scope && typeof node.scope === 'object' ? node.scope : {};
-node.scope = {
-models: Array.isArray(patch.scope.models) ? patch.scope.models : (existingScope.models || ['*']),
-providers: Array.isArray(patch.scope.providers) ? patch.scope.providers : (existingScope.providers || ['*']),
-};
-}
+if (node.role === 'full') delete node.scope;
+else node.scope = normalizeLiteScope(patch.scope, node.scope);
 node.last_seen = prevLastSeen;
 node.last_config_version = prevConfigVer;
 nodes[idx] = node;

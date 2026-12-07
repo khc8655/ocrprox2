@@ -55,7 +55,7 @@
 > **`admin_password` 字段（v3.4 契约，仅 `role: "full"`）**：Full 节点对象额外携带 `admin_password`——Full 节点管理控制台（`/admin`）的登录密码，**以明文存于中枢 KV**（运营者明确选择方案 A，私有部署，风险已知悉），签发时生成、列表/详情随节点对象返回，控制台可随时回看与复制。Lite 节点没有管理控制台，**从不含该字段**（full→lite 改角色时中枢会主动删除残留值；lite→full 改角色时中枢会立即补生成并持久化一份，节点即刻可在凭据端点回看）。**`node_token` 字段（v3.10 契约）**：与 `admin_password` 同一决策——运营者选择 Token 也明文存 KV（`node_token_plaintext`），签发时写入、轮换时同步更新。`sanitizeNode` 在列表/安装载荷中剥离该字段，仅 `credentials` 端点按需返回；`token_sha256` 仍是唯一鉴权依据。列表响应与凭据端点一样带 `Cache-Control: no-store`。
 
 ### 2.2 签发新节点 `POST /api/admin/nodes`
-- **Request**:
+- **Request**（`scope` 仅用于 Lite）:
 ```json
 {
   "name": "日本 NAT 极简节点",
@@ -81,7 +81,7 @@
 ```
 
 ### 2.3 注销/吊销、恢复、轮换与删除节点
-- **吊销/启用**：`PATCH /api/admin/nodes/:id` `{ "enabled": false, "scope": {...}, "lease_ttl": 3600 }`
+- **吊销/启用**：`PATCH /api/admin/nodes/:id` `{ "enabled": false, "lease_ttl": 3600 }`。Lite 节点可用同一接口更新 `scope`。
 - **轮换 Token**：`POST /api/admin/nodes/:id/rotate` → 生成新 `node_token`、`bootstrap_env` 与 `install_command`，旧 Token 立即失效。**后台密码不轮换**：KV 明文存有的 `admin_password` 原样复用（运营者可能已另行保存），仅「未存过密码的历史版本节点」在此刻补生成一次并持久化，保证后续查看稳定；Lite 节点响应不含该字段。
 - **重新获取安装命令**：`GET /api/admin/nodes/:id/install-command` → 返回与签发/轮换同构的部署材料（`node`（已脱敏，Full 节点含 `admin_password`）、`node_token`、`client_key`、`admin_password`、`bootstrap_env`、`install_command`）；因 KV 仅存 `token_sha256`，内部即执行一次轮换，旧 Token 立即失效（响应带 `Cache-Control: no-store`；节点不存在返回 `404 {ok:false, error:"node_not_found"}`）。节点列表页每行的「安装」按钮即此契约：同一会话内复用内存缓存的 Token 免轮换，跨会话（页面刷新后）调用本端点轮换取新。路径匹配为精确三段（`/:id/install-command`），`/:id/rotate/install-command` 等畸形路径不触发轮换。
 - **删除节点**：`DELETE /api/admin/nodes/:id` → 物理移除 KV 中的节点记录。
@@ -126,7 +126,11 @@
 
 Full 与 Lite 使用节点 Bearer Token，在北京时间零点后上报前一个自然日的用量摘要。日报独立于配置租约和转发请求。Full 启动后能从本机保留的用量账本补报前一天。Lite 的计数只保存在内存，进程重启会丢失未上报数据。失败在当天内退避重试。
 
-请求是 JSON，提交 `date`（YYYY-MM-DD）、`version`、总请求 / 成败 / Token 计数、`model_stats`（对外模型名 → 计数）、`providers`（供应商 ID → `{successes,failed,rate_limited}`）和 `keys`（`{provider,label,successes,failed,rate_limited}`）。总量与模型按客户端请求结果计数，供应商与 Key 的失败按可归属的尝试计数，429 是失败的子集。Full 只为 Hub 同步的供应商和 Key 提交归属信息。日报不含 Key 值、请求内容、响应内容、请求头或本地 Key 标签。Hub 按令牌定位节点，并将供应商和 Key 归属限制在节点授权范围及 Hub 当前配置。
+供应商及模型范围仅用于 Lite 拉配置。Full 凭有效节点 Token 按需拉取 Hub 共享供应商、Key 和路由模板。本地项不进入共享配置，模板候选仍须通过启用状态和 Key 绑定检查。
+
+请求是 JSON，提交 `date`（YYYY-MM-DD）、`version`、总请求 / 成败 / Token 计数、`model_stats`（对外模型名 → 计数）、`providers`（供应商 ID → `{successes,failed,rate_limited}`）和 `keys`（`{provider,label,successes,failed,rate_limited}`）。总量与模型按客户端请求结果计数，供应商与 Key 的失败按可归属的尝试计数，429 是失败的子集。Full 只为 Hub 同步的供应商和 Key 提交归属信息。日报不含 Key 值、请求内容、响应内容、请求头或本地 Key 标签。Hub 按令牌定位节点，并将供应商和 Key 归属限制在Lite 节点授权范围及 Hub 当前配置。
+
+Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优先）或 Full 管理控制台认证后访问的地址得出。只接受 HTTP(S) 的站点地址或 `/v1` 基础地址，统一记为 `/v1`，禁止用户信息、查询参数和片段。Hub 在节点详情显示最近上报的地址，旧日报省略该字段可继续使用。
 
 `last_config_at` 记录最近的配置访问，`usage.updated_at` 记录收到日报的时间。`last_seen` 保留为旧节点的联系时间，不能作为实时在线状态。Hub 独立存储各节点最近一天的快照，同一节点同一日期的重试不会累加次数。节点详情和 Hub 概览使用 `usage.date` 标记统计日期。供应商和 Key 的最近成功使用日期分别由 `provider_use` 和 `key_use` 提供。读取节点时带 `?usage=1` 才加载日报记录。响应成功为 204，吊销或无效 Token 返回 401。旧节点的心跳和配置同步附带用量仍可被 Hub 接收。
 
@@ -491,7 +495,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 ### 6.10 Hub 目录元信息与更新
 - **`GET /api/admin/model-catalog`**（仅管理员）→ `{ok, present, fetched_at, model_count, bytes}`；无目录 `present:false, fetched_at:'', model_count:0, bytes:0`。
-- **`POST /api/admin/model-catalog/update`**（仅管理员，无请求体）→ 拉 `https://models.dev/api.json`（20s 超时），边缘侧瘦身、校验后写 KV。成功 `{ok:true, fetched_at, model_count, bytes}`；失败 `502 models.dev_unreachable|models.dev_invalid`、`500 catalog_invalid`。**所有失败路径都不触碰 KV**，旧目录保持原样。
+- **`POST /api/admin/model-catalog/update`**（仅管理员，无请求体）→ 拉 models.dev 官方 API，网络失败时回退到 OpenCode 的同源目录，边缘侧瘦身、校验后写 KV。成功 `{ok:true, fetched_at, model_count, bytes}`；失败 `502 models.dev_unreachable|models.dev_invalid`、`500 catalog_invalid`。**所有失败路径都不触碰 KV**，旧目录保持原样。
 - **`GET /api/admin/model-catalog/data`**（管理员凭据 **或** 有效启用的 Full 节点 Token；lite → 403）→ body 为目录原文（`content-type: application/json`、`cache-control: no-store`），无目录 404 `catalog_not_found`。
 - **`GET /api/config`** 额外返回 `model_catalog_meta: {present, fetched_at, model_count}`（只有 meta）；该字段是只读投影，`sanitizeStoredConfig` 在任何保存路径把它删掉，控制台回存不会落进 KV。
 
@@ -606,10 +610,10 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
   }
 }
 ```
-- `providers` 只收录 vault 供应商（`origin="local"` 物理阻断），`keys` 为启用且有 Key 材料（与运行时投影同口径）的**标签**数组；节点 Token 额外受 `scope.providers` 过滤。
+- `providers` 只收录 vault 供应商（`origin="local"` 物理阻断），`keys` 为启用且有 Key 材料（与运行时投影同口径）的**标签**数组。
 - `preset_id` / `preset_version` 与 `rule_hash` 同为中枢托管元数据：`preset_version` 是预设库里该预设的 `version`（未绑定为空串），节点拉取时记录到 `ProviderConfig.preset_version`，供 `GET /api/admin/providers/preset-status` 判断是否落后于中枢（见 §7.3.6）。
 - `rule_hash` 由中枢按解析后的 `adapter_rules` 内容实时计算（与 `/api/vault/fetch` 下发的同一哈希）：节点存储拉取时的哈希，清单哈希与之不一致即规则漂移，控制台出现「中枢规则已更新」提示。
-- `agent_models` 为按需路由模板，按节点 Token 的供应商和模型范围过滤。候选只有在供应商、候选和绑定的 Key 均启用且凭据有效时才进入模板。没有有效候选的路由不下发。供应商清单包含 `enabled`，原有供应商拉取行为照常。
+- `agent_models` 为可供 Full 按需拉取的共享路由模板。候选只有在供应商、候选和绑定的 Key 均启用且凭据有效时才进入模板。没有有效候选的路由不下发。供应商清单包含 `enabled`，原有供应商拉取行为照常。
 - 候选携带 Key 标签（`key_label`）与单候选并发上限 `max_concurrency`（与运行时投影、节点 `RouteCandidate` 字段名一致），绝不携带明文 Key 材料。
 - 未单独指定策略的模板携带 Hub 的有效默认策略，导入后保留该策略。
 - full 节点支持 `POST`（`hub_url`/`node_token` 走请求体，token 不进 URL 日志）；`GET` + 查询串为兼容形态。
@@ -626,7 +630,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ```
 该冲突在导入时于配置锁内复核（合并前快照与落地之间同 ID 被并发改为本地供应商也会失败，不会把 vault Key 静默并入本地供应商）。
 - **替换语义**：整体拉取（不带 `key_label`/`keys`）时，full 节点对已存在的 vault 供应商**整体替换中枢托管字段**（`name`/`base_url`/`anthropic_base_url`/`adapter_rules`/`preset_id`/`preset_version`/`api_type`/`hide_client_name`/`rule_hash`）与 vault Key 列表——本地删过的 Key 重新拉取即恢复，中枢删掉的 Key 本地随之消失；本地仍存在的 Key 保留其启用开关。**本地 Key（`origin="local"`）与它们的启用开关原样保留**（约定 C：本地 Key 与中枢 Key 共存于同一供应商，见 §7.3.7）。按 Key 标签补拉则为增量合并，不影响其它 vault Key，也不改动已存 Key 的启用开关。`origin="local"`（及历史空 origin）的供应商与本地 Key 永不被覆盖。
-- **其它错误**：`400 invalid_json` / `400 provider_required` / `400 vault hub url not configured`、`403 provider_out_of_node_scope`（hub、节点越权）、`404 provider_not_found_or_local`（hub）、`502`（中枢不可达，或 200 响应体非 JSON 对象——该形态绝不原样回显给管理端）。
+- **其它错误**：`400 invalid_json` / `400 provider_required` / `400 vault hub url not configured`、`403`（Lite Token 不可访问 Vault）、`404 provider_not_found_or_local`（hub）、`502`（中枢不可达，或 200 响应体非 JSON 对象——该形态绝不原样回显给管理端）。
 
 #### 7.3.1.3 Full 导入路由 `POST /api/admin/routes/import`
 

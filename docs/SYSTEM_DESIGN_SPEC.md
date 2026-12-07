@@ -117,9 +117,9 @@ flowchart TB
 - **核心保留与升级**：
   1. **Vault K 维护**：保留供应商、API Key（区分 `origin: "vault"` 可下发与 `origin: "local"` 仅中枢自留）、`agent_models` 绑定、预设库 `lib/presets/*` 与 `api/config` 乐观锁（`_version` CAS）读写。
   2. **VM 节点签发与注销管理（新增 `/api/admin/nodes`）**：
-     - **签发（Issue）**：管理员在 EdgeOne 控制台点击「新建节点」，指定节点名称、角色（`lite` / `full`）、租约时长（`lease_ttl`，默认 `86400` 秒即 24h，可设 `3600` 秒即 1h）、宽限期（`grace_ttl`，默认 `3600` 秒）以及 **权限范围（`scope`）**：
+     - **签发（Issue）**：管理员在 EdgeOne 控制台点击「新建节点」，指定节点名称、角色（`lite` / `full`）、租约时长（`lease_ttl`，默认 `86400` 秒即 24h，可设 `3600` 秒即 1h）、宽限期（`grace_ttl`，默认 `3600` 秒）。Lite 可另设**权限范围（`scope`）**：
        - `scope.models`：允许该节点服务的模型白名单（如 `["*"]` 或 `["claude-sonnet-4-20250514", "deepseek-chat"]`）；
-       - `scope.providers`：允许该节点使用的供应商与指定 Key 标签白名单（实现不同 NAT 节点分配不同 Key 池，防单台不可信小鸡拿到全量家底）。
+       - `scope.providers`：允许该节点使用的供应商白名单（实现不同 NAT 节点分配不同 Key 池，防单台不可信小鸡拿到全量家底）。
      - 中枢生成高熵令牌 `NODE_TOKEN`（格式：`stk_node_<48位hex随机数>`，24 字节真随机），**明文仅在签发弹窗显示一次**；KV 中仅存储 `token_sha256`（`sha256(NODE_TOKEN)`）。
      - **注销/吊销（Revoke）与删除**：管理员随时一键切换 `enabled: false`（吊销）或彻底删除节点记录，并支持一键轮换（Rotate）节点 Token。
   3. **被动配置投影接口（新增 `POST /api/node/config`）**：

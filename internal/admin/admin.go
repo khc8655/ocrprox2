@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/khc8655/llmproxy2/internal/auth"
@@ -57,15 +58,17 @@ type Server struct {
 	// httpClientInjected is true when SetHTTPClient injected a caller-owned
 	// client (tests). Probe endpoints then use it verbatim; otherwise they get
 	// their own client with their own timeout budget (see probeClient).
-	httpClientInjected bool
-	allowPrivate       bool
-	adminPassword      string
-	buildVersion       string
-	buildSemver        string
-	buildCommit        string
-	updateAPIBase      string
-	defaultVault       *types.VaultClientConfig
-	defaultClientKey   string
+	httpClientInjected  bool
+	allowPrivate        bool
+	adminPassword       string
+	buildVersion        string
+	buildSemver         string
+	buildCommit         string
+	updateAPIBase       string
+	defaultVault        *types.VaultClientConfig
+	defaultClientKey    string
+	configuredAccessURL string
+	observedAccessURL   atomic.Pointer[string]
 	// catalogStore backs the node-local model catalog endpoints. nil on nodes
 	// that never set it (all lite nodes, and tests that do not exercise it).
 	catalogStore *modelcatalog.Store
@@ -379,6 +382,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		s.observeAccessOrigin(r.Header.Get(accessOriginHeader))
 		snap, err := s.localSrc.Current(r.Context(), false)
 		if err != nil || snap == nil || snap.Config == nil {
 			var vaultVal any = map[string]any{}
@@ -2494,21 +2498,14 @@ func maskConfigSecrets(cfg *types.ProxyConfig) *types.ProxyConfig {
 	return &copyCfg
 }
 
-// maskSecret renders a short, readable hint instead of a dot run: keys synced from
-// the hub vault cannot be read back or edited on the node, so "sk-...7Yjl" is enough
-// to identify which credential is in use without exposing it.
+// maskSecret keeps the same identifying prefix and suffix as the console.
 func maskSecret(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
+	chars := []rune(strings.TrimSpace(s))
+	if len(chars) == 0 {
 		return ""
 	}
-	if len(s) <= 8 {
-		return "***"
+	if len(chars) <= 8 {
+		return "****"
 	}
-	head := strings.TrimRight(s[:3], "-_")
-	if head == "" {
-		head = s[:1]
-	}
-	tail := s[len(s)-4:]
-	return head + "-..." + tail
+	return string(chars[:3]) + "****" + string(chars[len(chars)-4:])
 }

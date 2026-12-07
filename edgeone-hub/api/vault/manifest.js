@@ -34,15 +34,9 @@ export async function handleVaultManifestRequest(request, env, kv) {
       });
     } catch (_) {}
   }
-  const scopeProvs = !auth.isAdmin ? (auth.node?.scope?.providers || ['*']) : ['*'];
-  const allowAllProvs = auth.isAdmin || scopeProvs.includes('*');
-  const scopeModels = !auth.isAdmin ? (auth.node?.scope?.models || ['*']) : ['*'];
-  const allowAllModels = auth.isAdmin || scopeModels.includes('*');
-
   const manifest = {};
   for (const [pId, pData] of Object.entries(config.providers || {})) {
     if (!pData || pData.origin === 'local' || pData.is_local) continue;
-    if (!allowAllProvs && !scopeProvs.includes(pId)) continue;
 
     // Mirror the routing projection in lib/projection.js: enabled, non-local keys with
     // actual key material are exportable. A key without material would be listed here
@@ -83,14 +77,13 @@ export async function handleVaultManifestRequest(request, env, kv) {
   }
 
   // Route templates (agent_models) mirror the routing projection in lib/projection.js:
-  // enabled routes only, filtered by the caller's model scope, and every candidate must
+  // enabled routes only, and every candidate must
   // reference a provider that survived into this manifest's providers section — dead
   // candidates are culled and a route with none left is dropped. Metadata only:
   // candidates carry key labels, never plaintext key material.
   const agentModels = {};
   for (const [mName, mRoute] of Object.entries(config.agent_models || {})) {
     if (!mRoute || !mRoute.enabled) continue;
-    if (!allowAllModels && !scopeModels.includes(mName)) continue;
 
     const candidates = (mRoute.candidates || [])
       .filter((c) => {

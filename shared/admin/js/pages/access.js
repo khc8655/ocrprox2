@@ -64,7 +64,7 @@
     $('accessClaude').title = $('accessClaude').textContent = values.claude;
     const key = values.key;
     $('accessKey').textContent = key
-      ? (key.length > 12 ? `${key.slice(0, 6)}••••••••${key.slice(-4)}` : '••••••••')
+      ? maskKeyForDisplay(key)
       : '未配置，可在设置中生成';
     const copyLabels = { openai: 'OpenAI 兼容地址', claude: 'Anthropic 地址', key: 'API Key' };
     $('gwCopyChips').querySelectorAll('[data-copy]').forEach((btn) => {

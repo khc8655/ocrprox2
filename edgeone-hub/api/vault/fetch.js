@@ -26,16 +26,6 @@ export async function handleVaultFetchRequest(request, env, kv) {
     );
   }
 
-  if (!auth.isAdmin) {
-    const scopeProvs = auth.node?.scope?.providers || ['*'];
-    if (!scopeProvs.includes('*') && !scopeProvs.includes(provider)) {
-      return new Response(
-        JSON.stringify({ ok: false, error: 'provider_out_of_node_scope' }),
-        { status: 403, headers: { 'content-type': 'application/json' } }
-      );
-    }
-  }
-
   const config = await loadConfig(kv);
 
   if (!auth.isAdmin && auth.node) {

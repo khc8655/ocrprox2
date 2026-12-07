@@ -2,8 +2,10 @@ import { checkAdminAuth, resolveKvBinding, resolveEnv } from '../../lib/config.j
 import { loadCatalog, lookup, lookupByModelID, meta, readCatalogText, saveCatalog, slimModelsDev } from '../../lib/model-catalog.js';
 import { OVERRIDES, PROVIDER_MAP } from '../../lib/generated-model-map.js';
 import { authenticateVaultCaller } from '../../lib/vaultauth.js';
-const MODELS_DEV_URL = 'https://models.dev/api.json';
-const FETCH_TIMEOUT_MS = 20000;
+const MODELS_DEV_SOURCES = [
+{ url: 'https://models.dev/api.json', timeout: 12000 },
+{ url: 'https://models.opencode.ai/api.json', timeout: 8000 },
+];
 function jsonResponse(payload, status, extraHeaders = {}) {
 return new Response(JSON.stringify(payload), {
 status,
@@ -54,14 +56,25 @@ return jsonResponse({ ok: true, ...(fallback.found ? fallback : exact) }, 200);
 if (method === 'POST' && action === 'update') {
 const fetchFn = typeof fetchImpl === 'function' ? fetchImpl : globalThis.fetch;
 let fetched;
+const failures = [];
+for (const { url, timeout } of MODELS_DEV_SOURCES) {
 try {
-const res = await fetchFn(MODELS_DEV_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-if (!res || !res.ok) {
-return jsonResponse({ ok: false, error: 'models.dev_unreachable', detail: `http_${res ? res.status : 'none'}` }, 502);
+const res = await fetchFn(url, {
+headers: { accept: 'application/json', 'accept-encoding': 'gzip' },
+signal: AbortSignal.timeout?.(timeout),
+});
+if (!res?.ok) {
+failures.push(`http_${res?.status || 'none'}`);
+continue;
 }
 fetched = await res.text();
+break;
 } catch (err) {
-return jsonResponse({ ok: false, error: 'models.dev_unreachable', detail: detailOf(err) }, 502);
+failures.push(err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'timeout' : 'network_error');
+}
+}
+if (fetched === undefined) {
+return jsonResponse({ ok: false, error: 'models.dev_unreachable', detail: failures.join(' / ') }, 502);
 }
 let raw;
 try {

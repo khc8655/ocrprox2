@@ -50,7 +50,7 @@ export async function handleNodeConfigRequest(request, env, kv) {
   // 4. Compute ETag
   const etag = computeEtag({
     v: config._version || 1,
-    scope: node.scope,
+    scope: node.role === 'full' ? undefined : node.scope,
     payload,
   });
 

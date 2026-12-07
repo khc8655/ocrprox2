@@ -577,7 +577,7 @@ func TestAdminServer_VaultKeysMasked(t *testing.T) {
 	if strings.Contains(body, "sk-vault-secret-9999") {
 		t.Errorf("vault key leaked as plaintext: %s", body)
 	}
-	if !strings.Contains(body, "-...") {
+	if !strings.Contains(body, "sk-****9999") {
 		t.Errorf("expected a short mask hint for the vault key, got %s", body)
 	}
 	if !strings.Contains(body, "sk-local-secret-8888") {

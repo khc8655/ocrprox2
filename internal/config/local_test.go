@@ -191,7 +191,7 @@ func TestLocalSource_SaveLoad_KernelGuard_CAS(t *testing.T) {
 					{
 						ID:      "k1",
 						Label:   "hk-01",
-						Key:     "sk-●●●●●●●●●●", // Masked!
+						Key:     "sk-****5678", // Masked!
 						Enabled: true,
 					},
 				},
