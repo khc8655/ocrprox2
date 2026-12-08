@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, '../..');
@@ -285,6 +286,51 @@ describe('T1 Static Contracts & Schema Gate Suite', () => {
         assert.strictEqual(catalogEntry.base_url, preset.base_url, `base_url mismatch for preset ${preset.id}`);
       }
     });
+  });
+
+  test('dialog backdrop dismisses only when the press starts and ends on the backdrop', () => {
+    const source = readFileSync(join(projectRoot, 'shared/admin/js/core.js'), 'utf8');
+    const listeners = new Map();
+    const backdrop = {
+      id: 'modelEditDialog',
+      addEventListener(type, handler) { listeners.set(type, handler); },
+    };
+    const document = {
+      getElementById: () => null,
+      querySelectorAll: () => [backdrop],
+      addEventListener: () => {},
+    };
+    const initialize = runInNewContext(`${source}
+      (onClose) => {
+        registerDialog('modelEditDialog', onClose);
+        setupDialogs();
+      }
+    `, { document, window: {} });
+    let closes = 0;
+    initialize(() => { closes++; });
+    const text = {};
+    const dispatch = (type, target, button = 0) => listeners.get(type)?.({ target, button });
+
+    // A drag across the panel boundary can retarget click to the shared ancestor.
+    dispatch('pointerdown', text);
+    dispatch('pointerup', backdrop);
+    dispatch('click', backdrop);
+    assert.equal(closes, 0, 'dragging selected text to the backdrop keeps the editor open');
+
+    dispatch('pointerdown', backdrop);
+    dispatch('pointerup', text);
+    dispatch('click', backdrop);
+    assert.equal(closes, 0, 'a drag ending inside the editor keeps it open');
+
+    dispatch('pointerdown', backdrop);
+    dispatch('pointercancel', backdrop);
+    dispatch('click', backdrop);
+    assert.equal(closes, 0, 'a canceled press cannot dismiss');
+
+    dispatch('pointerdown', backdrop);
+    dispatch('pointerup', backdrop);
+    dispatch('click', backdrop);
+    assert.equal(closes, 1, 'a deliberate backdrop click still dismisses');
   });
 
   describe('T1.ui_layout_and_zero_inline_style', () => {

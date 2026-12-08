@@ -1216,6 +1216,23 @@
     setIcon('traceSearchIcon', 'search');
   }
 
+  function wireDialogBackdrop(dialog, onDismiss) {
+    let backdropPress = false;
+    // 拖选正文后在遮罩松手时，浏览器可能把 click 派发给两者共同的祖先。
+    dialog.addEventListener('pointerdown', (event) => {
+      backdropPress = event.button === 0 && event.target === dialog;
+    }, true);
+    dialog.addEventListener('pointerup', (event) => {
+      backdropPress = backdropPress && event.target === dialog;
+    }, true);
+    dialog.addEventListener('pointercancel', () => { backdropPress = false; }, true);
+    dialog.addEventListener('click', (event) => {
+      const dismiss = backdropPress && event.target === dialog;
+      backdropPress = false;
+      if (dismiss) onDismiss();
+    });
+  }
+
   // --- 弹框基础设施：确认框接线 + 遮罩点击 + 菜单外部点击 ---
   function setupDialogs() {
     const confirmDlg = $('confirmDialog');
@@ -1224,17 +1241,13 @@
       clk($('btnConfirmDialogCancel'), () => settleConfirmDialog(false));
       clk($('btnConfirmDialogClose'), () => settleConfirmDialog(false));
       // 遮罩点击 = 取消（与 Esc 一致）。
-      confirmDlg.addEventListener('click', (ev) => {
-        if (ev.target === confirmDlg) settleConfirmDialog(false);
-      });
+      wireDialogBackdrop(confirmDlg, () => settleConfirmDialog(false));
     }
     // 业务弹框的遮罩点击关闭：统一走 closeDialogById，让注册过的关闭动作
     // （恢复焦点、取消批量拉取等）照常执行。
     document.querySelectorAll('.dialog').forEach((dlg) => {
       if (dlg.id === 'confirmDialog') return;
-      dlg.addEventListener('click', (ev) => {
-        if (ev.target === dlg) closeDialogById(dlg.id);
-      });
+      wireDialogBackdrop(dlg, () => closeDialogById(dlg.id));
     });
     // 点菜单外部关闭「⋯」浮层与胶囊下拉浮层。
     document.addEventListener('click', (ev) => {
