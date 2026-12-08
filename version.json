@@ -1,11 +1,11 @@
 {
-  "version": "v20261208-04",
-  "semver": "3.6.16",
+  "version": "v20261208-05",
+  "semver": "3.6.17",
   "release_date": "2026-12-08",
   "commit": "release",
-  "title": "LLMProxy2 3.6.16 — Hub 独立部署与节点分层发版",
+  "title": "LLMProxy2 3.6.17 — 弹框拖选修复与中枢供应商搜索",
   "changelog": [
-    "Hub 独立部署，节点候选版本按完整差异选择检查。",
-    "发布阶段复用已验证的 Linux amd64 与 arm64 产物。"
+    "修复 Hub 和 Full 弹框内拖选文字到遮罩上松手时误关闭的问题。",
+    "Full 从中枢添加供应商时支持按名称、ID 或预设筛选。"
   ]
 }
