@@ -117,7 +117,7 @@ flowchart TB
 - **核心保留与升级**：
   1. **Vault K 维护**：保留供应商、API Key（区分 `origin: "vault"` 可下发与 `origin: "local"` 仅中枢自留）、`agent_models` 绑定、预设库 `lib/presets/*` 与 `api/config` 乐观锁（`_version` CAS）读写。
   2. **VM 节点签发与注销管理（新增 `/api/admin/nodes`）**：
-     - **签发（Issue）**：管理员在 EdgeOne 控制台点击「新建节点」，指定节点名称、角色（`lite` / `full`）、租约时长（`lease_ttl`，默认 `86400` 秒即 24h，可设 `3600` 秒即 1h）、宽限期（`grace_ttl`，默认 `3600` 秒）。Lite 可另设**权限范围（`scope`）**：
+     - **签发（Issue）**：管理员在 EdgeOne 控制台点击「添加节点」，指定节点名称和角色（`lite` / `full`）。租约（`lease_ttl`，默认 24 小时）、宽限（`grace_ttl`，默认 1 小时）及**权限范围（`scope`）**仅对 Lite 生效：
        - `scope.models`：允许该节点服务的模型白名单（如 `["*"]` 或 `["claude-sonnet-4-20250514", "deepseek-chat"]`）；
        - `scope.providers`：允许该节点使用的供应商白名单（实现不同 NAT 节点分配不同 Key 池，防单台不可信小鸡拿到全量家底）。
      - 中枢生成高熵令牌 `NODE_TOKEN`（格式：`stk_node_<48位hex随机数>`，24 字节真随机），**明文仅在签发弹窗显示一次**；KV 中仅存储 `token_sha256`（`sha256(NODE_TOKEN)`）。

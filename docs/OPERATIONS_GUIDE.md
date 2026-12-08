@@ -16,7 +16,7 @@
 1. 登录 EdgeOne 管理控制台 `https://<your-hub-domain>/admin`；
 2. 在 **「供应商与密钥 (Vault Hub)」** 页维护上游供应商与 API Key（需要下发给节点的 Key 保持默认共享状态，仅中枢自用的标记为 `本地私有 Key`）；
 3. 进入 **「中转节点 (Relay Nodes)」** 页：
-   - **签发节点**：点击「新建节点」，选择角色 `lite`（NAT 小鸡）或 `full`，勾选允许该节点使用的供应商与模型 Scope，设置 `lease_ttl`（默认 `86400` 秒 = 24h），复制一次性生成的 `stk_node_...` Token 与启动命令；
+   - **签发节点**：点击「添加节点」，选择 Lite 或 Full。Lite 可配置供应商范围、模型范围、租约和宽限，见[签发规则](SYSTEM_DESIGN_SPEC.md#31-edgeone-瘦身清单存留与移除)。复制生成的节点 Token 与启动命令；
    - **紧急注销/吊销**：若某台借用的 NAT VM 不再使用或疑似环境不安全，点击该节点右侧「注销/禁用」，状态立即变为 `disabled`。
 
 ---

@@ -599,13 +599,19 @@
     return hubV && v >= hubV ? `v${v}（最新）` : `v${v}（中枢 v${hubV}）`;
   }
 
+  function readNodeLeaseFields() {
+    return {
+      lease_ttl: nodeHoursToSeconds($('nodeEditLease')?.value, 24),
+      grace_ttl: nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true),
+    };
+  }
+
   function nodeDialogSnapshot() {
     return JSON.stringify({
       name: $('nodeEditName')?.value.trim(),
       role: nodeScopeDraft.role,
-      lease: nodeHoursToSeconds($('nodeEditLease')?.value, 24),
-      grace: nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true),
       ...(nodeScopeDraft.role === 'lite' && {
+        ...readNodeLeaseFields(),
         providers: collectNodeScope('providers').sort(),
         models: collectNodeScope('models').sort(),
       }),
@@ -654,8 +660,8 @@
         ['lite', 'Lite · 纯内存代理'],
         ['full', 'Full · 带控制台'],
       ].map(([v, lbl]) => `<button class="segp-btn${role === v ? ' on' : ''}" data-node-role="${v}" type="button">${lbl}</button>`).join('')}</div>`,
-      `<label>租约${fieldHint('节点配置在租约到期前无需重新拉取；单位小时（24 小时 = 86400 秒）', '租约')}</label><div id="nodeEditLeaseSlot"></div>`,
-      `<label>宽限${fieldHint('中枢暂不可达时，节点凭缓存配置继续服务的最大时长；选「无」表示租约到期即停服', '宽限')}</label><div id="nodeEditGraceSlot"></div>`,
+      `<label data-lite-scope>租约${fieldHint('节点配置在租约到期前无需重新拉取；单位小时（24 小时 = 86400 秒）', '租约')}</label><div data-lite-scope id="nodeEditLeaseSlot"></div>`,
+      `<label data-lite-scope>宽限${fieldHint('中枢暂不可达时，节点凭缓存配置继续服务的最大时长；选「无」表示租约到期即停服', '宽限')}</label><div data-lite-scope id="nodeEditGraceSlot"></div>`,
       `<label data-lite-scope>供应商范围</label><div class="fields node-scope" data-lite-scope id="nodeEditProvChips"></div>`,
       `<label data-lite-scope>模型范围</label><div class="fields node-scope" data-lite-scope id="nodeEditModelChips"></div>`,
     ];
@@ -889,9 +895,10 @@
     }
     if (nameEl) nameEl.removeAttribute('aria-invalid');
 
-    let scope;
-    if (nodeScopeDraft.role === 'lite') {
-      scope = { providers: collectNodeScope('providers'), models: collectNodeScope('models') };
+    const role = nodeScopeDraft.role;
+    const payload = { name, role };
+    if (role === 'lite') {
+      const scope = { providers: collectNodeScope('providers'), models: collectNodeScope('models') };
       const node = currentNodeFromDialog();
       if (!isCreate && node?.role === 'lite') {
         const options = templateScopeOptions();
@@ -902,13 +909,12 @@
         }
       }
       if (!scope.providers.length || !scope.models.length) return toast('请为供应商和模型各选至少一项，或选择「全部」', 'warn');
+      Object.assign(payload, readNodeLeaseFields(), { scope });
     }
-    const leaseTtl = nodeHoursToSeconds($('nodeEditLease')?.value, 24);
-    const graceTtl = nodeHoursToSeconds($('nodeEditGrace')?.value, 1, true);
 
     if (isCreate) {
       try {
-        const res = await window.HOST.issueNode({ name, role: nodeScopeDraft.role, lease_ttl: leaseTtl, grace_ttl: graceTtl, scope });
+        const res = await window.HOST.issueNode(payload);
         if (!res || !res.ok) return toast((res && res.error) || '添加失败', 'err');
         toast('节点已添加，请在安装命令弹框里完成部署', 'ok');
         nodeCreateDraft.name = '';
@@ -930,7 +936,6 @@
     }
 
     const previousRole = currentNodeFromDialog()?.role;
-    const role = nodeScopeDraft.role;
     if (previousRole && previousRole !== role) {
       const full = role === 'full';
       const ok = await confirmDialog({
@@ -945,7 +950,7 @@
     }
     const id = nodeDialogState.nodeId;
     try {
-      const res = await window.HOST.patchNode(id, { name, role: nodeScopeDraft.role, lease_ttl: leaseTtl, grace_ttl: graceTtl, scope });
+      const res = await window.HOST.patchNode(id, payload);
       if (res && res.ok) {
         toast('节点配置更新成功', 'ok');
         closeNodeEditDialog();
