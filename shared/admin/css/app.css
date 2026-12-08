@@ -309,7 +309,7 @@ html { scrollbar-gutter: stable; }
   background: transparent;
   color: var(--fg-2);
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 400;
   height: 26px;
   padding: 0 14px;
@@ -320,10 +320,6 @@ html { scrollbar-gutter: stable; }
   align-items: center;
   gap: 5px;
   transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-.nav-wrap .seg-btn {
-  font-size: var(--fs-note);
 }
 
 .seg-btn:hover {
@@ -2293,6 +2289,10 @@ button.row {
 
   .nav-wrap::-webkit-scrollbar {
     display: none;
+  }
+
+  .seg-btn {
+    padding-inline: var(--gap-2);
   }
 
   .main-wrap {
