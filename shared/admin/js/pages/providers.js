@@ -1391,6 +1391,8 @@
     state.config = cfg;
     $('configVersionDisplay').textContent = `配置 v${cfg._version || 1}`;
     renderConfigTab(options);
+    // The user can reach Access before the initial config request completes.
+    if (state.activeTab === 'access') renderAccessView();
     if (!isHubMode() && state.activeTab === 'activity') refreshOverviewProviderNames();
   }
 
@@ -1425,19 +1427,51 @@
   let configLoadID = 0;
   let configRevision;
 
-  async function loadData(prefetchedConfig) {
+  // A successful empty response is data; a failure (including a JSON error
+  // envelope) is not. Only snapshots from the current login may be reused.
+  function setHubLoad(key, status) {
+    const revision = window.HOST.sessionRevision;
+    const old = state[key];
+    state[key] = { revision, status, hasData: status === 'ready' || Boolean(old?.revision === revision && old.hasData) };
+  }
+
+  let hubConfigRequest;
+  function hubOverviewConfig(revision) {
+    if (hubConfigRequest?.revision === revision) return hubConfigRequest.promise;
+    const request = { revision };
+    hubConfigRequest = request;
+    request.promise = window.HOST.getConfig().finally(() => {
+      if (hubConfigRequest === request) hubConfigRequest = null;
+    });
+    return request.promise;
+  }
+
+  function refreshHubOverview() {
+    return loadData(undefined, { forceNodes: true });
+  }
+
+  async function loadData(prefetchedConfig, { forceNodes = false } = {}) {
     if (!window.HOST.getToken()) return;
     const revision = window.HOST.sessionRevision;
     const loadID = ++configLoadID;
-    const configTask = prefetchedConfig ? Promise.resolve(prefetchedConfig) : window.HOST.getConfig();
     const tab = state.activeTab;
     const overview = tab === 'activity';
-    const otherTask = isHubMode()
-      ? (['activity', 'nodes', 'providers'].includes(tab) ? loadNodesData({ renderOverview: !overview }) : null)
+    const hub = isHubMode();
+    if (hub) {
+      setHubLoad('hubConfigLoad', 'loading');
+      if (overview) renderStatsView();
+    }
+    const configTask = prefetchedConfig || (hub && overview ? hubOverviewConfig(revision) : window.HOST.getConfig());
+    const otherTask = hub
+      ? (['activity', 'nodes', 'providers'].includes(tab) ? loadNodesData({ force: forceNodes }) : null)
       : overview ? loadActivityData() : null;
     try {
       const cfg = await configTask;
       if (loadID !== configLoadID || revision !== window.HOST.sessionRevision) return;
+      if (hub) {
+        if (cfg?.ok === false || !Number.isSafeInteger(cfg?._version) || cfg._version < 1) throw new Error('配置读取失败');
+        setHubLoad('hubConfigLoad', 'ready');
+      }
       if (cfg?._version !== undefined && (configRevision !== revision || Number(cfg._version) >= Number(state.config?._version || 0))) {
         configRevision = revision;
         displayConfig(cfg);
@@ -1455,10 +1489,14 @@
         }).catch(() => {});
       }
     } catch (e) {
-      if (revision === window.HOST.sessionRevision) toast(`数据加载失败: ${e.message}`, 'err');
+      if (loadID !== configLoadID || revision !== window.HOST.sessionRevision) return;
+      if (hub) {
+        setHubLoad('hubConfigLoad', 'error');
+        if (state.activeTab !== 'activity') toast('配置加载失败，可在概览重试', 'err');
+      } else toast(`数据加载失败: ${e.message}`, 'err');
     }
+    if (hub && state.activeTab === 'activity') renderStatsView();
     await otherTask;
-    if (loadID === configLoadID && revision === window.HOST.sessionRevision && isHubMode() && overview && state.activeTab === 'activity') renderStatsView();
   }
 
   function loadProviderMetadata() {
@@ -1478,33 +1516,58 @@
   let cachedNodesUsage;
   let nodesRequest;
 
-  function loadNodesData({ usage = true, force = false, renderOverview = true } = {}) {
+  window.addEventListener('llmproxy:session-change', () => {
+    if (!isHubMode()) return;
+    state.nodes = [];
+    state.config = null;
+    cachedNodesUsage = nodesRequest = hubConfigRequest = null;
+    if (state.activeTab === 'activity') renderStatsView();
+  });
+
+  function paintHubNodeLoad() {
+    if (state.activeTab === 'nodes' && !nodeDialogState.open) renderNodesList();
+    if (state.activeTab === 'activity') renderStatsView();
+  }
+
+  function loadNodesData({ usage = true, force = false, afterMutation = false } = {}) {
     const revision = window.HOST.sessionRevision;
     if (!window.HOST.getToken()) return;
-    if (!force && nodesRequest?.revision === revision && (nodesRequest.usage || !usage)) return nodesRequest.promise;
-    if (!force && usage && cachedNodesUsage?.revision === revision && Date.now() < cachedNodesUsage.until) return;
-    if (force) cachedNodesUsage = null;
+    if (!afterMutation && nodesRequest?.revision === revision && (nodesRequest.usage || !usage)) return nodesRequest.promise;
+    if (!force && usage && cachedNodesUsage?.revision === revision && Date.now() < cachedNodesUsage.until &&
+        state.hubNodesLoad?.status === 'ready' && state.hubReportsLoad?.status === 'ready') return;
     const request = { revision, usage };
     nodesRequest = request;
+    setHubLoad('hubNodesLoad', 'loading');
+    if (usage) setHubLoad('hubReportsLoad', 'loading');
+    // Don't rebuild a populated list while its background refresh is pending.
+    if (!state.hubNodesLoad.hasData || state.activeTab === 'activity') paintHubNodeLoad();
     request.promise = (async () => {
       try {
         const res = await window.HOST.getNodes(usage);
-        if (request !== nodesRequest || revision !== window.HOST.sessionRevision || !res?.ok) return;
+        if (request !== nodesRequest || revision !== window.HOST.sessionRevision) return;
+        if (!res?.ok || !Array.isArray(res.nodes)) throw new Error('节点读取失败');
         const previous = new Map(state.nodes.map((node) => [node.id, node]));
-        state.nodes = (res.nodes || []).map((node) => {
+        state.nodes = res.nodes.map((node) => {
           const prior = previous.get(node.id);
           if (usage || cachedNodesUsage?.revision !== revision || !prior?.usage?.date) return node;
           return { ...node, usage: prior.usage, provider_use: prior.provider_use, key_use: prior.key_use,
             last_binary_version: !node.last_seen || prior.usage.updated_at >= node.last_seen ? prior.last_binary_version : node.last_binary_version };
         });
-        if (usage) cachedNodesUsage = { revision, until: Date.now() + nodesUsageTTL };
-        if (state.activeTab === 'nodes' && !nodeDialogState.open) renderNodesList();
+        setHubLoad('hubNodesLoad', 'ready');
+        if (usage) {
+          setHubLoad('hubReportsLoad', 'ready');
+          cachedNodesUsage = { revision, until: Date.now() + nodesUsageTTL };
+        }
         if (state.activeTab === 'providers') repaintProviderStatuses();
-        if (renderOverview && state.activeTab === 'activity' && state.config) renderStatsView();
-      } catch (e) {
-        if (usage && revision === window.HOST.sessionRevision) toast(`节点加载失败: ${e.message}`, 'err');
+      } catch (_) {
+        if (request !== nodesRequest || revision !== window.HOST.sessionRevision) return;
+        setHubLoad('hubNodesLoad', 'error');
+        if (usage) setHubLoad('hubReportsLoad', 'error');
       } finally {
-        if (nodesRequest === request) nodesRequest = null;
+        if (nodesRequest === request) {
+          nodesRequest = null;
+          if (revision === window.HOST.sessionRevision) paintHubNodeLoad();
+        }
       }
     })();
     return request.promise;
@@ -1656,11 +1719,6 @@
   function buildProviderList(views) {
     const list = ce('div');
     list.className = 'gcard provider-list';
-    const head = ce('div');
-    head.className = 'provider-list-head';
-    head.setAttribute('aria-hidden', 'true');
-    head.innerHTML = `<span>供应商</span><span>接入协议</span><span>${isHubMode() ? '最近成功（节点日报）' : '状态'}</span><span>Key</span>`;
-    list.appendChild(head);
     for (const view of views) {
       const { pId, p, keys, off, status } = view;
       const name = p.name || pId;
@@ -1671,11 +1729,11 @@
         cls: 'provider-row',
         logo: name,
         off,
-        title: lineText(name) + (origin ? ` <span class="provider-origin">${origin}</span>` : '') +
-          (update ? ` <span class="provider-update" title="可更新到 ${eh(presetVersionLabel(update))}">可更新</span>` : ''),
-        extra: lineText(providerProtocols(p).map((protocol) => PROTOCOL_LABELS[protocol]).join(' · ')),
+        title: lineText(name),
+        sub: eh([origin, providerProtocols(p).map(protocol => PROTOCOL_LABELS[protocol]).join(' / '),
+          update ? `可更新到 ${presetVersionLabel(update)}` : ''].filter(Boolean).join(' · ')),
         status,
-        count: `${keys.length}<span class="provider-count-unit"> 把 Key</span>`,
+        count: `${keys.length} 把 Key`,
         onOpen: () => {
           state.activeEditorKey = `p_${pId}`;
           state.creatingProvider = false;

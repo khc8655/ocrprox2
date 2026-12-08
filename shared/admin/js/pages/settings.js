@@ -531,11 +531,15 @@
 
   // 保存浮条上的「保存」：与旧页头「保存全部设置」按钮完全相同的校验与落盘路径
   // （原 #btnSaveSettings 的处理体，按钮本身已由浮条取代）。
+  let settingsSavePending = false;
+
   async function saveSettingsFromBar() {
-    if (!settingsDirtyCount()) return;
-    state.config = state.config || {};
-    state.config.settings = state.config.settings || {};
-    const s = state.config.settings;
+    if (settingsSavePending || !settingsDirtyCount() || !state.config) return;
+    // Never hand a live config object (or a live nested settings map) to a save.
+    const draft = structuredClone(state.config);
+    const s = draft.settings ||= {};
+    const values = settingsSnapshot();
+    const changed = id => values[id] !== settingsBaseline[id];
 
     const parseBoundedInt = (id, label, min, max, fallback) => {
       const raw = ($(id)?.value ?? '').trim();
@@ -562,38 +566,38 @@
     const kbConc = parseBoundedInt('cfgKbConcurrency', '固定通道全局并发上限', 1, 256, 16);
     if (kbConc.error) return toast(kbConc.error, 'err');
 
-    if (window.HOST.capabilities.vaultClient) {
+    if (window.HOST.capabilities.vaultClient && (changed('cfgVaultUrl') || changed('cfgVaultToken'))) {
       const prevUrl = (state.config?.vault?.url || '').trim();
-      const vUrl = ($('cfgVaultUrl')?.value || '').trim();
-      const vToken = (settingsSecrets.cfgVaultToken || '').trim();
+      const vUrl = changed('cfgVaultUrl') ? values.cfgVaultUrl.trim() : prevUrl;
+      const vToken = String(changed('cfgVaultToken') ? values.cfgVaultToken : (draft.vault?.node_token || '')).trim();
       const maskedToken = isMaskedSecretVal(vToken);
       if (maskedToken && vUrl && vUrl !== prevUrl) {
         toast('更换 Vault 中枢地址时，请重新填写对应的 NODE_TOKEN', 'warn');
         return;
       }
       if (vUrl || vToken) {
-        state.config.vault = {
+        draft.vault = {
           url: vUrl,
           node_token: maskedToken ? (vUrl === prevUrl ? vToken : '') : vToken,
         };
       } else if (state.config?.vault) {
-        state.config.vault = { url: '', node_token: '' };
+        draft.vault = { url: '', node_token: '' };
       }
     }
 
-    if ($('gwClientKey')) {
+    if (changed('gwClientKey')) {
       const ck = (settingsSecrets.gwClientKey || '').trim();
       s.client_key = ck;
       s.proxy_api_key = ck;
     }
-    s.agent_routing_strategy = $('cfgRoutingStrategy')?.value || 'sticky_failover';
-    s.agent_first_byte_timeout_sec = fbTimeout.val;
-    s.cooldown_rate_limit_sec = cd429.val;
-    s.cooldown_server_error_sec = cd5xx.val;
-    s.cooldown_network_error_sec = cdNet.val;
-    s.cooldown_auth_error_sec = cdAuth.val;
-    s.ocr_max_inflight = ocrInf.val;
-    s.kb_global_max_concurrency = kbConc.val;
+    if (changed('cfgRoutingStrategy')) s.agent_routing_strategy = $('cfgRoutingStrategy')?.value || 'sticky_failover';
+    if (changed('cfgFirstByteTimeout')) s.agent_first_byte_timeout_sec = fbTimeout.val;
+    if (changed('cfgCooldown429')) s.cooldown_rate_limit_sec = cd429.val;
+    if (changed('cfgCooldown5xx')) s.cooldown_server_error_sec = cd5xx.val;
+    if (changed('cfgCooldownNet')) s.cooldown_network_error_sec = cdNet.val;
+    if (changed('cfgCooldownAuth')) s.cooldown_auth_error_sec = cdAuth.val;
+    if (changed('cfgOcrInflight')) s.ocr_max_inflight = ocrInf.val;
+    if (changed('cfgKbConcurrency')) s.kb_global_max_concurrency = kbConc.val;
 
     delete s.run_mode;
     delete s.mode_schedule_enabled;
@@ -602,14 +606,56 @@
     delete s.mode_schedule_webhook_url;
     delete s.mode_schedule_webhook_secret;
 
-    const saved = await persistConfig('设置保存成功');
-    if (saved) {
-      markSettingsBaseline();
-      settingsSaveBarUpdate();
+    for (const model of Object.values(draft.agent_models || {})) if (model) delete model._keySel;
+    const host = window.HOST;
+    const session = host.sessionRevision;
+    const current = () => session === host.sessionRevision;
+    const isSnapshot = cfg => cfg && cfg.ok !== false && cfg._version != null && cfg.providers && cfg.settings;
+    const section = $('viewSettings');
+    settingsSavePending = true;
+    section.inert = true;
+    try {
+      const res = await host.saveConfig(draft);
+      if (!current()) return;
+      const data = res?.data;
+      if (isSaveConflict(res, data)) {
+        // No automatic POST on conflict. Preserve the form; a deliberate retry
+        // applies only its dirty fields to the latest authoritative snapshot.
+        const fresh = await host.getConfig();
+        if (!current()) return;
+        if (isSnapshot(fresh) && Number(fresh._version) >= Number(state.config?._version)) displayConfig(fresh);
+        toast('配置已被改动，本次没有保存。草稿已保留，请核对后重试。', 'warn');
+        return;
+      }
+      if (res?.status !== 200 || data?.ok === false) {
+        const error = data?.error;
+        toast(scrubUiText(typeof error === 'string' ? error : error?.message || '设置没有保存，请重试'), 'err');
+        return;
+      }
+      let saved = data?.config || data;
+      if (!isSnapshot(saved)) {
+        try { saved = await host.getConfig(); } catch (_) { saved = null; }
+        if (!current()) return;
+        if (!isSnapshot(saved) || Number(saved._version) < Number(data?._version || 0)) {
+          toast('服务器已接收保存，但没有确认最新配置。请刷新核对后再操作。', 'warn');
+          return;
+        }
+      }
+      if (Number(saved._version) < Number(state.config?._version)) saved = state.config;
+      displayConfig(saved, { saved: true });
+      if (state.activeTab !== 'settings') {
+        fillSettingsValues();
+        markSettingsBaseline();
+        settingsSaveBarUpdate();
+      }
+      toast('设置保存成功', 'ok');
+      if (host.capabilities.vaultClient) await loadVaultManifest({ force: true });
+    } catch (e) {
+      if (current()) toast(`设置操作异常：${scrubUiText(e.message)}`, 'err');
+    } finally {
+      section.inert = false;
+      settingsSavePending = false;
     }
-    // Vault URL/token may have just changed: drop the stale manifest snapshot so the
-    // add-provider and template-import flows talk to the newly configured hub.
-    await loadVaultManifest({ force: true });
   }
 
   // 把「待保存的改动」贴到服务端刚回读的配置上。

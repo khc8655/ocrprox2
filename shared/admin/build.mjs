@@ -52,6 +52,12 @@ const appJsPaths = [
 ];
 
 let html = readFileSync(htmlPath, 'utf8');
+// Full embeds one HTML file and Hub serves it from the static CDN. Keep both
+// the favicon and on-page marks self-contained using one SVG source.
+const brandSvg = readFileSync(join(adminDir, 'assets/llmproxy2.svg'), 'utf8').trim();
+const brandDataUrl = 'data:image/svg+xml,' + encodeURIComponent(brandSvg);
+html = html.replace(/(src|href)="assets\/llmproxy2\.svg"/g, (_, attr) => `${attr}="${brandDataUrl}"`);
+
 const css = readFileSync(cssPath, 'utf8');
 const iconsJs = readFileSync(iconsJsPath, 'utf8');
 const usageJs = readFileSync(usageJsPath, 'utf8');

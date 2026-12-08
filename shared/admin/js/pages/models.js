@@ -41,8 +41,8 @@
   // 列表行 / 弹框头的状态词：无来源 / 停用 / 可用 / 部分可用 / 不可用。
   function routeStatusOf(m) {
     const cands = (m?.candidates || []).filter(Boolean);
+    if (m?.enabled === false) return { dot: 'off', word: '停用' };
     if (cands.length === 0) return { dot: 'off', word: '无来源' };
-    if (m.enabled === false) return { dot: 'off', word: '停用' };
     const usable = cands.filter((c) => candUsable(c)).length;
     if (usable === cands.length) return { dot: 'ok', word: '可用' };
     if (usable > 0) return { dot: 'warn', word: '部分可用' };
@@ -558,34 +558,106 @@
     st.probeError = '';
   }
 
-  // ============ 模型列表（v2 §7.12.1：一行 = 名称 + 首选来源 + 状态 + 来源数） ============
+  // ============ 模型列表：名称和行内开关 / 单行来源摘要 ============
 
   let modelLastRequests = null;
   let modelActivityPending = false;
+  let modelRowSaving = false;
 
   function renderModelActivity() {
+    const times = modelLastRequests?.revision === window.HOST.sessionRevision ? modelLastRequests.times : null;
     $('modelsList')?.querySelectorAll('[data-model-activity]').forEach((note) => {
-      const timestamp = Object.hasOwn(modelLastRequests || {}, note.dataset.modelActivity)
-        ? Number(modelLastRequests[note.dataset.modelActivity]) : 0;
-      note.textContent = timestamp > 0 ? `最近请求 ${fmtTime(timestamp)}`
-        : modelLastRequests ? '最近请求暂无记录' : '';
-      note.title = timestamp > 0 ? new Date(timestamp * 1000).toLocaleString() : '';
+      const timestamp = Object.hasOwn(times || {}, note.dataset.modelActivity)
+        ? Number(times[note.dataset.modelActivity]) : 0;
+      note.textContent = timestamp > 0 ? ` · 最近请求 ${fmtTime(timestamp)}` : '';
+      const summary = note.closest('.sub');
+      if (summary) summary.title = summary.textContent + (timestamp > 0 ? `（${new Date(timestamp * 1000).toLocaleString()}）` : '');
     });
   }
 
   async function refreshModelActivity() {
-    if (modelActivityPending || !window.HOST.getToken()) return;
+    const host = window.HOST;
+    if (modelActivityPending || !host.getToken()) return;
+    const revision = host.sessionRevision;
     modelActivityPending = true;
     try {
-      const res = await window.HOST.getModelActivity();
-      if (res?.ok && res.last_requested_at) {
-        modelLastRequests = res.last_requested_at;
+      const res = await host.getModelActivity();
+      if (revision === host.sessionRevision && res?.ok && res.last_requested_at) {
+        modelLastRequests = {revision, times: res.last_requested_at};
         renderModelActivity();
       }
     } catch (_) {
       // Keep the available snapshot when the activity request fails.
     } finally {
       modelActivityPending = false;
+    }
+  }
+
+  function canUseLegacyModel(name) {
+    return !isHubMode() && ['chat', 'embedding', 'reranker', 'ocr'].includes(name) &&
+      (state.config?.kb_models?.[name] || []).some(source => source?.enabled);
+  }
+
+  async function setModelRowEnabled(name, enabled, control) {
+    const route = state.config?.agent_models?.[name];
+    if (!route) return;
+    // makeSwitch paints optimistically. Keep the old state until storage confirms the write.
+    control.setAttribute('aria-checked', String(route.enabled !== false));
+    if (modelRowSaving || (route.enabled !== false) === enabled) return;
+    const host = window.HOST;
+    const revision = host.sessionRevision;
+    const current = () => revision === host.sessionRevision;
+    const install = config => {
+      if (!current() || !config || config.ok === false || !config.agent_models ||
+          !Number.isFinite(config._version) || config._version < Number(state.config?._version || 0)) return false;
+      displayConfig(config);
+      return true;
+    };
+    const restoreFocus = document.activeElement === control;
+    const snapshot = structuredClone(state.config);
+    snapshot.agent_models[name].enabled = enabled;
+    for (const model of Object.values(snapshot.agent_models)) if (model) delete model._keySel;
+    modelRowSaving = true;
+    $('modelsList')?.querySelectorAll('.model-row-switch').forEach(el => { el.disabled = true; });
+    try {
+      const res = await host.saveConfig(snapshot);
+      if (!current()) return;
+      const data = res?.data;
+      if (isSaveConflict(res, data)) {
+        try { install(await host.getConfig()); } catch (_) {}
+        if (current()) toast('配置已被改动，本次未保存。请核对后重试。', 'warn');
+        return;
+      }
+      if (res?.status !== 200 || data?.ok === false) {
+        const error = data?.error;
+        toast(scrubUiText(typeof error === 'string' ? error : error?.message || '未能切换模型状态，请重试'), 'err');
+        return;
+      }
+      const saved = data?.config || data;
+      if (!install(saved)) {
+        const fresh = await host.getConfig().catch(() => null);
+        if (!current()) return;
+        if (!install(fresh)) {
+          toast('服务器已接收保存，但未确认模型状态。请刷新核对。', 'warn');
+          return;
+        }
+      }
+      const effective = state.config?.agent_models?.[name];
+      if (!effective || (effective.enabled !== false) !== enabled) {
+        toast('当前配置的模型状态与本次操作不同，请核对。', 'warn');
+        return;
+      }
+      toast(enabled ? '已启用' : canUseLegacyModel(name) ? '已停用此配置，同名旧通道不受影响' : '已停用', 'ok');
+    } catch (error) {
+      if (current()) toast(scrubUiText(error?.message || '未能确认保存结果，请刷新重试'), 'err');
+    } finally {
+      modelRowSaving = false;
+      const controls = $('modelsList')?.querySelectorAll('.model-row-switch') || [];
+      for (const el of controls) el.disabled = false;
+      if (current() && restoreFocus && [control, document.body].includes(document.activeElement) &&
+          state.activeTab === 'models') {
+        [...controls].find(el => el.dataset.modelToggle === name)?.focus();
+      }
     }
   }
 
@@ -646,19 +718,36 @@
         const m = models[mName];
         const cands = m.candidates || [];
         const first = cands.find(Boolean);
-        const sub = multi
-          ? eh(strategyLabel(routeStrategy(m)))
-          : first ? `${eh(providerNameOf(first.provider))} · ${eh(String(first.target_model || '').trim() || mName)}`
-            : '还没有来源：点开添加';
+        const upstream = String(first?.target_model || '').trim() || mName;
+        const providers = [...new Set(cands.filter(Boolean).map(c => c.provider).filter(Boolean))];
+        const meta = multi ? [providers.map(providerNameOf).join('、'), strategyLabel(routeStrategy(m))] :
+          first ? [providerNameOf(first.provider), upstream !== mName ? upstream : ''] : ['还没有来源：点开添加'];
+        if (!isHubMode()) {
+          const protocols = modelProtocols(m).map(protocol => PROTOCOL_LABELS[protocol]).filter(Boolean);
+          if (protocols.length) meta.push(protocols.join(' / '));
+          else if (m.enabled !== false) meta.push('无启用协议');
+          if (m.enabled === false && canUseLegacyModel(mName)) meta.push('同名旧通道仍启用');
+        }
         const st = routeStatusOf(m);
+        const control = makeSwitch({
+          on: m.enabled !== false,
+          label: `启用${multi ? '路由' : '模型'} ${mName}`,
+          disabled: modelRowSaving,
+          onChange: next => setModelRowEnabled(mName, next, control),
+        });
+        control.classList.add('model-row-switch');
+        control.dataset.modelToggle = mName;
         const row = listRow({
-          title: `<span>${eh(mName)}</span>`,
-          sub,
-          note: isHubMode() ? '' : `<div class="fields protocol-pills">${modelProtocolStatus(modelProtocols(m))}<span class="text-xs text-muted" data-model-activity="${eh(mName)}"></span></div>`,
+          cls: 'model-list-row',
+          title: `<button type="button" class="text-link model-row-open">${eh(mName)}</button>`,
+          sub: eh(meta.filter(Boolean).join(' · ')) +
+            (isHubMode() ? '' : `<span data-model-activity="${eh(mName)}"></span>`),
           status: { dot: st.dot, label: st.word },
           count: modelSourceSummary(cands, providerCounts.get(mName)),
+          trailing: control,
           onOpen: () => openModelEditDialog(mName),
         });
+        clk(row.querySelector('.model-row-open'), () => openModelEditDialog(mName));
         group.appendChild(row);
       }
     }
@@ -1495,7 +1584,9 @@
     // 草稿是深拷贝：取消 / 放弃不碰 state.config，保存时才整体落回去。
     const clone = JSON.parse(JSON.stringify(m));
     clone.candidates = Array.isArray(clone.candidates) ? clone.candidates : [];
-    edDlg = { orig: mName, draft: clone, snapshot: '', startedWithOptions: Boolean(clone.routing_options), creating };
+    edDlg = { orig: mName, draft: clone, snapshot: '', startedWithOptions: Boolean(clone.routing_options), creating,
+      mergeSourceStamp: creating ? null : mergeSourceStamp(m) };
+    $('modelEditDialog').inert = false;
     resetTestOut('me_test_out');
     buildEditForm();
     edDlg.snapshot = routeEditorSnapshot(mName, edDlg.draft);
@@ -1605,6 +1696,96 @@
 
   // ---- 编辑弹框的保存 / 删除 ----
 
+  function mergeSourceStamp(route) {
+    return route && routeEditorSnapshot('', { ...route, _keySel: undefined, candidates: route.candidates || [] });
+  }
+
+  // Keep both routes live until the server confirms this transaction. A generic
+  // conflict retry would overwrite the other editor's entire destination route.
+  async function mergeEditedModel(editor, name) {
+    const host = window.HOST;
+    const session = host.sessionRevision;
+    const current = () => session === host.sessionRevision && edDlg === editor;
+    const orig = editor.orig;
+    editor.mergeTarget = name;
+    const base = state.config;
+    if (!base?.agent_models || !Object.hasOwn(base.agent_models, name) || !Object.hasOwn(base.agent_models, orig) ||
+        mergeSourceStamp(base.agent_models[orig]) !== editor.mergeSourceStamp) {
+      return toast('源模型已变更或目标已移除；没有保存。请重新打开模型，核对来源后再合并。', 'warn');
+    }
+    const next = structuredClone(base);
+    for (const model of Object.values(next.agent_models)) if (model) delete model._keySel;
+    const group = next.agent_models[name];
+    const candidates = group.candidates ||= [];
+    const seen = new Set(candidates.map(c => candKeyOf(c, name)));
+    const addition = structuredClone(editor.draft.candidates);
+    normCands(addition);
+    const expected = [];
+    for (const c of addition) {
+      // Unspecified upstream ID means the source route's old public name.
+      if (!String(c.target_model || '').trim()) c.target_model = orig;
+      const key = candKeyOf(c, name);
+      if (!seen.has(key)) {
+        seen.add(key);
+        expected.push(key);
+        candidates.push(c);
+      }
+    }
+    if (!expected.length) return toast(`${name} 已包含这些来源，没有新增`, 'warn');
+    delete next.agent_models[orig];
+    if (next.kb_models) delete next.kb_models[orig];
+    const snapshot = (cfg, min) => cfg && cfg.ok !== false && cfg.agent_models && cfg.providers &&
+      Number.isFinite(cfg._version) && cfg._version >= min;
+    const dialog = $('modelEditDialog');
+    editor.saving = true;
+    dialog.inert = true;
+    syncRouteSave();
+    try {
+      const res = await host.saveConfig(next);
+      if (!current()) return;
+      const data = res?.data;
+      if (isSaveConflict(res, data)) {
+        const fresh = await host.getConfig().catch(() => null);
+        if (!current()) return;
+        if (snapshot(fresh, Number(state.config?._version || 0))) displayConfig(fresh);
+        toast('配置已被改动，未合并。请核对最新配置后重试。', 'warn');
+        return;
+      }
+      if (res?.status !== 200 || !data || data.ok === false) {
+        const error = data?.error;
+        toast(scrubUiText(typeof error === 'string' ? error : error?.message || '模型没有合并，请重试'), 'err');
+        return;
+      }
+      const minimum = Math.max(Number(base._version || 0) + 1, Number(data._version || 0));
+      let saved = data.config || data;
+      if (!snapshot(saved, minimum)) saved = await host.getConfig().catch(() => null);
+      if (!current()) return;
+      if (!snapshot(saved, minimum)) {
+        toast('服务器已接收保存，但未确认合并结果。请刷新核对。', 'warn');
+        return;
+      }
+      if (saved._version < Number(state.config?._version || 0)) saved = state.config;
+      else displayConfig(saved, { saved: true });
+      const confirmed = saved.agent_models?.[name]?.candidates || [];
+      const keys = new Set(confirmed.map(c => candKeyOf(c, name)));
+      if (Object.hasOwn(saved.agent_models, orig) || !expected.every(key => keys.has(key))) {
+        toast('当前配置与本次合并结果不同，请核对。', 'warn');
+        return;
+      }
+      closeDialog('modelEditDialog');
+      flashModelRow(name);
+      toast(`已并入 ${name}（现有 ${confirmed.length} 个来源）`, 'ok');
+    } catch (e) {
+      if (current()) toast(scrubUiText(e?.message || '未能确认合并结果，请刷新核对'), 'err');
+    } finally {
+      editor.saving = false;
+      if (edDlg === editor) {
+        dialog.inert = false;
+        syncRouteSave();
+      }
+    }
+  }
+
   async function saveEditModel() {
     const draft = edDlg.draft;
     const orig = edDlg.orig;
@@ -1641,38 +1822,13 @@
       return;
     }
 
+    if (finalName !== orig && (Object.hasOwn(state.config?.agent_models || {}, finalName) || edDlg.mergeTarget === finalName)) {
+      return mergeEditedModel(edDlg, finalName);
+    }
     state.config = state.config || { providers: {}, agent_models: {} };
     state.config.agent_models = state.config.agent_models || {};
-
     draft.enabled = draft.enabled !== false;
     normCands(draft.candidates);
-
-    const renameToExisting = finalName !== orig && Boolean(state.config.agent_models[finalName]);
-    if (renameToExisting) {
-      // 同名合并：把这一条的来源并进已有那条（去重），老键删除。
-      const group = state.config.agent_models[finalName];
-      group.candidates = group.candidates || [];
-      const added = draft.candidates.filter((c) => !group.candidates.some((g) => candKeyOf(g, finalName) === candKeyOf(c, finalName)));
-      if (added.length === 0) {
-        return toast(`${finalName} 已包含这些来源，没有新增`, 'warn');
-      }
-      for (const c of added) group.candidates.push(c);
-      if (orig !== finalName) {
-        delete state.config.agent_models[orig];
-        if (state.config.kb_models) delete state.config.kb_models[orig];
-      }
-      const ok = await persistConfig(`已并入 ${finalName}（现有 ${group.candidates.length} 个来源）`, {
-        scope: 'agent_models',
-        key: finalName,
-        value: group,
-        removeKey: orig !== finalName ? orig : null,
-      });
-      if (ok) {
-        closeDialog('modelEditDialog');
-        flashModelRow(finalName);
-      }
-      return;
-    }
 
     if (finalName !== orig) {
       // 上游模型为空的来源，调度器拿路由名当上游模型；改名只改「客户端叫它

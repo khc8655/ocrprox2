@@ -149,6 +149,48 @@ func TestDispatch_AllKeysCoolingDownCarriesNoCandidate(t *testing.T) {
 	}
 }
 
+func TestDispatch_RequestErrorsDoNotCoolDownTheOnlyKey(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var hits atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if hits.Add(1) == 1 {
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"error":{"type":"invalid_request_error","message":"invalid message"}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+			}))
+			defer upstream.Close()
+			cfg := &types.ProxyConfig{
+				Providers: map[string]*types.ProviderConfig{
+					"zz_provider": {ID: "zz_provider", BaseURL: upstream.URL, Enabled: true,
+						APIKeys: []*types.KeyEntry{{ID: "zz_key", Label: "zz_key", Key: "0123456789abcdef", Enabled: true}}},
+				},
+				AgentModels: map[string]*types.AgentModelRoute{
+					"zz_route": {Enabled: true, Candidates: []*types.RouteCandidate{
+						{Provider: "zz_provider", KeyLabel: "zz_key", TargetModel: "zz_upstream", Enabled: true},
+					}},
+				},
+			}
+			s := NewScheduler(&mockConfigSource{config: cfg}, &mockObsSink{}, true)
+			body := []byte(`{"model":"zz_route","messages":[{"role":"user","content":"hi"}]}`)
+			for _, want := range []int{status, http.StatusOK} {
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+				rec := httptest.NewRecorder()
+				_ = s.Dispatch(context.Background(), "/v1/chat/completions", body, "zz_route", false, rec, req)
+				if rec.Code != want {
+					t.Fatalf("got HTTP %d, want %d: %s", rec.Code, want, rec.Body.String())
+				}
+			}
+			if got := hits.Load(); got != 2 {
+				t.Fatalf("got %d upstream requests, want 2", got)
+			}
+		})
+	}
+}
+
 func TestLogDispatchOutcome_DescribesLastFailureNotLastAttempt(t *testing.T) {
 	var buf bytes.Buffer
 	prev := log.Writer()

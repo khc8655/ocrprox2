@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>LLMProxy2 控制台</title>
+  <link rel="icon" type="image/svg+xml" href="assets/llmproxy2.svg">
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -11,7 +12,7 @@
   <header class="app-header">
     <div class="header-inner">
       <div class="brand">
-        <span class="brand-mark" id="brandMark"></span>
+        <img class="brand-mark" src="assets/llmproxy2.svg" alt="">
         <span class="brand-name">LLMProxy2</span>
         <span class="badge-role" id="brandRole"></span>
         <span class="text-xs text-muted" id="brandVersion"></span>
@@ -30,7 +31,6 @@
 
       <div class="header-actions">
         <span class="version-pill tabular" id="topVersionBox" hidden><span id="configVersionDisplay"></span></span>
-        <button class="btn btn--icon btn--ghost" id="btnPrivacyMask" type="button" title="切换隐私遮罩" aria-label="切换隐私遮罩"></button>
         <button class="btn btn--icon btn--ghost" id="themeToggleBtn" type="button" title="切换主题" aria-label="切换主题"></button>
         <button class="btn btn--icon btn--ghost" id="logoutBtn" type="button" title="退出登录" aria-label="退出登录"></button>
       </div>
@@ -44,49 +44,68 @@
       <h1 class="visually-hidden">概览</h1>
       <!-- page:overview -->
       <div id="fullOverviewBox" hidden>
-        <div class="view-header">
-          <div class="segp" id="activityPeriodSeg" role="group" aria-label="统计周期">
-            <button class="segp-btn on" data-period="today" type="button" aria-pressed="true">今天</button>
-            <button class="segp-btn" data-period="7d" type="button" aria-pressed="false">7 天</button>
-            <button class="segp-btn" data-period="30d" type="button" aria-pressed="false">30 天</button>
+        <div class="gcard overview-summary">
+          <div class="overview-period">
+            <div class="segp" id="activityPeriodSeg" role="group" aria-label="统计周期">
+              <button class="segp-btn on" data-period="today" type="button" aria-pressed="true">今天</button>
+              <button class="segp-btn" data-period="7d" type="button" aria-pressed="false">7 天</button>
+              <button class="segp-btn" data-period="30d" type="button" aria-pressed="false">30 天</button>
+            </div>
+          </div>
+          <div class="overview-metrics">
+            <div class="overview-metric">
+              <div class="kpi-label">请求</div>
+              <strong class="tabular" id="statRequests">—</strong>
+              <div class="text-xs" id="statRequestsSub">成功率 —</div>
+            </div>
+            <div class="overview-metric">
+              <div class="kpi-label">Token</div>
+              <strong class="tabular" id="statTokens">—</strong>
+              <div class="text-xs" id="statTokensSub">输入 — · 输出 —</div>
+            </div>
+            <div class="overview-metric">
+              <div class="kpi-label">缓存命中率</div>
+              <strong class="tabular" id="statCacheHit">—</strong>
+              <div class="text-xs" id="statCacheHitSub">缓存读取 —</div>
+            </div>
+            <div class="overview-metric">
+              <div class="kpi-label">失败</div>
+              <strong class="tabular" id="statFailures">—</strong>
+              <div class="text-xs" id="statFailuresSub">—</div>
+            </div>
           </div>
         </div>
 
-        <div class="gcard overview-metrics">
-          <div class="overview-metric">
-            <div class="kpi-label">请求</div>
-            <strong class="tabular" id="statRequests">—</strong>
-            <div class="text-xs" id="statRequestsSub">成功率 —</div>
-          </div>
-          <div class="overview-metric">
-            <div class="kpi-label">Token</div>
-            <strong class="tabular" id="statTokens">—</strong>
-            <div class="text-xs" id="statTokensSub">输入 — · 输出 —</div>
-          </div>
-          <div class="overview-metric">
-            <div class="kpi-label">缓存命中率</div>
-            <strong class="tabular" id="statCacheHit">—</strong>
-            <div class="text-xs" id="statCacheHitSub">缓存读取 —</div>
-          </div>
-          <div class="overview-metric">
-            <div class="kpi-label">失败</div>
-            <strong class="tabular overview-fail" id="statFailures">—</strong>
-            <div class="text-xs" id="statFailuresSub">—</div>
-          </div>
+        <div class="overview-insights">
+          <section class="gcard overview-panel" aria-labelledby="usageRanksHeading">
+            <div class="overview-panel-head">
+              <h2 id="usageRanksHeading">性能排行</h2>
+              <div class="segp" id="usageRankSeg" role="group" aria-label="排行维度">
+                <button class="segp-btn on" data-value="models" type="button" aria-pressed="true">模型</button>
+                <button class="segp-btn" data-value="providers" type="button" aria-pressed="false">供应商</button>
+              </div>
+            </div>
+            <div id="usageModelRanks"><p class="overview-empty">正在加载性能排行…</p></div>
+          </section>
+          <section class="gcard overview-panel" aria-labelledby="usageChartHeading">
+            <div class="overview-panel-head">
+              <h2 id="usageChartHeading">用量分布</h2>
+              <div class="segp" id="usageChartSeg" role="group" aria-label="用量视图">
+                <button class="segp-btn on" data-value="calendar" type="button" aria-pressed="true">日历</button>
+                <button class="segp-btn" data-value="trend" type="button" aria-pressed="false">趋势</button>
+              </div>
+            </div>
+            <div id="usageChartBox" class="overview-chart"><p class="overview-empty">正在加载用量…</p></div>
+          </section>
         </div>
 
-        <div class="gcard overview-chart" id="usageChartBox">
-          <p class="text-muted text-sm">正在加载用量…</p>
-        </div>
-
-        <div class="glabel"><span>按模型</span></div>
-        <div class="gcard" id="usageModelRanks"></div>
-
-        <div class="glabel">
-          <span>最近 50 条请求</span>
-          <button class="text-link" id="btnRefreshRecentTraffic" type="button">刷新</button>
-        </div>
-        <div class="gcard" id="recentTrafficList"></div>
+        <section class="gcard overview-panel overview-requests" aria-labelledby="recentTrafficHeading">
+          <div class="overview-panel-head">
+            <h2 id="recentTrafficHeading">最近 50 条请求</h2>
+            <button class="text-link" id="btnRefreshRecentTraffic" type="button">刷新</button>
+          </div>
+          <div id="recentTrafficList"></div>
+        </section>
 
         <div class="glabel">
           <span id="overviewErrorsTitle">错误日志</span>
@@ -171,7 +190,7 @@
       <div id="providersList"></div>
 
       <!-- 供应商详情弹框（宽弹框） -->
-      <div class="dialog hidden" id="providerDialog" hidden>
+      <div class="dialog hidden" id="providerDialog" role="dialog" aria-modal="true" aria-labelledby="providerDialogHead" tabindex="-1" hidden>
         <div class="dialog-panel dialog-panel--wide">
           <div class="dialog-head">
             <div class="dialog-head-inline" id="providerDialogHead"></div>
@@ -186,11 +205,11 @@
       </div>
 
       <!-- 添加供应商弹框（宽弹框） -->
-      <div class="dialog hidden" id="addProviderDialog" hidden>
+      <div class="dialog hidden" id="addProviderDialog" role="dialog" aria-modal="true" aria-labelledby="addProviderTitle" tabindex="-1" hidden>
         <div class="dialog-panel dialog-panel--wide">
           <div class="dialog-head">
             <div class="dialog-head-inline">
-              <h2 class="dialog-title">添加供应商</h2>
+              <h2 class="dialog-title" id="addProviderTitle">添加供应商</h2>
             </div>
             <div class="dialog-head-actions" id="addProviderModes"></div>
             <button class="dialog-close" id="btnCloseAddProvider" type="button" aria-label="关闭">✕</button>
@@ -226,7 +245,7 @@
 
       <div id="modelsList"></div>
 
-      <div class="dialog hidden" id="hubRouteDialog" role="dialog" aria-modal="true" aria-labelledby="hubRouteTitle" hidden>
+      <div class="dialog hidden" id="hubRouteDialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="hubRouteTitle" hidden>
         <div class="dialog-panel dialog-panel--wide">
           <div class="dialog-head">
             <h2 class="dialog-title" id="hubRouteTitle">从 Hub 导入模型或路由</h2>
@@ -250,11 +269,11 @@
       </div>
 
       <!-- 添加模型弹框（宽弹框，一个窗口不分步） -->
-      <div class="dialog hidden" id="addModelDialog" hidden>
+      <div class="dialog hidden" id="addModelDialog" role="dialog" aria-modal="true" aria-labelledby="addModelTitle" tabindex="-1" hidden>
         <div class="dialog-panel dialog-panel--wide">
           <div class="dialog-head">
             <div class="dialog-head-inline">
-              <h2 class="dialog-title">添加模型</h2>
+              <h2 class="dialog-title" id="addModelTitle">添加模型</h2>
             </div>
             <button class="dialog-close" id="btnCloseAddModel" type="button" aria-label="关闭">✕</button>
           </div>
@@ -276,7 +295,7 @@
       </div>
 
       <!-- 编辑模型弹框（宽弹框） -->
-      <div class="dialog hidden" id="modelEditDialog" hidden>
+      <div class="dialog hidden" id="modelEditDialog" role="dialog" aria-modal="true" aria-labelledby="me_title" tabindex="-1" hidden>
         <div class="dialog-panel dialog-panel--wide">
           <div class="dialog-head">
             <div class="dialog-head-inline">
@@ -319,7 +338,7 @@
       <div class="gcard" id="nodesList"></div>
 
       <!-- 节点详情 / 添加节点弹框（窄弹框） -->
-      <div class="dialog hidden" id="nodeEditDialog" hidden>
+      <div class="dialog hidden" id="nodeEditDialog" role="dialog" aria-modal="true" aria-labelledby="nodeEditTitle" tabindex="-1" hidden>
         <div class="dialog-panel">
           <div class="dialog-head">
             <div class="dialog-head-inline">
@@ -344,7 +363,7 @@
       </div>
 
       <!-- 一次性安装命令弹框（窄弹框） -->
-      <div class="dialog hidden" id="nodeInstallOverlay" hidden>
+      <div class="dialog hidden" id="nodeInstallOverlay" role="dialog" aria-modal="true" aria-labelledby="nodeInstallTitle" tabindex="-1" hidden>
         <div class="dialog-panel">
           <div class="dialog-head">
             <div>
@@ -379,15 +398,20 @@
       <h1 class="visually-hidden">接入信息</h1>
       <div class="gcard" id="gwCopyChips">
         <div class="access-copy-row">
-          <div>OpenAI 兼容 <small id="accessOpenAIModels"></small></div><span class="access-copy-value tabular clip-text" id="accessOpenAI"></span>
+          <span class="access-field-label">OpenAI 兼容</span>
+          <span class="access-copy-value tabular clip-text" id="accessOpenAI"></span>
           <button class="btn btn--sm btn--ghost" type="button" data-copy="openai" aria-label="复制 OpenAI 地址">复制</button>
+          <small id="accessOpenAIModels" class="text-xs text-muted"></small>
         </div>
         <div class="access-copy-row">
-          <div>Anthropic / Claude <small id="accessClaudeModels"></small></div><span class="access-copy-value tabular clip-text" id="accessClaude"></span>
+          <span class="access-field-label">Anthropic / Claude</span>
+          <span class="access-copy-value tabular clip-text" id="accessClaude"></span>
           <button class="btn btn--sm btn--ghost" type="button" data-copy="claude" aria-label="复制 Claude 地址">复制</button>
+          <small id="accessClaudeModels" class="text-xs text-muted"></small>
         </div>
         <div class="access-copy-row">
-          <span>API Key</span><span class="access-copy-value clip-text" id="accessKey"></span>
+          <span class="access-field-label">API Key</span>
+          <span class="access-copy-value clip-text" id="accessKey"></span>
           <button class="btn btn--sm btn--ghost" type="button" data-copy="key" aria-label="复制 API Key">复制</button>
         </div>
       </div>
@@ -396,7 +420,7 @@
         <button class="text-link" type="button" id="btnCopyAllModels" disabled>复制全部</button>
       </div>
       <div class="gcard" id="gwModelChips"></div>
-      <p class="access-model-note text-xs text-muted">点击模型名复制。协议标识来自已启用的来源配置，网关按入口协议透传。</p>
+      <p class="access-model-note text-xs text-muted">协议按已启用的来源配置显示。</p>
     </section>
     <!-- /page:access -->
 
@@ -484,7 +508,7 @@
   </main>
 
   <!-- shared -->
-  <div class="dialog hidden" id="requestErrorDialog" hidden role="dialog" aria-modal="true" aria-labelledby="requestErrorTitle">
+  <div class="dialog hidden" id="requestErrorDialog" tabindex="-1" hidden role="dialog" aria-modal="true" aria-labelledby="requestErrorTitle">
     <div class="dialog-panel">
       <div class="dialog-head">
         <h2 class="dialog-title" id="requestErrorTitle">请求失败详情</h2>
@@ -498,7 +522,7 @@
     </div>
   </div>
   <!-- 统一确认弹框（窄版）：删除 / 吊销 / 轮换 / 覆盖类二次确认。 -->
-  <div class="dialog hidden" id="confirmDialog" hidden>
+  <div class="dialog hidden" id="confirmDialog" role="dialog" aria-modal="true" aria-labelledby="confirmDialogTitle" aria-describedby="confirmDialogText" tabindex="-1" hidden>
     <div class="dialog-panel dialog-panel--sm">
       <div class="dialog-head">
         <h2 class="dialog-title" id="confirmDialogTitle">确认操作</h2>
@@ -519,11 +543,11 @@
   <!-- /shared -->
 
   <!-- shared -->
-  <div class="login-overlay hidden" id="loginScreen" hidden>
+  <div class="login-overlay hidden" id="loginScreen" role="dialog" aria-modal="true" aria-label="管理员登录" tabindex="-1" hidden>
     <div class="login-card">
       <div class="login-head">
         <div class="brand">
-          <span class="brand-mark" id="loginBrandMark"></span>
+          <img class="brand-mark" src="assets/llmproxy2.svg" alt="">
           <span class="brand-name">LLMProxy2</span>
         </div>
         <span class="badge-role" id="loginHostBadge"></span>

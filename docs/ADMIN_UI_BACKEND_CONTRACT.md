@@ -70,6 +70,7 @@ Hub 与 Full 的静态管理页可通过 HTTP 条件请求重新验证。Full �
   }
 }
 ```
+- **Lite 宽限**：`grace_ttl` 以秒计；传 `0` 表示不额外宽限，未设置时默认 3600 秒。使用 `0` 时，首次下发与续租（200 / 304）的 `X-Grace-Until` 等于 `X-Lease-Until`。
 - **Response (`200 OK`)**：返回明文 `node_token`（v3.10 起 KV 同时存 `token_sha256` 与 `node_token_plaintext`，可在「节点详情」中回看）、节点当前生效的客户端鉴权密钥 `client_key`、启动环境变量模板 `bootstrap_env` 以及直接可执行的一键安装命令 `install_command`；Full 节点另附 `admin_password`（顶层与 `node` 对象内各一份，见 §2.1 的字段说明）：
 ```json
 {
@@ -166,6 +167,7 @@ Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优�
 `providers[供应商 ID].last_success_date` 是查询时段内该供应商最近一次成功响应的日历日期，按请求的 `tz` 计算。时段内没有成功请求时省略。
 `cache_hit_rate` 是缓存读取 Token 除以 `cache_prompt_tokens`。分母只包含有缓存读取计数的请求。OpenAI 兼容接口的输入已含缓存，Anthropic 的完整输入还包含缓存读取与写入。旧账本中非零的读取计数仍可使用。分母为零表示暂无可计算的命中率。
 `tps` 与 `tok_per_sec` 只聚合采集到有效输出窗口的成功流式请求，按输出 Token 总数除以窗口总时长计算。
+`heatmap` 按请求的 `tz` 汇总截至今天的最近 53 周账本记录，各周期查询返回相同的日历范围。周期筛选应用于 `series` 和周期汇总。
 
 ```json
 {
@@ -301,7 +303,7 @@ Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优�
 - `GET /api/admin/recent-requests?limit=50&snapshot=1` 读取已写入账本末尾的最多 50 条客户端请求，返回 `{ok, requests, source, truncated}`。`requests` 由旧到新，包含请求模型 `req`、实际模型 `served`、供应商 `provider`、输入和输出 Token `in/out`、总耗时 `ms`、流式首字和输出耗时 `ttft_ms/flow_ms`、最终 `status`。快照读允许等待下一次后台写入。原接口的 `failed=1` 保留失败和重试筛选。
 - `GET /api/admin/model-activity` 返回 `{ok, last_requested_at}`。映射按配置中的对外模型名索引，值为保留账本里最后一条客户端请求的 Unix 秒数，包括失败请求。无记录的模型省略。
 
-**落盘**：`usage.jsonl` 的 `try_failed[]`（`TryFailure`）逐条携带失败 Key 的 `provider` / `key_id` / `status` / `reason` / `err_type` / `err` / `rid`；**成功请求只要中途用过故障转移，其失败尝试同样记录**，便于按 (provider, key, reason) 做聚合。
+**落盘**：`usage.jsonl` 的 `try_failed[]`（`TryFailure`）逐条携带失败 Key 的 `provider` / `key_id` / `status` / `reason` / `err_type` / `err` / `rid`，以及已知的尝试目标 `model`。旧记录可以没有 `model`。**成功请求只要中途用过故障转移，其失败尝试同样记录**，便于按 (provider, key, reason) 做聚合。
 
 **app.log**：最终失败（返回非 nil error）或存在任意失败尝试时，写恰好一行（已整体脱敏）：
 
@@ -668,6 +670,8 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 每个 Key 与上游模型组合通常只尝试一次。按会话哈希的已有会话在首选来源发生瞬时 5xx 或超时且尚未输出上游内容时，可等待后用同一 Key 重试一次。优先遵守最多 3 秒的 `Retry-After`，没有有效提示时等 2 秒。更久的提示、429、配额耗尽、鉴权失败及已关闭故障切换的路由沿用原策略。重试重新检查并发与 RPM，最终失败才施加相应冷却。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。
 
 供应商并发位的等待队列在单个 Full 或 Lite 节点内共享。空位直接分配给能使用它的最早到达的请求，排队中的请求也可以使用空闲的其他来源。`batch` 和旧 `least_busy` 配置都遵守来源并发上限。允许故障切换时，收到上游 `429` 且未尝试的备用来源暂时满载，可用该入口剩余的排队时间等待空位。队列已满或到达排队时限时，返回 `429` 和 `Retry-After`。只有已经发出的上游尝试才计入供应商和 Key 的失败。等待中的请求可使用冷却或 RPM 窗口结束后恢复的来源。
+
+上游 `400` 和 `422` 记为该请求的失败，后续请求仍可使用同一 Key。鉴权失败、上游限流和服务故障沿用各自的冷却设置。
 
 非流式 Chat Completions 收到 HTTP 200，但所有候选答案都只有思考且无正文或工具调用时，该次尝试记为 `502 bad_response`，按路由的故障切换设置处理。有效的工具调用、拒答和音频响应均可独立构成答案。仅有此类空答且用尽配置的后备来源时返回 502。
 

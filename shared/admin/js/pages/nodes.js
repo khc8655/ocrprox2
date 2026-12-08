@@ -21,6 +21,7 @@
   // within the same session without forcing another rotation. A page refresh
   // forgets it, and re-opening the install view then falls back to rotate-and-show.
   const nodeTokenMem = new Map();
+  const nodeRotationPending = new Set();
   // Full-node ADMIN_PASSWORDs now live in the Hub KV and ride back on the node
   // list payload (node.admin_password), so the install view reads the stored
   // value. This session map is only the legacy fallback for a hub old enough to
@@ -36,6 +37,20 @@
   // 弹框内的范围芯片草稿：全部（*）或具体清单；保存时写回 scope。
   const nodeScopeDraft = { role: 'full', provAll: true, provs: [], modelAll: true, models: [] };
   let nodeInstallReturnEl = null;
+  let nodeIssueRequest = null;
+
+  window.addEventListener('llmproxy:session-change', () => {
+    nodeTokenMem.clear();
+    nodeAdminPassMem.clear();
+    nodeRotationPending.clear();
+    nodeIssueRequest = null;
+    state.nodeSecrets = {};
+    state.creatingNode = false;
+    Object.assign(nodeDialogState, { open: false, mode: '', nodeId: '', snapshot: '', suspended: false });
+    nodeInstallReturnEl = null;
+    for (const id of ['nodeEditDialog', 'nodeInstallOverlay']) closeDialog(id);
+    for (const id of ['nodeEditBody', 'nodeInstallOnceMaterial', 'nodeInstallPanel']) $(id)?.replaceChildren();
+  });
 
   function getStableNodeAdminPass(nodeId, role) {
     if (role !== 'full') return '';
@@ -132,9 +147,10 @@
   // --- Node credentials (read-only GET: viewing must never rotate the token) ---
   const NODE_DETAIL_SECRET_LABELS = { node_token: '节点 Token', client_key: '客户端密钥', admin_password: '后台登录密码' };
 
-  async function fetchNodeCredentials(nodeId) {
+  async function fetchNodeCredentials(nodeId, revision) {
     const res = await window.HOST.request(`/api/admin/nodes/${encodeURIComponent(nodeId)}/credentials`);
     const data = await res.json();
+    if (revision !== window.HOST.sessionRevision) return null;
     if (!(res.ok && data && data.ok)) {
       toast((data && data.error) || '获取节点凭据失败', 'err');
       return null;
@@ -144,10 +160,15 @@
 
   // 节点详情里的凭据：读一次 credentials 接口，缓存到 state（明文只留内存）。
   async function loadNodeSecrets(nodeId) {
-    const data = await fetchNodeCredentials(nodeId);
-    if (!data) return null;
+    const revision = window.HOST.sessionRevision;
+    const materialAtStart = nodeTokenMem.get(nodeId);
+    const data = await fetchNodeCredentials(nodeId, revision);
+    if (!data || revision !== window.HOST.sessionRevision) return;
+    // A read that started before this tab rotated must not undo the rotation.
+    const material = nodeTokenMem.get(nodeId);
+    const rotated = material && material !== materialAtStart;
     state.nodeSecrets[nodeId] = {
-      node_token: String(data.node_token || ''),
+      node_token: rotated ? material.node_token : String(data.node_token || ''),
       client_key: String(data.client_key || ''),
       admin_password: data.role === 'full' ? String(data.admin_password || '') : '',
       notes: {
@@ -182,8 +203,11 @@
   function renderNodesList() {
     const container = $('nodesList');
     if (!container) return;
+    const focusedId = container.contains(document.activeElement) ? document.activeElement?.dataset?.nodeId : '';
     container.innerHTML = '';
-    const nodes = state.nodes || [];
+    const load = state.hubNodesLoad?.revision === window.HOST.sessionRevision ? state.hubNodesLoad : null;
+    const nodes = load?.hasData ? state.nodes || [] : [];
+    const status = load?.status || 'loading';
 
     // 历史联系包括配置访问、日报和兼容旧节点的联系时间。
     let contactedCount = 0;
@@ -193,7 +217,27 @@
     const countEl = $('nodesCount');
     if (countEl) countEl.textContent = nodes.length ? `${nodes.length} 个 · ${contactedCount} 已联系` : '';
 
-    if (nodes.length === 0) {
+    if (status === 'error' || (!nodes.length && status !== 'ready')) {
+      const box = ce('div');
+      box.className = 'card-pad';
+      const note = ce('span');
+      note.className = 'text-muted';
+      note.setAttribute('role', 'status');
+      note.textContent = status !== 'error' ? '正在加载节点…' : load?.hasData
+        ? (nodes.length ? '未能刷新节点，以下是上次加载的列表。' : '未能刷新节点，上次加载时没有节点。')
+        : '节点加载失败。';
+      box.appendChild(note);
+      if (status === 'error') {
+        const retry = ce('button');
+        retry.type = 'button';
+        retry.className = 'btn btn--sm btn--ghost';
+        retry.textContent = '重试';
+        clk(retry, () => loadNodesData({ force: true }));
+        box.appendChild(retry);
+      }
+      container.appendChild(box);
+    }
+    if (nodes.length === 0 && load?.hasData && status === 'ready') {
       // 空状态 = 一句话 + 一个主按钮（v2 §4.4）。
       const empty = ce('div');
       empty.className = 'card-pad';
@@ -218,13 +262,17 @@
       for (const node of nodes) {
         const st = nodeStatusWord(node);
         const syncCount = Number(node.sync_count || 0);
-        container.appendChild(listRow({
+        const row = listRow({
+          tag: 'button',
           title: eh(node.name || node.id),
           sub: eh(nodeSubText(node)),
           status: { dot: st.dot, label: st.word },
           count: syncCount > 0 ? `${syncCount} 次访问` : '—',
           onOpen: () => openNodeDetail(node.id),
-        }));
+        });
+        row.dataset.nodeId = node.id;
+        container.appendChild(row);
+        if (focusedId === node.id) row.focus({ preventScroll: true });
       }
     }
 
@@ -249,13 +297,29 @@
     }, 15000);
   }
 
+  // Commands also pass through the installer and systemd environment files.
+  // Accept a single portable alphabet end-to-end; never silently rewrite secrets.
+  function nodeInstallCredentialError({role, nodeToken, clientKey, adminPass}) {
+    if (!nodeToken) return '缺少节点 Token，无法生成安装命令。请从节点详情重新读取安装材料。';
+    const credentials = [['节点 Token', nodeToken], ['客户端 API Key', clientKey]];
+    if (role === 'full') credentials.push(['后台登录密码', adminPass]);
+    for (const [name, value] of credentials) {
+      if (value && /[^A-Za-z0-9._@:+/=\-]/u.test(value)) {
+        return name + ' 含有自动安装不支持的字符。请手动配置原值，或改用字母、数字及 . _ @ : + / = - 后重新生成命令。';
+      }
+    }
+    return '';
+  }
+
   function buildNodeShellCommands(opts) {
     const cleanHub = String(opts.hubUrl || window.location.origin).replace(/\/+$/, '');
     const role = opts.role === 'full' ? 'full' : 'lite';
     const port = Math.max(1, Math.min(65535, Number(opts.port) || 8787));
-    const token = String(opts.nodeToken || '').trim();
-    const clientKey = String(opts.clientKey || '').trim().replace(/["'$`\\\s]/g, '');
-    const adminPass = String(opts.adminPass || '').trim().replace(/["'$`\\\s]/g, '');
+    const problem = nodeInstallCredentialError(opts);
+    if (problem) throw new Error(problem);
+    const token = String(opts.nodeToken || '');
+    const clientKey = String(opts.clientKey || '');
+    const adminPass = String(opts.adminPass || '');
 
     if (opts.mode === 'docker') {
       // Verified against a real container run: the data dir must be an absolute path
@@ -329,7 +393,20 @@
     // Full-node admin password: callers pass the KV-stored value (node payload or
     // rotation response). The random fallback only fires when the hub did not
     // supply one (legacy hub that does not store passwords).
-    const adminPass = role === 'full' ? (String(payload.adminPass || '').trim() || generateRandomAlphaNum(20)) : '';
+    const adminPass = role === 'full' ? (String(payload.adminPass || '') || generateRandomAlphaNum(20)) : '';
+    const problem = nodeInstallCredentialError({role, nodeToken: payload.nodeToken, clientKey, adminPass});
+    if (problem) {
+      // Manual configuration still needs the exact materials, not a rewritten
+      // or visible secret. The separate one-time material sheet already owns the Token.
+      container.innerHTML = `<p class="notice-strip notice-strip--warn" role="alert">${eh(problem)}</p>
+        <div class="fields">
+          ${adminPass ? '<button class="btn btn--sm" data-copy-admin-pass type="button">复制密码</button>' : ''}
+          ${clientKey ? '<button class="btn btn--sm" data-copy-client-key type="button">复制 API Key</button>' : ''}
+        </div>`;
+      if (adminPass) clk(container.querySelector('[data-copy-admin-pass]'), () => copyToClipboard(adminPass, '后台登录密码已复制'));
+      if (clientKey) clk(container.querySelector('[data-copy-client-key]'), () => copyToClipboard(clientKey, '客户端 API Key 已复制'));
+      return;
+    }
     const panelState = {
       mode: 'install',
       port: 8787,
@@ -622,6 +699,21 @@
     return (state.nodes || []).find((n) => n.id === nodeDialogState.nodeId) || null;
   }
 
+  function syncNodeSubmitControls(mode) {
+    const busy = mode === 'create' && !!nodeIssueRequest;
+    const save = $('btnNodeEditSave');
+    if (save) {
+      save.disabled = busy;
+      save.textContent = busy ? '添加中…' : mode === 'create' ? '添加节点' : '保存';
+    }
+    for (const id of ['btnCloseNodeEdit', 'btnNodeEditCancel']) {
+      const button = $(id);
+      if (button) button.disabled = busy;
+    }
+    const body = $('nodeEditBody');
+    if (body) body.inert = busy;
+  }
+
   // 弹框主体：create = 表单字段；edit = 表单字段 + 运行状态只读区。
   function buildNodeDialogBody(node, mode) {
     const body = $('nodeEditBody');
@@ -643,8 +735,7 @@
         statusEl.innerHTML = `<span class="dot dot--${st.dot}" aria-hidden="true"></span><span>${eh(st.word)}</span>`;
       }
     }
-    const saveBtn = $('btnNodeEditSave');
-    if (saveBtn) saveBtn.textContent = isCreate ? '添加节点' : '保存';
+    syncNodeSubmitControls(mode);
     const installBtn = $('btnNodeInstallCmd');
     const rotateBtn = $('btnNodeRotateTok');
     if (installBtn) installBtn.hidden = isCreate;
@@ -764,36 +855,49 @@
     }
   }
 
+  // During the first detail read, freshly issued material already suffices for
+  // the Token row; never treat that partial view as a full credentials response.
+  function currentNodeDialogSecrets(id) {
+    const token = nodeTokenMem.get(id)?.node_token;
+    return state.nodeSecrets[id] || (token ? { node_token: token } : null);
+  }
+
+  function paintNodeDialogSecrets(body, secrets, onlyKey) {
+    const notes = (secrets && secrets.notes) || {};
+    body.querySelectorAll('[data-detail-secret]').forEach((el) => {
+      const key = el.getAttribute('data-detail-secret');
+      if (onlyKey && onlyKey !== key) return;
+      const val = secrets ? String(secrets[key] || '') : '';
+      const eye = body.querySelector(`[data-detail-eye="${key}"]`);
+      const copy = body.querySelector(`[data-detail-copy="${key}"]`);
+      if (!val) {
+        el.textContent = notes[key] || el.getAttribute('data-detail-empty') || '未保存';
+        if (eye) eye.hidden = true;
+        if (copy) copy.hidden = true;
+        return;
+      }
+      if (eye) {
+        eye.hidden = false;
+        eye.setAttribute('aria-pressed', 'false');
+        eye.textContent = '显示';
+      }
+      if (copy) copy.hidden = false;
+      el.textContent = maskKeyForDisplay(val);
+    });
+  }
+
   // 弹框里的凭据行：凭据只在打开时读一次（只读接口，绝不轮换 Token），
   // 明文只留内存（state.nodeSecrets）；事件只在每次重建弹框主体时挂一次。
   function wireNodeDialogSecrets(node) {
     const id = node.id;
     const body = $('nodeEditBody');
     if (!body) return;
-    const applySecrets = (secrets) => {
-      const notes = (secrets && secrets.notes) || {};
-      body.querySelectorAll('[data-detail-secret]').forEach((el) => {
-        const key = el.getAttribute('data-detail-secret');
-        const val = secrets ? String(secrets[key] || '') : '';
-        const eye = body.querySelector(`[data-detail-eye="${key}"]`);
-        const copy = body.querySelector(`[data-detail-copy="${key}"]`);
-        if (!val) {
-          el.textContent = notes[key] || el.getAttribute('data-detail-empty') || '未保存';
-          if (eye) eye.hidden = true;
-          if (copy) copy.hidden = true;
-          return;
-        }
-        if (eye) eye.hidden = false;
-        if (copy) copy.hidden = false;
-        el.textContent = maskKeyForDisplay(val);
-      });
-    };
     body.querySelectorAll('[data-detail-eye]').forEach((btn) => {
       clk(btn, () => {
         const key = btn.getAttribute('data-detail-eye');
         const valEl = body.querySelector(`[data-detail-secret="${key}"]`);
         const revealed = btn.getAttribute('aria-pressed') === 'true';
-        const secrets = state.nodeSecrets[id];
+        const secrets = currentNodeDialogSecrets(id);
         const val = secrets ? String(secrets[key] || '') : '';
         if (!val) return toast('该凭据暂不可回看', 'warn');
         if (valEl) valEl.textContent = revealed ? maskKeyForDisplay(val) : val;
@@ -804,22 +908,23 @@
     body.querySelectorAll('[data-detail-copy]').forEach((btn) => {
       clk(btn, () => {
         const key = btn.getAttribute('data-detail-copy');
-        const secrets = state.nodeSecrets[id];
+        const secrets = currentNodeDialogSecrets(id);
         const val = secrets ? String(secrets[key] || '') : '';
         if (!val) return toast('该凭据暂不可回看', 'warn');
         copyToClipboard(val, `${NODE_DETAIL_SECRET_LABELS[key] || '凭据'} 已复制`);
       });
     });
     const cached = state.nodeSecrets[id];
-    if (cached) applySecrets(cached);
+    if (cached) paintNodeDialogSecrets(body, cached);
     else {
+      if (nodeTokenMem.has(id)) paintNodeDialogSecrets(body, currentNodeDialogSecrets(id), 'node_token');
       const current = body.querySelector('[data-detail-secret]');
-      const isCurrent = () => current?.isConnected && nodeDialogState.open && nodeDialogState.nodeId === id;
-      loadNodeSecrets(id).then((secrets) => {
-        if (isCurrent()) applySecrets(secrets);
-      }).catch(() => {
-        if (isCurrent()) applySecrets(null);
-      });
+      const revision = window.HOST.sessionRevision;
+      const isCurrent = () => revision === window.HOST.sessionRevision && current?.isConnected && nodeDialogState.open && nodeDialogState.nodeId === id;
+      const repaint = () => {
+        if (isCurrent()) paintNodeDialogSecrets(body, currentNodeDialogSecrets(id));
+      };
+      loadNodeSecrets(id).then(repaint, repaint);
     }
   }
 
@@ -847,6 +952,7 @@
 
   async function requestCloseNodeEditDialog() {
     if (!nodeDialogState.open || nodeDialogState.suspended) return;
+    if (nodeDialogState.mode === 'create' && nodeIssueRequest) { state.creatingNode = true; return; }
     if (nodeDialogSnapshot() !== nodeDialogState.snapshot) {
       const ok = await confirmDialog({
         title: '放弃未保存的更改？',
@@ -887,6 +993,7 @@
   async function saveNodeEditDialog() {
     if (!nodeDialogState.open || nodeDialogState.suspended) return;
     const isCreate = nodeDialogState.mode === 'create';
+    if (isCreate && nodeIssueRequest) return;
     const nameEl = $('nodeEditName');
     const name = (nameEl?.value || '').trim();
     if (!name) {
@@ -913,8 +1020,13 @@
     }
 
     if (isCreate) {
+      const revision = window.HOST.sessionRevision;
+      const request = {};
+      nodeIssueRequest = request;
+      syncNodeSubmitControls('create');
       try {
         const res = await window.HOST.issueNode(payload);
+        if (revision !== window.HOST.sessionRevision) return;
         if (!res || !res.ok) return toast((res && res.error) || '添加失败', 'err');
         toast('节点已添加，请在安装命令弹框里完成部署', 'ok');
         nodeCreateDraft.name = '';
@@ -926,11 +1038,16 @@
         const newId = res.node?.id || '';
         if (newId && res.node_token) nodeTokenMem.set(newId, res);
         closeNodeEditDialog();
-        await loadNodesData({ force: true });
+        await loadNodesData({ force: true, afterMutation: true });
         // 一次性材料（安装命令 / 新 Token / 后台密码）只此一次：独立弹框显示。
-        if (newId) openNodeInstallOverlay(newId, res, {});
+        if (newId && revision === window.HOST.sessionRevision) openNodeInstallOverlay(newId, res, {});
       } catch (e) {
-        toast(scrubUiText(e.message), 'err');
+        if (revision === window.HOST.sessionRevision) toast(scrubUiText(e.message), 'err');
+      } finally {
+        if (nodeIssueRequest === request) {
+          nodeIssueRequest = null;
+          syncNodeSubmitControls(nodeDialogState.mode);
+        }
       }
       return;
     }
@@ -954,7 +1071,7 @@
       if (res && res.ok) {
         toast('节点配置更新成功', 'ok');
         closeNodeEditDialog();
-        await loadNodesData({ force: true });
+        await loadNodesData({ force: true, afterMutation: true });
       } else {
         toast((res && res.error) || '更新失败', 'err');
       }
@@ -979,7 +1096,7 @@
       const res = await window.HOST.patchNode(node.id, { enabled: enable });
       if (res && res.ok) {
         toast(enable ? '节点已恢复' : '节点已吊销', 'ok');
-        await loadNodesData({ force: true });
+        await loadNodesData({ force: true, afterMutation: true });
         const fresh = (state.nodes || []).find((n) => n.id === node.id);
         if (fresh && nodeDialogState.open && nodeDialogState.nodeId === node.id && !nodeDialogState.suspended) {
           initNodeScopeDraft(fresh, 'edit');
@@ -1010,7 +1127,7 @@
         nodeAdminPassMem.delete(node.id);
         delete state.nodeSecrets[node.id];
         closeNodeEditDialog();
-        await loadNodesData({ force: true });
+        await loadNodesData({ force: true, afterMutation: true });
       } else {
         toast((res && res.error) || '删除失败', 'err');
       }
@@ -1027,46 +1144,46 @@
       openNodeInstallOverlay(id, cached, { rotated: false, fromCache: true });
       return;
     }
-    const ok = await confirmDialog({
-      title: '重新获取安装命令',
-      message: `安装命令包含节点 Token，出于安全仅在签发时显示一次。\n现在重新获取将轮换 ${node.name || node.id} 的 Token（旧 Token 立即失效），继续吗？`,
-      confirmText: '重新获取',
-    });
-    if (!ok) return;
-    try {
-      const res = await window.HOST.getNodeInstallCommand(id);
-      if (res && res.ok && res.node_token) {
-        nodeTokenMem.set(id, res);
-        openNodeInstallOverlay(id, res, { rotated: true });
-        await loadNodesData({ force: true });
-      } else {
-        toast((res && res.error) || '获取安装命令失败', 'err');
-      }
-    } catch (e) {
-      toast(e.message, 'err');
-    }
+    return rotateNodeFromDialog(node, true);
   }
 
-  // 轮换 Token：旧 Token 立即失效，确认后轮换；结果以一次性命令展示在弹框里。
-  async function rotateNodeFromDialog(node) {
-    const ok = await confirmDialog({
-      title: '轮换节点 Token',
-      message: `轮换 ${node.name || node.id} 的 Token？\n旧 Token 立即失效，节点在更新 NODE_TOKEN 并重新同步前会一直鉴权失败。`,
-      confirmText: '轮换',
-    });
-    if (!ok) return;
+  // Both actions rotate on the server. Commit validated material to the install
+  // and detail views together, and allow only one in-flight rotation per node.
+  async function rotateNodeFromDialog(node, forInstall = false) {
+    const id = node.id;
+    const revision = window.HOST.sessionRevision;
+    if (nodeRotationPending.has(id)) return;
+    nodeRotationPending.add(id);
     try {
-      const res = await window.HOST.rotateNode(node.id);
-      if (!res || !res.ok || !res.node_token) {
-        toast((res && res.error) || '轮换 Token 失败', 'err');
+      const ok = await confirmDialog(forInstall ? {
+        title: '重新获取安装命令',
+        message: `安装命令包含节点 Token，出于安全仅在签发时显示一次。\n现在重新获取将轮换 ${node.name || id} 的 Token（旧 Token 立即失效），继续吗？`,
+        confirmText: '重新获取',
+      } : {
+        title: '轮换节点 Token',
+        message: `轮换 ${node.name || id} 的 Token？\n旧 Token 立即失效，节点在更新 NODE_TOKEN 并重新同步前会一直鉴权失败。`,
+        confirmText: '轮换',
+      });
+      if (!ok || revision !== window.HOST.sessionRevision) return;
+      const res = forInstall ? await window.HOST.getNodeInstallCommand(id) : await window.HOST.rotateNode(id);
+      if (revision !== window.HOST.sessionRevision) return;
+      if (res?.ok !== true || typeof res.node_token !== 'string' || !res.node_token.trim()) {
+        toast(res?.error || (forInstall ? '获取安装命令失败' : '轮换 Token 失败'), 'err');
         return;
       }
-      nodeTokenMem.set(node.id, res);
-      openNodeInstallOverlay(node.id, res, { rotated: true });
-      await loadNodesData({ force: true });
-      toast('Token 已轮换', 'ok');
+      nodeTokenMem.set(id, res);
+      if (state.nodeSecrets[id]) state.nodeSecrets[id].node_token = res.node_token;
+      const body = $('nodeEditBody');
+      if (body && nodeDialogState.open && nodeDialogState.nodeId === id) {
+        paintNodeDialogSecrets(body, currentNodeDialogSecrets(id), 'node_token');
+      }
+      openNodeInstallOverlay(id, res, { rotated: true });
+      await loadNodesData({ force: true, afterMutation: true });
+      if (!forInstall && revision === window.HOST.sessionRevision) toast('Token 已轮换', 'ok');
     } catch (e) {
-      toast(e.message, 'err');
+      if (revision === window.HOST.sessionRevision) toast(e.message, 'err');
+    } finally {
+      if (revision === window.HOST.sessionRevision) nodeRotationPending.delete(id);
     }
   }
 

@@ -17,7 +17,7 @@
     "test:hub": "node --test edgeone-hub/test/hub.test.mjs",
     "test:admin": "node shared/admin/build.mjs",
     "test:catalog": "node --test scripts/model-catalog/build-catalog.test.mjs",
-    "test:t1": "node --test tests/t1_contracts/verify_contracts.test.mjs scripts/model-catalog/build-catalog.test.mjs",
+    "test:t1": "node --test tests/t1_contracts/verify_contracts.test.mjs tests/t1_contracts/model-row-switch.test.mjs tests/t1_contracts/model-merge-save.test.mjs tests/t1_contracts/node-rotation-cache.test.mjs tests/t1_contracts/node-issue-submit.test.mjs tests/t1_contracts/hub-load-state.test.mjs tests/t1_contracts/dialog-focus.test.mjs tests/t1_contracts/settings-save.test.mjs tests/t1_contracts/node-install-values.test.mjs tests/t1_contracts/recent-traffic-session.test.mjs tests/t1_contracts/access-model-catalog.test.mjs scripts/model-catalog/build-catalog.test.mjs",
     "test:t3": "node --test tests/t3_e2e/e2e.test.mjs",
     "test:release-flow": "node --test tests/release/release-flow.test.mjs",
     "test:full": "npm run test:t1 && npm run test:hub && go test -race ./... && npm run test:t3",

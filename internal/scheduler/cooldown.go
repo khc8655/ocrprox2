@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -386,14 +387,9 @@ func (m *CooldownManager) ApplyCooldown(
 		}
 		return sec, target
 
-	case status == 400 || status == 422: // Suspected client payload error: key-level only, do NOT cool down model!
-		target = KeyTarget(provider, keyID)
-		sec := int(durRateLimit.Seconds())
-		m.cooldowns[target] = now.Add(durRateLimit)
-		if m.banFile != "" && sec >= 300 {
-			_ = m.saveBansLocked()
-		}
-		return sec, target
+	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
+		// Rejecting a payload tells us nothing about the next request on this key.
+		return 0, ""
 
 	case status == 429: // Rate limit is per Key/Model quota (RPM/TPM), NOT entire provider model!
 		target = KeyModelTarget(provider, keyID, model)
@@ -558,7 +554,7 @@ type TryAttempt struct {
 // CheckForbiddenAlike inspects failed attempts within a single request.
 // If two different keys from the same provider fail with the exact same 400/403/422 status
 // and similar error snippets, it indicates the client's request payload itself is invalid.
-// It clears cooldown on BOTH the previous key AND current key, and signals the scheduler to stop retrying.
+// Signals the scheduler to stop retrying. Only 403 can have applied a key cooldown.
 func CheckForbiddenAlike(attempts []TryAttempt, curr TryAttempt, cm *CooldownManager) bool {
 	if curr.Status != 400 && curr.Status != 403 && curr.Status != 422 {
 		return false
@@ -579,9 +575,10 @@ func CheckForbiddenAlike(attempts []TryAttempt, curr TryAttempt, cm *CooldownMan
 			}
 
 			if isAlike {
-				// Matched alike! Remove cooldown on both keys
-				cm.ClearKey(prev.Provider, prev.KeyID)
-				cm.ClearKey(curr.Provider, curr.KeyID)
+				if curr.Status == http.StatusForbidden {
+					cm.ClearKey(prev.Provider, prev.KeyID)
+					cm.ClearKey(curr.Provider, curr.KeyID)
+				}
 				return true
 			}
 		}

@@ -577,26 +577,73 @@
 
   // --- 组件 6 · 弹框 .dialog（docs/UI_DESIGN_SPEC.md v2 §4.2） ---
   // 只用于 (a) 删除 / 吊销 / 轮换等确认 (b) 只显示一次的密钥、密码、安装命令
-  // (c) 登录。统一 openDialog() / closeDialog()：Esc 与遮罩点击关闭，不嵌套。
+  // (c) 登录。统一 openDialog() / closeDialog()：Esc 与遮罩点击关闭；二次确认可覆盖业务弹框。
   // 每个弹框可注册自己的关闭动作（有副作用的弹框必须注册：恢复焦点、
   // 取消进行中的批量拉取等），未注册的走默认关闭。
   const dialogClosers = {};
 
+  const dialogStack = [];
+  const dialogControls = 'button,input,select,textarea,a[href],[tabindex],[contenteditable="true"]';
+
+  function canFocusDialogControl(el) {
+    return el?.isConnected && el.tabIndex >= 0 && !el.matches(':disabled')
+      && !el.closest('[hidden],.hidden,[inert]') && el.getClientRects().length
+      && getComputedStyle(el).visibility === 'visible';
+  }
+
+  function activeModal() {
+    const login = $('loginScreen');
+    if (login && !login.hidden && !login.classList.contains('hidden')) return login;
+    return dialogStack.findLast(({ dlg }) => dlg.isConnected && !dlg.closest('[hidden],.hidden'))?.dlg;
+  }
+
+  function modalControls(dlg) {
+    return Array.from(dlg.querySelectorAll(dialogControls)).filter(canFocusDialogControl);
+  }
+
+  function focusModal(dlg, preferred) {
+    const el = dlg.contains(preferred) && canFocusDialogControl(preferred) ? preferred : modalControls(dlg)[0];
+    (el || dlg).focus();
+  }
+
+  function trapDialogTab(event) {
+    if (event.key !== 'Tab' || event.defaultPrevented) return;
+    const dlg = activeModal();
+    if (!dlg) return;
+    const controls = modalControls(dlg);
+    const index = controls.indexOf(document.activeElement);
+    if (index < 0 || (event.shiftKey ? index === 0 : index === controls.length - 1)) {
+      event.preventDefault();
+      (controls[event.shiftKey ? controls.length - 1 : 0] || dlg).focus();
+    }
+  }
+
   function openDialog(target, opts = {}) {
-    const dlg = typeof target === 'string' ? document.getElementById(target) : target;
+    const dlg = typeof target === 'string' ? $(target) : target;
     if (!dlg) return null;
+    if (!dialogStack.some(entry => entry.dlg === dlg)) dialogStack.push({ dlg, opener: document.activeElement });
     dlg.hidden = false;
     dlg.classList.remove('hidden');
-    const focusEl = (opts.focus && document.getElementById(opts.focus)) || dlg.querySelector('.dialog-close');
-    if (focusEl && typeof focusEl.focus === 'function') focusEl.focus();
+    if (activeModal() === dlg) focusModal(dlg, (opts.focus && $(opts.focus)) || dlg.querySelector('.dialog-close'));
     return dlg;
   }
 
   function closeDialog(target) {
-    const dlg = typeof target === 'string' ? document.getElementById(target) : target;
+    const dlg = typeof target === 'string' ? $(target) : target;
     if (!dlg) return;
+    const top = activeModal() === dlg;
+    const index = dialogStack.findIndex(entry => entry.dlg === dlg);
+    const entry = index < 0 ? null : dialogStack.splice(index, 1)[0];
+    if (entry) {
+      for (const other of dialogStack) if (dlg.contains(other.opener)) other.opener = entry.opener;
+    }
     dlg.hidden = true;
     dlg.classList.add('hidden');
+    if (!top) return;
+    const parent = activeModal();
+    if (parent) focusModal(parent, entry?.opener || null);
+    else if (canFocusDialogControl(entry?.opener)) entry.opener.focus();
+    else document.querySelector('#navSeg [aria-current="page"]')?.focus();
   }
 
   // 注册弹框的关闭动作（有副作用的弹框必须注册：恢复焦点、取消进行中的
@@ -641,7 +688,7 @@
       okBtn.classList.toggle('btn--primary', !danger);
     }
     if (cancelBtn) cancelBtn.textContent = cancelText;
-    openDialog(dlg);
+    openDialog(dlg, { focus: 'btnConfirmDialogCancel' });
     return new Promise((resolve) => { confirmDialogSettle = resolve; });
   }
 
@@ -1235,6 +1282,11 @@
 
   // --- 弹框基础设施：确认框接线 + 遮罩点击 + 菜单外部点击 ---
   function setupDialogs() {
+    document.addEventListener('keydown', trapDialogTab);
+    document.addEventListener('focusin', ({ target }) => {
+      const dlg = activeModal();
+      if (dlg && !dlg.contains(target)) focusModal(dlg, null);
+    });
     const confirmDlg = $('confirmDialog');
     if (confirmDlg) {
       clk($('btnConfirmDialogOk'), () => settleConfirmDialog(true));

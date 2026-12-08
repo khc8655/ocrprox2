@@ -201,9 +201,9 @@ func TestRecentRequestsEndpoint_FailedFilter(t *testing.T) {
 	// the successes to find the older failures.
 	failures := []types.RequestTrace{
 		{Status: 500, Tries: []types.Try{{Attempt: 1, Status: 500}}},
-		{Status: 429, Tries: []types.Try{{Attempt: 1, Status: 429}}},
-		{Status: 0, Tries: []types.Try{{Attempt: 1, Status: 0}}},                   // client disconnect
-		{Status: 502, Tries: []types.Try{{Attempt: 1, Status: 502}}},               // gateway error
+		{Status: 429, Tries: []types.Try{{Attempt: 1, Status: 429, Provider: "zz_provider", KeyID: "zz_key", Model: "zz_upstream"}}},
+		{Status: 0, Tries: []types.Try{{Attempt: 1, Status: 0}}}, // client disconnect
+		{Status: 503, Tries: []types.Try{{Status: 503, Reason: scheduler.ReasonNoCandidate, Error: "skipped: zz_key (cooling down 15s)"}}},
 		{Status: 200, Tries: []types.Try{{Attempt: 1, Status: 500}, {Attempt: 2}}}, // succeeded after failover
 	}
 	for i, tr := range failures {
@@ -241,6 +241,12 @@ func TestRecentRequestsEndpoint_FailedFilter(t *testing.T) {
 	// Oldest first: the client disconnect (status 0) is our third failure.
 	if resp.Requests[2].Status != 0 {
 		t.Errorf("oldest-first order broken: requests[2].status = %d, want 0", resp.Requests[2].Status)
+	}
+	if attempts := resp.Requests[1].FailedTries; len(attempts) != 1 || attempts[0].Model != "zz_upstream" {
+		t.Errorf("upstream failure must include the attempted model: %+v", attempts)
+	}
+	if skipped := resp.Requests[3]; len(skipped.FailedTries) != 0 || skipped.Reason != scheduler.ReasonNoCandidate || skipped.Err == "" {
+		t.Errorf("local rejection must carry a reason without an upstream attempt: %+v", skipped)
 	}
 
 	// Without the filter the newest 50 are all successes.

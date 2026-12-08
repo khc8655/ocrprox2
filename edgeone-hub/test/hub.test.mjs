@@ -236,6 +236,45 @@ describe('EdgeOne Makers Lightweight Hub Test Suite', () => {
       assert.equal(listAfterDel.nodes.length, 0);
     });
 
+    test('Lite grace TTL: issue, store, list, sync and renew preserve zero', async () => {
+      const issuedRes = await handleNodesRequest(makeAdminReq('POST', '/api/admin/nodes', {
+        name: 'zz_no_grace', role: 'lite', lease_ttl: 7200, grace_ttl: 0,
+      }), TEST_ENV, kv);
+      assert.equal(issuedRes.status, 200);
+      const { node, node_token } = await issuedRes.json();
+      assert.equal(node.grace_ttl, 0);
+      const [stored] = await loadNodes(kv);
+      assert.equal(stored.grace_ttl, 0);
+      const list = await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes'), TEST_ENV, kv);
+      assert.equal((await list.json()).nodes.find((n) => n.id === node.id).grace_ttl, 0);
+
+      const sync = (etag) => handleNodeConfigRequest(makeNodeReq('POST', '/api/node/config', node_token, etag), TEST_ENV, kv);
+      const initial = await sync();
+      assert.equal(initial.status, 200);
+      assert.equal((await initial.json()).grace_ttl, 0);
+      const etag = initial.headers.get('ETag');
+      assert.ok(etag);
+      const renewed = await sync(etag);
+      assert.equal(renewed.status, 304);
+      for (const res of [initial, renewed]) {
+        assert.equal(res.headers.get('X-Grace-Ttl'), '0');
+        assert.ok(Number(res.headers.get('X-Lease-Until')) > 0);
+        assert.equal(res.headers.get('X-Grace-Until'), res.headers.get('X-Lease-Until'));
+      }
+    });
+
+    test('Lite grace TTL: missing and invalid values default; PATCH accepts an explicit zero', async () => {
+      for (const [i, input] of [undefined, null, '', false, 'invalid', -1, 1.5, 300, '0'].entries()) {
+        const expected = input === 300 ? 300 : input === '0' ? 0 : 3600;
+        const req = makeAdminReq('POST', '/api/admin/nodes', { name: 'zz_grace_' + i, role: 'lite', grace_ttl: input });
+        const issued = await (await handleNodesRequest(req, TEST_ENV, kv)).json();
+        assert.equal(issued.node.grace_ttl, expected, 'input: ' + String(input));
+      }
+      const [node] = await loadNodes(kv);
+      const req = makeAdminReq('PATCH', '/api/admin/nodes/' + node.id, { grace_ttl: 0 });
+      assert.equal((await (await handleNodesRequest(req, TEST_ENV, kv)).json()).node.grace_ttl, 0);
+    });
+
     test('GET install-command re-issues token, rotates old one, and survives last_ip round-trips', async () => {
       // 1. Issue a node
       const issueResp = await handleNodesRequest(makeAdminReq('POST', '/api/admin/nodes', {

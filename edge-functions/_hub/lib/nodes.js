@@ -5,6 +5,10 @@ hashToken,
 constantTimeCompare,
 } from './crypto.js';
 export const NODES_KV_KEY = 'relay_nodes';
+export function normalizeGraceTtl(value) {
+const seconds = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : 3600;
+}
 export function generateClientKey() {
 const bytes = new Uint8Array(16);
 globalThis.crypto.getRandomValues(bytes);
@@ -120,7 +124,7 @@ token_prefix: tokenPrefix,
 token_sha256: tokenSha,
 node_token_plaintext: rawToken,
 lease_ttl: Number(params.lease_ttl) || 86400,
-grace_ttl: Number(params.grace_ttl) || 3600,
+grace_ttl: normalizeGraceTtl(params.grace_ttl),
 ...(params.role !== 'full' ? { scope: normalizeLiteScope(params.scope) } : {}),
 created_at: nowIso,
 last_seen: null,
@@ -170,7 +174,7 @@ if (patch.enabled !== undefined) {
 node.enabled = Boolean(patch.enabled);
 }
 if (patch.lease_ttl !== undefined) node.lease_ttl = Number(patch.lease_ttl);
-if (patch.grace_ttl !== undefined) node.grace_ttl = Number(patch.grace_ttl);
+if (patch.grace_ttl !== undefined) node.grace_ttl = normalizeGraceTtl(patch.grace_ttl);
 if (node.role === 'full') delete node.scope;
 else node.scope = normalizeLiteScope(patch.scope, node.scope);
 node.last_seen = prevLastSeen;

@@ -32,6 +32,8 @@
   let overviewErrorLimit = errorPageSize;
   let overviewErrorsLimited = false;
   let overviewClearedThrough = 0;
+  let overviewRankScope = 'models';
+  let overviewChartView = 'calendar';
   try {
     overviewClearedThrough = Number(localStorage.getItem(overviewErrorsKey)) || 0;
   } catch (_) {}
@@ -63,7 +65,7 @@
     const input = totals.input_tokens || 0;
     const output = totals.output_tokens || 0;
     const failures = totals.failed || 0;
-    const { formatRate, formatTokens, renderUsageChart } = window.USAGE;
+    const { formatRate, formatTokens } = window.USAGE;
     $('statRequests').textContent = requests.toLocaleString();
     $('statRequestsSub').textContent = `成功率 ${formatRate(totals.success || 0, requests)}`;
     $('statTokens').textContent = formatTokens(input + output);
@@ -80,44 +82,65 @@
       ? `重试后成功 ${(retried - failuresAfterRetry).toLocaleString()}`
       : `重试请求 ${retried.toLocaleString()}`;
     $('statFailuresSub').textContent = `${formatRate(failures, requests)} · ${retryLabel}`;
+    for (const id of ['statRequestsSub', 'statTokensSub', 'statCacheHitSub', 'statFailuresSub']) {
+      $(id).title = $(id).textContent;
+    }
 
-    renderUsageChart(Array.isArray(usage.series) ? usage.series : []);
+    renderOverviewChart(usage);
     renderOverviewRanks(usage);
   }
 
+  function renderOverviewChart(usage) {
+    const box = $('usageChartBox');
+    if (overviewChartView === 'trend') window.USAGE.renderUsageTrend(box, usage.series || []);
+    else window.USAGE.renderUsageCalendar(box, usage.heatmap);
+  }
+
   function renderOverviewRanks(usage) {
-    const { formatRate, formatTokens } = window.USAGE;
-    const { input_tokens = 0, output_tokens = 0 } = usage.totals || {};
-    const input = input_tokens, output = output_tokens;
+    const byProvider = overviewRankScope === 'providers';
     const rank = $('usageModelRanks');
-    const entries = Object.entries(usage.models || {}).map(([model, row]) => ({
-      model, requests: Number(row.requests) || 0,
+    const entries = Object.entries(usage[overviewRankScope] || {}).map(([id, row]) => ({
+      label: byProvider ? providerNameOf(id) : id,
+      speed: Number(row.tps) || 0,
+      requests: Number(row.requests) || 0,
       tokens: (Number(row.in_tokens) || 0) + (Number(row.out_tokens) || 0),
     }));
-    entries.sort((a, b) => b.tokens - a.tokens || b.requests - a.requests || a.model.localeCompare(b.model));
-    rank.replaceChildren();
+    entries.sort((a, b) => b.speed - a.speed || b.tokens - a.tokens || b.requests - a.requests || a.label.localeCompare(b.label));
     if (!entries.length) {
-      rank.appendChild(listRow({ title: '当前周期暂无模型用量', cls: 'text-muted' }));
+      rank.innerHTML = '<p class="overview-empty">当前周期暂无用量记录</p>';
       return;
     }
-    for (const { model, requests, tokens } of entries.slice(0, 10)) {
-      const route = state.config?.agent_models?.[model];
-      const candidates = route?.candidates || state.config?.kb_models?.[model] || [];
-      const source = candidates.find((c) => c?.enabled !== false && c?.provider);
-      const provider = source ? providerNameOf(source.provider) : '';
-      const share = ce('progress');
-      share.className = 'overview-model-share';
-      share.max = Math.max(input + output, tokens, 1);
-      share.value = tokens;
-      share.setAttribute('aria-label', `Token 占比 ${formatRate(tokens, input + output)}`);
-      share.title = formatRate(tokens, input + output);
-      rank.appendChild(listRow({
-        cls: 'overview-model-row',
-        title: eh(model),
-        sub: eh([provider, `${requests.toLocaleString()} 次`].filter(Boolean).join(' · ')),
-        extra: share,
-        count: formatTokens(tokens),
-      }));
+    const table = ce('table');
+    table.className = 'data-table overview-ranks';
+    table.innerHTML = `<thead><tr><th scope="col">${byProvider ? '供应商' : '模型'}</th>
+      <th scope="col" class="r" aria-sort="descending" title="按有可靠计时的流式输出速度排序">速度 <span aria-hidden="true">↓</span></th>
+      <th scope="col" class="r">请求</th><th scope="col" class="r">Token</th></tr></thead>
+      <tbody>${entries.slice(0, 6).map(({ label, speed, requests, tokens }) => `<tr>
+        <td>${lineText(label)}</td><td class="r tabular">${eh(formatOutputSpeed(speed))}</td>
+        <td class="r tabular" title="${requests.toLocaleString()}">${window.USAGE.formatTokens(requests)}</td>
+        <td class="r tabular" title="${tokens.toLocaleString()}">${window.USAGE.formatTokens(tokens)}</td></tr>`).join('')}</tbody>`;
+    rank.replaceChildren(table);
+  }
+
+  function wireOverviewViews() {
+    for (const [id, activate] of [
+      ['usageRankSeg', (value) => {
+        overviewRankScope = value;
+        if (latestOverviewUsage) renderOverviewRanks(latestOverviewUsage);
+      }],
+      ['usageChartSeg', (value) => {
+        overviewChartView = value;
+        if (latestOverviewUsage) renderOverviewChart(latestOverviewUsage);
+      }],
+    ]) {
+      const buttons = $(id)?.querySelectorAll('button') || [];
+      for (const button of buttons) clk(button, () => {
+        for (const option of buttons) {
+          option.classList.toggle('on', option === button);
+          option.setAttribute('aria-pressed', String(option === button));
+        }
+        activate(button.dataset.value);
+      });
     }
   }
 
@@ -126,8 +149,14 @@
     if (overviewErrors.length) renderRecentRequests();
   }
 
+  function wasRejectedLocally(rec) {
+    return !rec.provider && !rec.try_failed?.length &&
+      ['no_candidate', 'config_unavailable', 'protocol_mismatch', 'model_not_found'].includes(rec.reason);
+  }
+
   function errorTarget(rec) {
-    return [rec.provider && providerNameOf(rec.provider), rec.key_id].filter(Boolean).join(' / ') || '—';
+    return [rec.provider && providerNameOf(rec.provider), rec.key_id].filter(Boolean).join(' / ') ||
+      (wasRejectedLocally(rec) ? '未发往上游' : '—');
   }
 
   function errorReason(rec) {
@@ -139,7 +168,7 @@
     const final = attempts.at(-1) || rec;
     const attemptHtml = (attempt, index) => `<li class="reqlog-try">
       <div class="reqlog-try-line">
-        <strong>${index + 1}.</strong><span>${eh(errorTarget(attempt))}</span>
+        <strong>${index + 1}.</strong><span>${lineText([errorTarget(attempt), attempt.model].filter(Boolean).join(' · '))}</span>
         <span class="overview-fail tabular">${eh(String(attempt.status || '无响应'))}</span>
         <span>${eh(errorReason(attempt))}</span>
         ${attempt.ms ? `<span class="text-muted tabular">${Number(attempt.ms)}ms</span>` : ''}
@@ -149,7 +178,7 @@
     return `<div class="text-sm" title="${eh(new Date(rec.t * 1000).toLocaleString())}">${eh(rec.req || '—')} · ${eh(fmtTime(rec.t))} · ${eh(errorReason(final))}</div>
       ${attempts.length
         ? `<ol class="overview-attempts">${attempts.map(attemptHtml).join('')}</ol>`
-        : `<p class="text-muted text-sm">没有上游尝试明细</p>${final.err ? `<div class="reqlog-err">${eh(scrubUiText(final.err))}</div>` : ''}`}`;
+        : `<p class="text-muted text-sm">${wasRejectedLocally(rec) ? '网关在发往上游前拒绝了请求' : '没有上游尝试明细'}</p>${final.err ? `<div class="reqlog-err">${eh(scrubUiText(final.err))}</div>` : ''}`}`;
   }
 
   function showRequestError(requests, trigger) {
@@ -230,11 +259,30 @@
     return ms >= 1000 ? `${(ms / 1000).toFixed(1)} 秒` : `${ms} ms`;
   }
 
-  function requestSpeed(rec) {
-    const speed = Number(rec.output_tps);
+  function formatOutputSpeed(value) {
+    const speed = Number(value);
     if (!Number.isFinite(speed) || speed <= 0) return '—';
     if (speed < 0.1) return '<0.1 tok/s';
     return `${speed.toLocaleString(undefined, { maximumFractionDigits: speed < 10 ? 1 : 0 })} tok/s`;
+  }
+
+  function trafficTokenCell(value) {
+    const tokens = Number(value) || 0;
+    return `<td class="r tabular" title="${tokens.toLocaleString()}">${window.USAGE.formatTokens(tokens)}</td>`;
+  }
+
+  function trafficSource(rec, failed) {
+    const last = rec.try_failed?.at(-1);
+    if (wasRejectedLocally(rec)) {
+      const detail = [errorReason(rec), rec.err && scrubUiText(rec.err)].filter(Boolean).join(' · ');
+      return `<span class="clip-text text-muted" title="${eh(detail)}">未发往上游</span>`;
+    }
+    if (failed && (last?.provider || rec.provider)) {
+      const source = [last?.model || rec.served, providerNameOf(last?.provider || rec.provider)].filter(Boolean);
+      return lineText(['尝试', ...source].join(' · '));
+    }
+    const label = [rec.served, rec.provider && providerNameOf(rec.provider)].filter(Boolean).join(' · ');
+    return lineText(label || (failed ? '来源未记录' : '—'));
   }
 
   function renderRecentTraffic(records) {
@@ -255,22 +303,22 @@
       const status = Number(rec.status) || 0;
       const failed = isFailedRequest(rec);
       const statusWord = status ? String(status) : '无响应';
-      const statusHtml = dotWord(failed ? 'err' : 'ok', statusWord);
       const failures = rec.try_failed?.length || 0;
       const withDetail = failed || failures > 0;
-      const retryLabel = !failed && failures ? `<span class="text-muted"> · 重试 ${failures} 次</span>` : '';
-      const provider = rec.provider || rec.try_failed?.at(-1)?.provider;
+      const statusHtml = dotWord(failed ? 'err' : 'ok', statusWord);
+      const statusDetail = failed ? `${statusWord} · ${errorReason(rec.try_failed?.at(-1) || rec)}`
+        : (failures ? `${statusWord} · 重试 ${failures} 次` : statusWord);
       const cache = cacheMetric(Number(rec.cache_read) || 0, rec.cache_prompt_tokens);
       row.innerHTML = `<td class="tabular text-muted" title="${eh(date.toLocaleString())}">${eh(date.toLocaleTimeString([], { hour12: false }))}</td>
         <td>${lineText(rec.req || '—')}</td>
-        <td>${lineText(provider ? `${rec.served || '—'} · ${providerNameOf(provider)}` : rec.served || '—')}</td>
-        <td class="r tabular">${(Number(rec.in) || 0).toLocaleString()}</td>
-        <td class="r tabular">${(Number(rec.out) || 0).toLocaleString()}</td>
+        <td>${trafficSource(rec, failed)}</td>
+        ${trafficTokenCell(rec.in)}
+        ${trafficTokenCell(rec.out)}
         <td class="r tabular" title="${eh(cache.title)}">${eh(cache.label)}</td>
         <td class="r tabular">${rec.stream && rec.ttft_ms > 0 ? requestDuration(rec.ttft_ms) : '—'}</td>
         <td class="r tabular">${requestDuration(rec.ms)}</td>
-        <td class="r tabular">${lineText(requestSpeed(rec))}</td>
-        <td>${withDetail ? `<button type="button" class="overview-error-button" aria-label="查看 ${eh(rec.req || '请求')} 的失败尝试">${statusHtml}${retryLabel}</button>` : statusHtml}</td>`;
+        <td class="r tabular">${lineText(formatOutputSpeed(rec.output_tps))}</td>
+        <td>${withDetail ? `<button type="button" class="overview-error-button" title="${eh(statusDetail)}" aria-label="查看 ${eh(rec.req || '请求')} 的失败尝试">${statusHtml}</button>` : statusHtml}</td>`;
       const button = row.querySelector('button');
       clk(button, () => showRequestError([rec], button));
     }
@@ -278,10 +326,22 @@
     container.replaceChildren(wrap);
   }
 
+  let recentTrafficPending = false;
+  window.addEventListener('llmproxy:session-change', () => {
+    recentTrafficPending = false;
+    const container = $('recentTrafficList');
+    container?.replaceChildren();
+    container?.removeAttribute('aria-busy');
+    const button = $('btnRefreshRecentTraffic');
+    if (button) button.disabled = false;
+  });
+
   async function loadRecentTraffic() {
     const button = $('btnRefreshRecentTraffic');
     const container = $('recentTrafficList');
-    if (button.disabled || !window.HOST.getToken()) return;
+    if (recentTrafficPending || !window.HOST.getToken()) return;
+    const revision = window.HOST.sessionRevision;
+    recentTrafficPending = true;
     button.disabled = true;
     container.setAttribute('aria-busy', 'true');
     if (!container.firstChild) {
@@ -289,13 +349,18 @@
     }
     try {
       const res = await window.HOST.getRecentRequests(50, false, true);
+      if (revision !== window.HOST.sessionRevision) return;
       if (!res?.ok) throw new Error('recent requests unavailable');
       renderRecentTraffic(res.requests || []);
     } catch (_) {
+      if (revision !== window.HOST.sessionRevision) return;
       container.replaceChildren(listRow({ title: '最近请求加载失败，请刷新重试', cls: 'text-muted' }));
     } finally {
-      button.disabled = false;
-      container.removeAttribute('aria-busy');
+      if (revision === window.HOST.sessionRevision) {
+        recentTrafficPending = false;
+        button.disabled = false;
+        container.removeAttribute('aria-busy');
+      }
     }
   }
 
@@ -334,10 +399,10 @@
     } else {
       for (const id of ['statRequests', 'statRequestsSub', 'statTokens', 'statTokensSub', 'statCacheHit', 'statCacheHitSub', 'statFailures', 'statFailuresSub']) {
         $(id).textContent = '—';
+        $(id).removeAttribute('title');
       }
-      $('statCacheHit').removeAttribute('title');
-      $('usageChartBox').replaceChildren(listRow({ title: '用量加载失败', cls: 'text-muted' }));
-      $('usageModelRanks').replaceChildren();
+      $('usageChartBox').innerHTML = '<p class="overview-empty">用量加载失败</p>';
+      $('usageModelRanks').innerHTML = '<p class="overview-empty">性能排行加载失败</p>';
     }
   }
 
@@ -442,8 +507,24 @@
     const modelBody = $('statsModelUsageBody');
     const nodeBody = $('statsNodeDistBody');
     if (!kpiGrid || !modelBody || !nodeBody) return;
+    const revision = window.HOST.sessionRevision;
+    const sources = [['配置', state.hubConfigLoad], ['节点日报', state.hubReportsLoad]];
+    const missing = sources.some(([, source]) => source?.revision !== revision || !source?.hasData);
+    const failed = sources.filter(([, source]) => source?.revision === revision && source.status === 'error').map(([label]) => label);
+    if (!failed.includes('节点日报') && state.hubNodesLoad?.revision === revision && state.hubNodesLoad.status === 'error') failed.push('节点');
+    const loading = sources.some(([, source]) => source?.status === 'loading');
+    const status = $('statsUpdatedAt');
+    status.setAttribute('role', 'status');
+    const setStatus = text => { if (status.textContent !== text) status.textContent = text; };
+    const button = $('btnStatsRefresh');
+    $('hubOverviewBox').hidden = missing;
+    button.textContent = failed.length ? '重试' : '刷新';
+    if (missing) {
+      kpiGrid.textContent = modelBody.textContent = nodeBody.textContent = $('statsTokensTotal').textContent = '';
+      setStatus(failed.length ? `${failed.join('、')}加载失败，请重试` : '正在加载概览…');
+      return;
+    }
     const agg = computeHubStats();
-
     const { totals, date } = agg;
     const kpis = [
       { label: '日报覆盖', value: `${totals.reports} / ${agg.nodeRows.length}`,
@@ -470,5 +551,5 @@
 
     nodeBody.innerHTML = agg.nodeRows.map(({ node, calls, top }) => `<tr><td>${lineText(node.name || node.id)}</td><td>${eh(node.usage?.date || '—')}</td><td class="tabular r">${calls ?? '—'}</td><td>${lineText(top || '—')}</td><td class="tabular r">${eh(fmtTime(node.usage?.date ? node.usage.updated_at : '') || '—')}</td></tr>`).join('')
       || '<tr><td colspan="5" class="text-muted">暂无启用的节点。</td></tr>';
-    $('statsUpdatedAt').textContent = date ? `最新日报 · ${date}` : '暂无日报';
+    setStatus(failed.length ? `${failed.join('、')}刷新失败，显示上次数据` : loading ? '正在刷新，显示上次数据' : date ? `最新日报 · ${date}` : '暂无日报');
   }

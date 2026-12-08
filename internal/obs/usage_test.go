@@ -6,12 +6,43 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/khc8655/llmproxy2/internal/types"
 )
+
+func TestUsageHeatmapDoesNotFilterByPeriod(t *testing.T) {
+	mgr, err := NewManager(types.RoleFull, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	now := time.Now().UTC()
+	for _, day := range []int{-400, -18, 0} {
+		mgr.RecordRequest(types.RequestTrace{Timestamp: now.AddDate(0, 0, day).Unix(), ReqModel: "zz_model", Status: 200})
+	}
+	var previous []HeatmapDay
+	for _, test := range []struct {
+		period string
+		calls  int
+	}{{"today", 1}, {"7d", 1}, {"30d", 2}, {"all", 3}} {
+		stats, err := mgr.QueryUsage(test.period, "UTC")
+		if err != nil {
+			t.Fatal(err)
+		}
+		calendar := stats["heatmap"].(Heatmap)
+		if len(calendar.Days) != 2 || previous != nil && !slices.Equal(previous, calendar.Days) {
+			t.Fatalf("%s: unexpected calendar: %+v", test.period, calendar.Days)
+		}
+		if calls := stats["totals"].(map[string]any)["requests"]; calls != test.calls {
+			t.Fatalf("%s: got %v calls, want %d", test.period, calls, test.calls)
+		}
+		previous = calendar.Days
+	}
+}
 
 func TestUsage_AsyncWriter_NoDataLossAfterFlush(t *testing.T) {
 	tmpDir := t.TempDir()

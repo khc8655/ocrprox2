@@ -126,7 +126,7 @@
         "name": "string",
         "role": "string (lite | full)",
         "lease_ttl": "integer",
-        "grace_ttl": "integer",
+        "grace_ttl": "optional non-negative integer seconds (0 disables grace; omitted defaults to 3600)",
         "scope": {
           "models": "array of strings (Lite only)",
           "providers": "array of strings (Lite only)"
@@ -281,6 +281,7 @@
         "tz": "string (e.g. Asia/Shanghai)"
       },
       "response": {
+        "heatmap": "daily ledger activity for the latest 53 weeks in the requested timezone, independent of period",
         "totals": "includes cache_hit_rate, cache_prompt_tokens and cache_counted_read_tokens (only calls with reported cache reads), and tps from reliably timed successful streams",
         "models": "request model (`req`) → usage summary; each request counts once. Older records without `req` fall back to `served`, then `unknown`",
         "providers": "provider ID → usage summary; optional last_success_date (YYYY-MM-DD in the requested timezone and period)"
@@ -308,7 +309,7 @@
       },
       "response": {
         "ok": true,
-        "requests": "oldest-first UsageRecord array with request and served models, token counts, timing and status, plus optional cache_prompt_tokens and output_tps when measurable",
+        "requests": "oldest-first UsageRecord array with request and served models, token counts, timing and status, plus optional cache_prompt_tokens and output_tps when measurable; try_failed entries include model when the attempted target was recorded",
         "source": "ledger | memory",
         "truncated": "true when fewer than limit rows are available"
       }

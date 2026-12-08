@@ -159,6 +159,7 @@
       try {
         localStorage.removeItem('llmproxy_admin_token');
       } catch (_) {}
+      window.dispatchEvent(new Event('llmproxy:session-change'));
     },
 
     showLogin() {
@@ -316,6 +317,7 @@
     async getConfig() {
       const headers = hostKind === 'full' ? { 'X-LLMProxy-Access-Origin': location.origin } : undefined;
       const res = await HOST.request('/api/config', { headers });
+      if (hostKind === 'hub' && !res.ok) return {ok: false, status: res.status};
       return res.json();
     },
 
@@ -329,6 +331,7 @@
 
     async getNodes(usage) {
       const res = await HOST.request('/api/admin/nodes' + (usage ? '?usage=1' : ''));
+      if (hostKind === 'hub' && !res.ok) return {ok: false, status: res.status};
       return res.json();
     },
 

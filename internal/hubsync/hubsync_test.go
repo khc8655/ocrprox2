@@ -546,3 +546,45 @@ func TestHubSource_RefreshForAuthDebounce(t *testing.T) {
 		t.Fatalf("expected authenticated Current(ctx, true) to trigger refresh, got %d hub calls", hits.Load())
 	}
 }
+
+func TestHubSource_NoGraceOnInitialLeaseAndRenewal(t *testing.T) {
+	var calls atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const etag = `"fixture-v1"`
+		switch calls.Add(1) {
+		case 1:
+			// Hub's initial response with zero grace: both deadlines are equal.
+			deadline := time.Now().Add(time.Hour).Format(time.RFC3339Nano)
+			w.Header().Set("ETag", etag)
+			w.Header().Set("X-Lease-Until", deadline)
+			w.Header().Set("X-Grace-Until", deadline)
+			_, _ = w.Write([]byte(`{"ok":true,"config_version":1,"grace_ttl":0,"payload":{"_version":1}}`))
+		case 2:
+			if r.Header.Get("If-None-Match") != etag {
+				t.Error("renewal must send the initial ETag")
+			}
+			// Use a past deadline to test the expired lease without a timing-based sleep.
+			deadline := time.Now().Add(-time.Second).Format(time.RFC3339Nano)
+			w.Header().Set("X-Lease-Until", deadline)
+			w.Header().Set("X-Grace-Until", deadline)
+			w.WriteHeader(http.StatusNotModified)
+		default:
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	defer ts.Close()
+
+	source := NewHubSource(ts.URL, "zz-fixture-node-only", true)
+	ctx := context.Background()
+	first, err := source.Current(ctx, false)
+	if err != nil || first == nil || !first.LeaseUntil.Equal(first.GraceUntil) || !time.Now().Before(first.LeaseUntil) {
+		t.Fatalf("initial zero-grace lease not installed: %v", err)
+	}
+	renewed, err := source.Current(ctx, true)
+	if err != nil || renewed == nil || !renewed.LeaseUntil.Equal(renewed.GraceUntil) || time.Now().Before(renewed.LeaseUntil) {
+		t.Fatalf("renewal did not preserve matching deadlines: %v", err)
+	}
+	if stale, err := source.Current(ctx, false); stale != nil || !errors.Is(err, ErrSourceUnavailable) {
+		t.Fatalf("expired zero-grace lease must not serve stale configuration: %v", err)
+	}
+}

@@ -5,7 +5,7 @@
     setupLoginScreen();
     setupCapabilities();
     setupTheme();
-    setupPrivacyMask();
+    restorePrivacyMask();
     setupKeyboardShortcuts();
     setupDialogs();
     setupNavigation();
@@ -202,29 +202,16 @@
   }
 
   // --- 2. Privacy Masking & Keyboard Shortcuts (M15) ---
-  function setupPrivacyMask() {
-    const btn = $('btnPrivacyMask');
-    if (!btn) return;
-    const isMasked = localStorage.getItem('llmproxy_privacy_mask') === '1';
-    if (isMasked) {
-      document.body.classList.add('privacy-masked');
-    }
-    if (window.uiIcon) {
-      btn.innerHTML = window.uiIcon(isMasked ? 'eyeOff' : 'eye');
-    }
-
-    clk(btn, () => {
-      const active = document.body.classList.toggle('privacy-masked');
-      localStorage.setItem('llmproxy_privacy_mask', active ? '1' : '0');
-      if (window.uiIcon) {
-        btn.innerHTML = window.uiIcon(active ? 'eyeOff' : 'eye');
-      }
-      toast(active ? '隐私遮罩已开启' : '隐私遮罩已关闭', 'info');
-    });
+  function restorePrivacyMask() {
+    // Removing the toolbar toggle must not unmask fields for users who opted in.
+    try {
+      if (localStorage.getItem('llmproxy_privacy_mask') === '1') document.body.classList.add('privacy-masked');
+    } catch (_) {}
   }
 
   function setupKeyboardShortcuts() {
     document.addEventListener('keydown', (e) => {
+      if (activeModal()?.id === 'loginScreen') return;
       if (e.key === 'Escape') {
         const confirmDlg = $('confirmDialog');
         if (confirmDlg && !confirmDlg.hidden) {
@@ -259,7 +246,7 @@
           state.nodeInstallFor = null;
           renderTabList(state.activeTab);
         }
-      } else if (e.key === '/') {
+      } else if (e.key === '/' && !activeModal()) {
         const targetTag = (e.target.tagName || '').toLowerCase();
         if (targetTag !== 'input' && targetTag !== 'textarea' && targetTag !== 'select') {
           const firstInput = document.querySelector(`section:not([hidden]) input:not([readonly])`);
@@ -423,7 +410,8 @@
         loadActivityData({ refreshRecent: false });
       });
     });
-    clk($('btnRefreshRecentTraffic'), loadRecentTraffic);
+    wireOverviewViews();
+    clk($('btnRefreshRecentTraffic'), () => loadActivityData());
     clk($('btnClearErrors'), clearOverviewErrors);
     clk($('btnShowMoreErrors'), () => {
       const after = overviewErrorLimit;
@@ -677,7 +665,7 @@
 
     // 节点页的「刷新」。
     clk($('btnHubRefreshOverview'), () => loadNodesData({ force: true }));
-    if (isHubMode()) clk($('btnStatsRefresh'), () => loadNodesData({ force: true }));
+    if (isHubMode()) clk($('btnStatsRefresh'), refreshHubOverview);
   }
 
   function setupConfigBackup() {

@@ -117,6 +117,7 @@ func (c cacheHitCounts) rate() float64 {
 type TryFailure struct {
 	Provider string `json:"provider"`
 	KeyID    string `json:"key_id"`
+	Model    string `json:"model,omitempty"`
 	Status   int    `json:"status"`
 	// Reason is the normalized failure enum; ErrType the upstream machine code,
 	// Error the scrubbed upstream text (<=280 chars), RequestID the upstream
@@ -526,6 +527,7 @@ func (m *Manager) RecordRequest(trace types.RequestTrace) {
 		rec.FailedTries = append(rec.FailedTries, TryFailure{
 			Provider:  tr.Provider,
 			KeyID:     tr.KeyID,
+			Model:     tr.Model,
 			Status:    tr.Status,
 			Reason:    tr.Reason,
 			ErrType:   tr.ErrType,
@@ -826,10 +828,25 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 	mondayThisWeek := todayMidnight.AddDate(0, 0, -weekdayOffset)
 	startMonday := mondayThisWeek.AddDate(0, 0, -7*(53-1))
 	heatmapCutoff := startMonday.Unix()
+	tomorrow := todayMidnight.AddDate(0, 0, 1).Unix()
 	heatDayMap := make(map[string]*HeatmapDay)
 	var earliestTs int64
 
-	m.forEachRecordSince(cutoff, func(r UsageRecord) {
+	m.forEachRecordSince(min(cutoff, heatmapCutoff), func(r UsageRecord) {
+		t := time.Unix(r.Timestamp, 0).In(loc)
+		if r.Timestamp >= heatmapCutoff && r.Timestamp < tomorrow {
+			dayKey := t.Format("2006-01-02")
+			d, ok := heatDayMap[dayKey]
+			if !ok {
+				d = &HeatmapDay{Date: dayKey}
+				heatDayMap[dayKey] = d
+			}
+			d.Calls++
+			d.Tokens += r.InTokens + r.OutTokens + r.CacheReadTokens + r.CacheWriteTokens
+		}
+		if r.Timestamp < cutoff {
+			return
+		}
 		if r.Timestamp > MinValidUsageUnix && r.Timestamp <= now.Unix()+86400 && (earliestTs == 0 || r.Timestamp < earliestTs) {
 			earliestTs = r.Timestamp
 		}
@@ -1072,7 +1089,6 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		}
 
 		// Single-pass series + heatmap accumulation (zero O(days * records) loop)
-		t := time.Unix(r.Timestamp, 0).In(loc)
 		if period == "today" {
 			if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
 				h := t.Hour()
@@ -1123,17 +1139,6 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 				b.flowSum += effFlow
 				b.flowOutSum += out
 			}
-		}
-
-		if r.Timestamp >= heatmapCutoff {
-			dayKey := t.Format("2006-01-02")
-			d, ok := heatDayMap[dayKey]
-			if !ok {
-				d = &HeatmapDay{Date: dayKey}
-				heatDayMap[dayKey] = d
-			}
-			d.Calls++
-			d.Tokens += r.InTokens + r.OutTokens + r.CacheReadTokens + r.CacheWriteTokens
 		}
 	})
 
