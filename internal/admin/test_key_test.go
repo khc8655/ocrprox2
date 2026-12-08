@@ -77,14 +77,15 @@ func (f probeTransport) RoundTrip(r *http.Request) (*http.Response, error) { ret
 
 func TestAdminServer_GoogleAdaptersUseSeparateCatalogAndInferencePaths(t *testing.T) {
 	for _, tc := range []struct {
-		name, base, listURL, listBody, wireModel string
+		name, base, listURL, listBody, inputModel, wireModel string
 	}{
-		{"studio", "https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai/models", `{"data":[{"id":"gemini-3.8-flash"}]}`, "gemini-3.8-flash"},
-		{"vertex", "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/endpoints/openapi", "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100", `{"publisherModels":[{"name":"publishers/google/models/gemini-3.8-flash"},{"name":"publishers/google/models/gemma-example"},{"name":"publishers/google/models/gemini-3.8-flash"}]}`, "google/gemini-3.8-flash"},
+		{"studio", "https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai/models", `{"data":[{"id":"gemini-3.8-flash"}]}`, "models/gemini-3.8-flash", "gemini-3.8-flash"},
+		{"vertex", "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/endpoints/openapi", "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100", `{"publisherModels":[{"name":"publishers/google/models/gemini-3.8-flash"},{"name":"publishers/google/models/gemma-example"},{"name":"publishers/google/models/gemini-3.8-flash"}]}`, "gemini-3.8-flash", "google/gemini-3.8-flash"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _, _, mux, _ := newTestKeyServer(t, tc.base)
 			var methods []string
+			var emptyReply bool
 			srv.SetHTTPClient(&http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
 				methods = append(methods, r.Method)
 				if r.Header.Get("Authorization") != "Bearer "+testKeySecret || r.Header.Get("x-goog-api-key") != "" {
@@ -99,16 +100,25 @@ func TestAdminServer_GoogleAdaptersUseSeparateCatalogAndInferencePaths(t *testin
 					_, _ = rec.WriteString(tc.listBody)
 				case http.MethodPost:
 					var payload struct {
-						Model    string                     `json:"model"`
-						Messages []struct{ Content string } `json:"messages"`
+						Model           string                     `json:"model"`
+						Messages        []struct{ Content string } `json:"messages"`
+						MaxTokens       int                        `json:"max_tokens"`
+						ReasoningEffort string                     `json:"reasoning_effort"`
+						Stream          bool                       `json:"stream"`
 					}
-					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != tc.wireModel || len(payload.Messages) != 1 || payload.Messages[0].Content != "你好" {
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != tc.wireModel ||
+						len(payload.Messages) != 1 || payload.Messages[0].Content != "你好" ||
+						payload.MaxTokens != 256 || payload.ReasoningEffort != "low" || payload.Stream {
 						t.Errorf("unexpected model probe payload: %+v (%v)", payload, err)
 					}
 					if r.URL.String() != tc.base+"/chat/completions" {
 						t.Errorf("unexpected inference URL: %s", r.URL)
 					}
-					_, _ = rec.WriteString(`{"choices":[{"message":{"content":"你好"}}]}`)
+					if emptyReply {
+						_, _ = rec.WriteString(`{"choices":[{"message":{"reasoning_content":"fixture","content":null},"finish_reason":"length"}]}`)
+					} else {
+						_, _ = rec.WriteString(`{"choices":[{"message":{"content":"你好"}}]}`)
+					}
 				default:
 					t.Errorf("unexpected method: %s", r.Method)
 				}
@@ -128,9 +138,16 @@ func TestAdminServer_GoogleAdaptersUseSeparateCatalogAndInferencePaths(t *testin
 					t.Fatalf("credential check did not pass and persist: %+v", result)
 				}
 			}
-			_, result := postTestKey(t, mux, `{"provider":"mock-prov","key_id":"k1","model":"gemini-3.8-flash"}`)
+			request := `{"provider":"mock-prov","key_id":"k1","model":"` + tc.inputModel + `"}`
+			_, result := postTestKey(t, mux, request)
 			if !result.Valid || result.ReplyText != "你好" || strings.Join(methods, ",") != "GET,GET,POST" {
 				t.Fatalf("model probe result = %+v, methods = %v", result, methods)
+			}
+			emptyReply = true
+			_, result = postTestKey(t, mux, request)
+			if !result.OK || result.Valid || result.Status != http.StatusOK || result.Reason != scheduler.ReasonBadResponse ||
+				result.ReplyText != "" || strings.Join(methods, ",") != "GET,GET,POST,POST" {
+				t.Fatalf("empty model probe result = %+v, methods = %v", result, methods)
 			}
 		})
 	}

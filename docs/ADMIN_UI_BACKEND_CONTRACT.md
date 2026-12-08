@@ -484,7 +484,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 - **校验结果**针对显式指定的已存 Key 保存到 `api_keys[].last_test`，响应附带同一对象和 `persisted` 写入结果。历史记录缺少 `verdict` 时，控制台视该 Key 为未校验。直接提供明文的旧调用方式只返回结果。
 - 请求可设 `include_models: true`。校验通过时，响应随同返回可识别的模型 ID 数组 `models`，供新增供应商后直接选模型。该数组来自同一次列表请求。
 - **模型页**的测试使用 `POST /api/admin/test-key`，传入 `{provider, key_id?, key_label?, model}`，模型页始终传明确的上游模型。兼容省略模型的调用方依次查找已配置路由、供应商预设，找不到时返回 `model_unspecified`。省略 Key 时取第一把启用 Key。
-- **推理测试**发送一句「你好」（`max_tokens: 16`、`stream: false`）。Vertex Gemini 探测使用较低思考档和 256 Token 的上限，并校验是否返回正文。OpenAI 兼容使用 `POST /chat/completions`，Anthropic 使用 `POST /messages`，原生 Vertex 使用 `POST :generateContent`。超时 20 秒，无重试。响应包括 `ok`、`valid`、`status`、`latency_ms`、`provider`、`key_id`、`key_label`、`model`、`model_source`、`api_type`、`reply_text`、`reason`、`err_type`、`error`、`rid`，结果显示在测试的模型来源旁。
+- **推理测试**发送一句「你好」（`max_tokens: 16`、`stream: false`）。Google AI Studio 与 Vertex 的 Gemini 探测使用足够生成短回复的 Token 上限和模型支持的低思考档，HTTP 2xx 没有正文时报告 `bad_response`。OpenAI 兼容使用 `POST /chat/completions`，Anthropic 使用 `POST /messages`，原生 Vertex 使用 `POST :generateContent`。超时 20 秒，无重试。响应包括 `ok`、`valid`、`status`、`latency_ms`、`provider`、`key_id`、`key_label`、`model`、`model_source`、`api_type`、`reply_text`、`reason`、`err_type`、`error`、`rid`，结果显示在测试的模型来源旁。
 - 推理测试写入请求轨迹（`source: "probe"`、`endpoint: "/admin/test-key"`），跳过用量账本。供应商 Key 校验状态和配置版本均独立于推理结果。
 
 ---

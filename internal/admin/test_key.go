@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -164,8 +165,13 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 		targetURL = upstream.JoinUpstream(baseURL, "chat/completions")
 	}
 
+	wireModel := probeModelID(baseURL, model)
+	studio := !isAnthropic && isGoogleStudioProbe(baseURL)
+	if studio {
+		wireModel = strings.TrimPrefix(wireModel, "models/")
+	}
 	payloadFields := map[string]any{
-		"model": probeModelID(baseURL, model),
+		"model": wireModel,
 		"messages": []map[string]any{
 			{"role": "user", "content": testKeyUserContent},
 		},
@@ -173,9 +179,21 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 		"stream":     false,
 	}
 	vertexProbe := upstream.IsVertexProject(baseURL) || upstream.IsVertexExpress(baseURL)
-	if vertexProbe && !isAnthropic && strings.HasPrefix(strings.TrimPrefix(model, "google/"), "gemini-") {
+	geminiID := strings.TrimPrefix(strings.ToLower(wireModel), "google/")
+	geminiProbe := !isAnthropic && (studio || vertexProbe) && strings.HasPrefix(geminiID, "gemini-")
+	if geminiProbe {
 		payloadFields["max_tokens"] = 256
-		payloadFields["reasoning_effort"] = "low"
+		switch {
+		case vertexProbe, strings.HasPrefix(geminiID, "gemini-3"), strings.HasPrefix(geminiID, "gemini-4"):
+			payloadFields["reasoning_effort"] = "low"
+		case strings.HasPrefix(geminiID, "gemini-2.5-flash"):
+			payloadFields["reasoning_effort"] = "none"
+		case strings.HasPrefix(geminiID, "gemini-2.5-pro"):
+			// The OpenAI compatibility endpoint maps low to a 1,024-token
+			// thinking budget. Leave space for the answer as well.
+			payloadFields["reasoning_effort"] = "low"
+			payloadFields["max_tokens"] = 1280
+		}
 	}
 	payload, _ := json.Marshal(payloadFields)
 
@@ -220,10 +238,10 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 	if upResp.StatusCode >= 200 && upResp.StatusCode < 300 {
 		resp.Valid = true
 		resp.ReplyText = truncateRunes(obs.ScrubStringWithSecrets(extractReplyText(bodyBytes, isAnthropic), key.Key), testKeyMaxReplyRunes)
-		if vertexProbe && strings.TrimSpace(resp.ReplyText) == "" {
+		if (geminiProbe || vertexProbe) && resp.ReplyText == "" {
 			resp.Valid = false
 			resp.Reason = scheduler.ReasonBadResponse
-			resp.Error = "Vertex AI 模型未返回正文"
+			resp.Error = "上游返回成功，但模型未返回正文"
 		}
 		s.recordTestKeyTrace(resp, testKeyTry(resp, upResp.StatusCode, latency, resp.Reason, "", resp.Error, resp.RequestID))
 		s.writeTestKeyResult(w, http.StatusOK, resp)
@@ -240,6 +258,12 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 	resp.Error = errText
 	s.recordTestKeyTrace(resp, testKeyTry(resp, upResp.StatusCode, latency, reason, errType, errText, resp.RequestID))
 	s.writeTestKeyResult(w, http.StatusOK, resp)
+}
+
+func isGoogleStudioProbe(baseURL string) bool {
+	parsed, err := url.Parse(baseURL)
+	return err == nil && parsed.Scheme == "https" && strings.EqualFold(parsed.Hostname(), "generativelanguage.googleapis.com") &&
+		strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/openai")
 }
 
 // selectTestKey resolves the key the operator pointed at. key_id wins, then
@@ -401,7 +425,7 @@ func scrubTestKeyText(raw, secret string) string {
 // extractReplyText pulls the plain text answer out of a 200 body.
 // OpenAI: choices[0].message.content (string, or an array of text parts).
 // Anthropic: content[] entries whose type is "text", concatenated.
-// Unrecognized shapes return "" — a 200 is still a valid key.
+// Unrecognized shapes return an empty string.
 func extractReplyText(body []byte, anthropic bool) string {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return ""

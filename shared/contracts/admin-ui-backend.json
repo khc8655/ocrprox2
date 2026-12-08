@@ -397,7 +397,7 @@
       },
       "response": {
         "ok": "boolean (true when the probe ran and produced a verdict; false on preflight rejection)",
-        "valid": "boolean (upstream 2xx, even when no reply text could be extracted)",
+        "valid": "boolean (upstream 2xx; Gemini on Google AI Studio and Vertex also requires reply text)",
         "status": "integer (upstream HTTP status; 0 for transport failure)",
         "latency_ms": "integer",
         "provider": "string",
@@ -417,7 +417,7 @@
         "401": "admin authentication required",
         "503": "config unavailable"
       },
-      "semantics": "Model inference probe (one 你好, max_tokens 16, stream false, 20s, no retry, no scheduler, no cooldown). Full records a probe RequestTrace (source=probe, endpoint=/admin/test-key) and skips the usage ledger. It does not write Key verification state or configuration.",
+      "semantics": "Model inference probe (one 你好, normally max_tokens 16, stream false, 20s, no retry, no scheduler, no cooldown). Google AI Studio and Vertex Gemini use a larger output allowance and reduced thinking where supported. Empty Gemini replies report bad_response. Full records a probe RequestTrace (source=probe, endpoint=/admin/test-key) and skips the usage ledger. It does not write Key verification state or configuration.",
       "$note": "中枢不做 Key 探测（2026-11-29）：hub 端实现已删除，仅 Full 节点保留。"
     },
     "vault_manifest": {
