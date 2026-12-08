@@ -62,7 +62,6 @@
 
   --chart-output: #a5b4fc;
   --overview-bar-h: 136px;
-  --overview-metric-number: 26px;
   --overview-log-min: 640px;
   --overview-traffic-min: 60rem;
   --sources-table-min: 46rem;
@@ -85,13 +84,17 @@
   --gap-5: 20px;
   --gap-6: 24px;
 
-  /* 字号：标题 / 主导航 / 正文 / 控件 / 说明。CJK 小字号不用 600 字重，
-     强调交给字号与颜色（沿用 v1 的经验）。 */
-  --fs-title: 20px;
-  --fs-nav: 16px;
+  /* 主数字、弹框标题、分区与导航、正文、控件和辅助信息。 */
+  --fs-metric: 24px;
+  --fs-metric-sm: 20px;
+  --fs-dialog: 18px;
+  --fs-heading: 16px;
+  --fs-nav: var(--fs-heading);
   --fs-body: 14px;
   --fs-ctl: 13px;
   --fs-note: 12px;
+  --lh-metric: 1.2;
+  --lh-heading: 1.35;
   --lh-note: 1.5;
 
   /* 布局：页面最大宽 / 确认弹框宽 / 窄弹框宽 / 宽弹框宽 */
@@ -272,7 +275,7 @@ html { scrollbar-gutter: stable; }
 }
 
 .brand-name {
-  font-size: var(--fs-body);
+  font-size: var(--fs-heading);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--fg);
@@ -524,7 +527,7 @@ html { scrollbar-gutter: stable; }
   background-color: var(--surface);
   color: var(--fg);
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   outline: none;
   transition: border-color 0.15s ease;
 }
@@ -558,7 +561,7 @@ html { scrollbar-gutter: stable; }
 }
 
 .input--code {
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
 }
 
 .textarea {
@@ -593,9 +596,9 @@ html { scrollbar-gutter: stable; }
   grid-column: 1 / -1;
 }
 
-/* 标签在上方（12px --fg-2）。 */
+/* 表单标签与辅助说明分档。 */
 .form-label {
-  font-size: var(--fs-note);
+  font-size: var(--fs-ctl);
   font-weight: 500;
   color: var(--fg-2);
   display: flex;
@@ -725,7 +728,8 @@ input[type="checkbox"] {
 
 .block-title {
   margin: 0;
-  font-size: var(--fs-body);
+  font-size: var(--fs-heading);
+  line-height: var(--lh-heading);
   font-weight: 500;
   color: var(--fg);
 }
@@ -756,7 +760,8 @@ input[type="checkbox"] {
 
 .card-title {
   margin: 0;
-  font-size: var(--fs-body);
+  font-size: var(--fs-heading);
+  line-height: var(--lh-heading);
   font-weight: 500;
   color: var(--fg);
   display: flex;
@@ -919,7 +924,7 @@ button.row {
   gap: var(--gap-2);
   flex: 0 0 auto;
   min-width: var(--row-status-w);
-  font-size: var(--fs-note);
+  font-size: var(--fs-ctl);
   color: var(--fg-2);
   white-space: nowrap;
 }
@@ -968,10 +973,10 @@ button.row {
   font-size: var(--fs-ctl);
 }
 
-/* 表头 12px --fg-2 无底色。 */
+/* 表头与数据同号，通过字重和颜色区分。 */
 .data-table th {
   text-align: left;
-  font-size: var(--fs-note);
+  font-size: var(--fs-ctl);
   font-weight: 500;
   color: var(--fg-2);
   padding: 9px 12px;
@@ -1026,8 +1031,6 @@ button.row {
 .data-table .fields { flex-wrap: nowrap; }
 
 /* Full 概览 · 请求与逐次尝试 */
-.overview-traffic,
-.overview-errors { font-size: var(--fs-note); }
 .overview-traffic { min-width: var(--overview-traffic-min); }
 .sources-table { min-width: var(--sources-table-min); }
 .reqlog-row { cursor: pointer; }
@@ -1379,7 +1382,7 @@ button.row {
 }
 
 .form-2col > label {
-  font-size: var(--fs-note);
+  font-size: var(--fs-ctl);
   color: var(--fg-2);
   text-align: right;
   white-space: nowrap;
@@ -1393,16 +1396,16 @@ button.row {
   grid-column: 1 / -1;
 }
 
-/* 弹框内分节：细线 + 小号灰色节标题，不用卡片套卡片。 */
+/* 弹框内分节与字段平齐，通过细线和字重区分。 */
 .dlg-secline {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-size: var(--fs-note);
+  font-size: var(--fs-body);
   font-weight: 500;
-  color: var(--muted);
+  color: var(--fg-2);
   border-top: 1px solid var(--line-2);
   padding-top: var(--gap-3);
   margin-top: var(--gap-1);
@@ -1469,8 +1472,9 @@ button.row {
 
 .dialog-title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--fs-dialog);
   font-weight: 500;
+  line-height: var(--lh-heading);
   color: var(--fg);
 }
 
@@ -1764,14 +1768,16 @@ button.row {
 }
 
 .kpi-label {
-  font-size: var(--fs-note);
+  font-size: var(--fs-ctl);
   font-weight: 400;
-  color: var(--muted);
+  color: var(--fg-2);
 }
 
-.kpi-value {
-  font-size: 24px;
+.kpi-value,
+.overview-metric strong {
+  font-size: var(--fs-metric);
   font-weight: 600;
+  line-height: var(--lh-metric);
   color: var(--fg);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -1814,8 +1820,6 @@ button.row {
 .overview-metric strong {
   display: block;
   margin: var(--gap-1) 0;
-  font-size: var(--overview-metric-number);
-  color: var(--fg);
 }
 .overview-metric strong.overview-fail,
 .overview-fail { color: var(--err); }
@@ -1836,7 +1840,12 @@ button.row {
   justify-content: space-between;
   gap: var(--gap-3);
 }
-.overview-chart-head h2 { margin: 0; font-size: var(--fs-ctl); }
+.overview-chart-head h2 {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 500;
+  line-height: var(--lh-heading);
+}
 .chart-legend {
   gap: var(--gap-3);
   color: var(--muted);
@@ -1880,7 +1889,6 @@ button.row {
   white-space: nowrap;
 }
 .overview-model-row { padding-block: var(--gap-2); gap: var(--gap-3); }
-.overview-model-row .name { font-size: var(--fs-ctl); }
 .overview-model-row .row-extra { width: var(--row-extra-w); }
 .overview-model-row .row-count { color: var(--fg); }
 .overview-model-share {
@@ -1974,7 +1982,7 @@ button.row {
 }
 .access-copy-row + .access-copy-row { border-top: 1px solid var(--line-2); }
 .access-copy-row small { display: block; color: var(--muted); font-size: var(--fs-note); }
-.access-copy-value { color: var(--fg); }
+.access-copy-value { color: var(--fg); font-size: var(--fs-body); }
 .access-model-entry {
   display: flex;
   align-items: center;
@@ -2309,8 +2317,9 @@ button.row {
     padding: 12px;
   }
 
-  .kpi-value {
-    font-size: 17px;
+  .kpi-value,
+  .overview-metric strong {
+    font-size: var(--fs-metric-sm);
   }
 
   .form-grid {
@@ -2479,14 +2488,23 @@ button.row {
 
 /* 分组卡片（组标题在卡片外，卡片内是行） */
 .glabel {
-  font-size: var(--fs-note);
-  color: var(--muted);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  line-height: var(--lh-heading);
+  color: var(--fg-2);
   margin: 18px 4px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+
+#fullOverviewBox > .glabel {
+  font-size: var(--fs-heading);
+  color: var(--fg);
+}
+
+.glabel .text-link { font-weight: 400; }
 
 #modelsList > .glabel:first-child {
   margin-top: 0;
@@ -2545,7 +2563,8 @@ button.row {
   padding: var(--gap-2) var(--gap-5);
   background: var(--surface-2);
   color: var(--fg-2);
-  font-size: var(--fs-note);
+  font-size: var(--fs-ctl);
+  font-weight: 500;
 }
 
 .provider-list-head > :first-child { grid-column: span 2; }
@@ -2555,7 +2574,6 @@ button.row {
   display: flex;
   align-items: center;
   gap: var(--gap-2);
-  font-size: var(--fs-ctl);
 }
 
 .provider-origin,
@@ -2876,7 +2894,7 @@ button.row {
   border-radius: var(--r-box);
   box-shadow: var(--shadow-pop);
   padding: var(--gap-2) var(--gap-3);
-  font-size: var(--fs-note);
+  font-size: var(--fs-ctl);
   font-weight: 400;
   line-height: var(--lh-note);
   color: var(--fg-2);
@@ -2910,9 +2928,10 @@ button.row {
 }
 
 /* 设置分节与控件行。 */
-#viewSettings { --fs-ctl: var(--fs-note); }
-
-#settingsContent .glabel { margin: var(--gap-3) var(--gap-1) var(--gap-1); }
+#settingsContent .glabel {
+  margin: var(--gap-3) var(--gap-1) var(--gap-1);
+  font-size: var(--fs-ctl);
+}
 #settingsContent #settingsGrpAccess > .glabel { margin-top: 0; }
 
 .sect-head {
@@ -2923,8 +2942,9 @@ button.row {
 
 .sect-head h2 {
   margin: 0;
-  font-size: var(--fs-body);
+  font-size: var(--fs-heading);
   font-weight: 500;
+  line-height: var(--lh-heading);
   color: var(--fg);
 }
 
@@ -2954,7 +2974,7 @@ button.row {
 .srow2 .t {
   flex: 1;
   min-width: 0;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3246,7 +3266,6 @@ button.row {
   .dialog-fields .segp { flex-wrap: wrap; }
   .krow-st > .fields { justify-content: flex-start; margin-top: 0; }
   .overview-metric { padding: var(--gap-2); }
-  .overview-metric strong { font-size: var(--fs-title); }
   .overview-bars { gap: var(--gap-1); }
   .overview-model-row .row-extra { width: auto; min-width: 0; flex: 0 1 22%; }
   .overview-model-row .row-count { min-width: 0; }
