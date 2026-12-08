@@ -288,49 +288,62 @@ describe('T1 Static Contracts & Schema Gate Suite', () => {
     });
   });
 
-  test('dialog backdrop dismisses only when the press starts and ends on the backdrop', () => {
+  test('all console dialogs stay open when a selection crosses the panel boundary', async () => {
     const source = readFileSync(join(projectRoot, 'shared/admin/js/core.js'), 'utf8');
-    const listeners = new Map();
-    const backdrop = {
-      id: 'modelEditDialog',
-      addEventListener(type, handler) { listeners.set(type, handler); },
-    };
+    const html = readFileSync(join(projectRoot, 'shared/admin/admin.html'), 'utf8');
+    const dialogs = new Map();
+    for (const [tag] of html.matchAll(/<div\b[^>]*>/g)) {
+      const classes = tag.match(/\bclass="([^"]*)"/)?.[1].split(/\s+/);
+      if (!classes?.includes('dialog')) continue;
+      const id = tag.match(/\bid="([^"]+)"/)?.[1];
+      assert.ok(id, 'each dialog needs an ID for its close action');
+      const listeners = new Map();
+      dialogs.set(id, {
+        id, listeners, hidden: true,
+        classList: { add() {}, remove() {} },
+        querySelector: () => null,
+        addEventListener(type, handler) { listeners.set(type, handler); },
+      });
+    }
+    assert.ok(dialogs.has('modelEditDialog') && dialogs.has('confirmDialog'));
     const document = {
-      getElementById: () => null,
-      querySelectorAll: () => [backdrop],
+      getElementById: (id) => dialogs.get(id) || null,
+      querySelectorAll: () => [...dialogs.values()],
       addEventListener: () => {},
     };
-    const initialize = runInNewContext(`${source}
-      (onClose) => {
-        registerDialog('modelEditDialog', onClose);
-        setupDialogs();
-      }
+    const { setupDialogs, confirmDialog } = runInNewContext(`${source}
+      ({ setupDialogs, confirmDialog })
     `, { document, window: {} });
-    let closes = 0;
-    initialize(() => { closes++; });
-    const text = {};
-    const dispatch = (type, target, button = 0) => listeners.get(type)?.({ target, button });
+    setupDialogs();
 
-    // A drag across the panel boundary can retarget click to the shared ancestor.
-    dispatch('pointerdown', text);
-    dispatch('pointerup', backdrop);
-    dispatch('click', backdrop);
-    assert.equal(closes, 0, 'dragging selected text to the backdrop keeps the editor open');
+    for (const [id, backdrop] of dialogs) {
+      const confirmation = id === 'confirmDialog' ? confirmDialog({ message: '测试文字' }) : null;
+      backdrop.hidden = false;
+      const text = {};
+      const dispatch = (type, target) => backdrop.listeners.get(type)?.({ target, button: 0 });
 
-    dispatch('pointerdown', backdrop);
-    dispatch('pointerup', text);
-    dispatch('click', backdrop);
-    assert.equal(closes, 0, 'a drag ending inside the editor keeps it open');
+      // A drag across the panel boundary can retarget click to the shared ancestor.
+      dispatch('pointerdown', text);
+      dispatch('pointerup', backdrop);
+      dispatch('click', backdrop);
+      assert.equal(backdrop.hidden, false, `${id}: selection ending on the backdrop keeps it open`);
 
-    dispatch('pointerdown', backdrop);
-    dispatch('pointercancel', backdrop);
-    dispatch('click', backdrop);
-    assert.equal(closes, 0, 'a canceled press cannot dismiss');
+      dispatch('pointerdown', backdrop);
+      dispatch('pointerup', text);
+      dispatch('click', backdrop);
+      assert.equal(backdrop.hidden, false, `${id}: drag ending inside keeps it open`);
 
-    dispatch('pointerdown', backdrop);
-    dispatch('pointerup', backdrop);
-    dispatch('click', backdrop);
-    assert.equal(closes, 1, 'a deliberate backdrop click still dismisses');
+      dispatch('pointerdown', backdrop);
+      dispatch('pointercancel', backdrop);
+      dispatch('click', backdrop);
+      assert.equal(backdrop.hidden, false, `${id}: canceled press cannot dismiss`);
+
+      dispatch('pointerdown', backdrop);
+      dispatch('pointerup', backdrop);
+      dispatch('click', backdrop);
+      assert.equal(backdrop.hidden, true, `${id}: a deliberate backdrop click still dismisses`);
+      if (confirmation) assert.equal(await confirmation, false);
+    }
   });
 
   describe('T1.ui_layout_and_zero_inline_style', () => {
