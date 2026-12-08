@@ -13,6 +13,11 @@ import { execFileSync } from 'node:child_process';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, '..');
+const [scopeArg = '--scope=full', ...extraArgs] = process.argv.slice(2);
+if (!/^--scope=(ui|admin|full)$/.test(scopeArg) || extraArgs.length) {
+  throw new Error('Usage: npm run verify:release -- --scope=ui|admin|full');
+}
+const scope = scopeArg.slice('--scope='.length);
 
 // Helper for formatting colored logs in terminal
 const colors = {
@@ -57,7 +62,7 @@ function runCmd(cmd, args, opts = {}) {
 }
 
 console.log(`${colors.bold}${colors.cyan}============================================================`);
-console.log(`🚀 LLMProxy2 Automated Release Gatekeeper (G1 ~ G6)`);
+console.log(`🚀 LLMProxy2 Release Gatekeeper (${scope})`);
 console.log(`============================================================${colors.reset}`);
 
 // ============================================================================
@@ -87,6 +92,11 @@ try {
 
   if (!Array.isArray(versionJson.changelog) || versionJson.changelog.length === 0) {
     throw new Error('version.json changelog must be a non-empty array');
+  }
+  const mainGo = readFileSync(join(projectRoot, 'cmd/llmproxy/main.go'), 'utf8');
+  if (mainGo.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1] !== versionJson.version ||
+      mainGo.match(/^\s*AppVersion\s*=\s*"([^"]+)"/m)?.[1] !== versionJson.semver) {
+    throw new Error('cmd/llmproxy/main.go version defaults must match version.json');
   }
   logSuccess(`version.json verified (version: ${versionJson.version}, semver: ${versionJson.semver})`);
 
@@ -132,12 +142,13 @@ try {
   const rootInstallPath = join(projectRoot, 'install.sh');
   const beforeRootInstall = existsSync(rootInstallPath) ? readFileSync(rootInstallPath, 'utf8') : '';
 
-  // 1. Run preset catalog build
-  runCmd('node', ['shared/presets/build-catalog.mjs']);
-  if (!existsSync(catalogPath)) {
-    throw new Error('shared/presets/catalog.json was not generated');
+  if (scope === 'full') {
+    runCmd('node', ['shared/presets/build-catalog.mjs']);
+    if (!existsSync(catalogPath)) {
+      throw new Error('shared/presets/catalog.json was not generated');
+    }
+    logSuccess('Presets catalog generated successfully');
   }
-  logSuccess('Presets catalog generated successfully');
 
   // 2. Run admin UI build
   runCmd('node', ['shared/admin/build.mjs']);
@@ -160,11 +171,12 @@ try {
     }
   }
 
-  // 3. Check Go build
-  runCmd('go', ['build', '-trimpath', '-o', '/dev/null', './cmd/llmproxy'], {
-    env: { ...process.env, CGO_ENABLED: '0' },
-  });
-  logSuccess('Go binary compiles cleanly with CGO_ENABLED=0');
+  if (scope === 'full') {
+    runCmd('go', ['build', '-trimpath', '-o', '/dev/null', './cmd/llmproxy'], {
+      env: { ...process.env, CGO_ENABLED: '0' },
+    });
+    logSuccess('Go binary compiles cleanly with CGO_ENABLED=0');
+  }
 
   // 4. Verify zero build drift (generated files match existing files without unexpected divergence)
   const afterCatalog = readFileSync(catalogPath, 'utf8');
@@ -197,41 +209,45 @@ try {
 // ============================================================================
 // Gate G3 & G4: 契约守卫与 Profile/Schema 对齐 (T1 Contract Guards & Schema Alignment)
 // ============================================================================
-logHeader('G3 & G4', '前后端契约守卫与 Profile/Schema 双向对齐 (T1 Contracts)');
-try {
-  runCmd('node', [
-    '--test',
-    'tests/t1_contracts/verify_contracts.test.mjs',
-    'scripts/model-catalog/build-catalog.test.mjs',
-  ]);
-  logSuccess('[G3 & G4 PASS] T1 contracts, model catalog, route guards, UI limits, and settings schema 100% passed');
-} catch (err) {
-  logFailure('G3 & G4', 'T1 contracts gate failed', err);
+if (scope !== 'ui') {
+  logHeader('G3 & G4', '前后端契约守卫与 Profile/Schema 双向对齐 (T1 Contracts)');
+  try {
+    runCmd('node', [
+      '--test',
+      'tests/t1_contracts/verify_contracts.test.mjs',
+      'scripts/model-catalog/build-catalog.test.mjs',
+    ]);
+    logSuccess('[G3 & G4 PASS] T1 contracts, model catalog, route guards, UI limits, and settings schema 100% passed');
+  } catch (err) {
+    logFailure('G3 & G4', 'T1 contracts gate failed', err);
+  }
 }
 
 // ============================================================================
 // Gate G5: 全量测试与并发竞争检测 (Test Suites & Race Detection)
 // ============================================================================
-logHeader('G5', '全量测试与并发竞争检测 (Test Suites & Race Detection)');
-try {
-  // 1. EdgeOne Hub unit & projection tests
-  console.log(`\n  ${colors.bold}• Running EdgeOne Hub tests...${colors.reset}`);
-  runCmd('node', ['--test', 'edgeone-hub/test/hub.test.mjs']);
-  logSuccess('EdgeOne Hub unit tests passed');
+if (scope === 'full') {
+  logHeader('G5', '全量测试与并发竞争检测 (Test Suites & Race Detection)');
+  try {
+    // 1. EdgeOne Hub unit & projection tests
+    console.log(`\n  ${colors.bold}• Running EdgeOne Hub tests...${colors.reset}`);
+    runCmd('node', ['--test', 'edgeone-hub/test/hub.test.mjs']);
+    logSuccess('EdgeOne Hub unit tests passed');
 
-  // 2. Go test with -race
-  console.log(`\n  ${colors.bold}• Running Go unit tests with -race detector...${colors.reset}`);
-  runCmd('go', ['test', '-race', './...']);
-  logSuccess('All Go packages passed race detection cleanly');
+    // 2. Go test with -race
+    console.log(`\n  ${colors.bold}• Running Go unit tests with -race detector...${colors.reset}`);
+    runCmd('go', ['test', '-race', './...']);
+    logSuccess('All Go packages passed race detection cleanly');
 
-  // 3. T3 Blackbox E2E Suite
-  console.log(`\n  ${colors.bold}• Running T3 blackbox E2E suite...${colors.reset}`);
-  runCmd('node', ['--test', 'tests/t3_e2e/e2e.test.mjs']);
-  logSuccess('T3 blackbox E2E tests passed cleanly');
+    // 3. T3 Blackbox E2E Suite
+    console.log(`\n  ${colors.bold}• Running T3 blackbox E2E suite...${colors.reset}`);
+    runCmd('node', ['--test', 'tests/t3_e2e/e2e.test.mjs']);
+    logSuccess('T3 blackbox E2E tests passed cleanly');
 
-  logSuccess('[G5 PASS] Hub tests, Go race tests, and T3 E2E tests all passed');
-} catch (err) {
-  logFailure('G5', 'Test suites or race detector failed', err);
+    logSuccess('[G5 PASS] Hub tests, Go race tests, and T3 E2E tests all passed');
+  } catch (err) {
+    logFailure('G5', 'Test suites or race detector failed', err);
+  }
 }
 
 // ============================================================================
@@ -314,7 +330,7 @@ try {
               matchedKey.toLowerCase().includes('sample');
 
             if (!isTestKey) {
-              violations.push(`Potential real API key '${matchedKey.slice(0, 8)}...' detected in ${fullPath}`);
+              violations.push(`Potential real API key detected in ${fullPath}`);
             }
           }
 
@@ -334,7 +350,7 @@ try {
               const isSynthetic = isRepeatedChar || isRepeatedPattern || isDocExample || (isTestFile && (hexPart.includes('0123456789abcdef') || hexPart.startsWith('000000')));
 
               if (!isSynthetic) {
-                violations.push(`Potential real leaked node token '${token.slice(0, 16)}...' detected in ${fullPath}`);
+                violations.push(`Potential real leaked node token detected in ${fullPath}`);
               }
             }
           }
@@ -383,11 +399,13 @@ try {
 // Summary
 // ============================================================================
 console.log(`\n${colors.bold}${colors.green}============================================================`);
-console.log(`🎉 ALL G1 ~ G6 RELEASE GATES PASSED!`);
+console.log(`🎉 RELEASE GATES PASSED (${scope})`);
 console.log(`   - G1: Version & License Consistency    [PASS]`);
 console.log(`   - G2: Deterministic Build & Zero Drift [PASS]`);
-console.log(`   - G3: Contracts & Route Guard          [PASS]`);
-console.log(`   - G4: Schema & Profile Alignment       [PASS]`);
-console.log(`   - G5: Hub Tests & Go Race Detector     [PASS]`);
+if (scope !== 'ui') {
+  console.log(`   - G3: Contracts & Route Guard          [PASS]`);
+  console.log(`   - G4: Schema & Profile Alignment       [PASS]`);
+}
+if (scope === 'full') console.log(`   - G5: Hub Tests & Go Race Detector     [PASS]`);
 console.log(`   - G6: Secret Scan & Workspace Clean    [PASS]`);
 console.log(`============================================================${colors.reset}\n`);

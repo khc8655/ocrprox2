@@ -140,7 +140,7 @@ PROXY_API_KEY=<默认客户端CLIENT_KEY>
 官方镜像基于 `scratch` 构建，仅含静态二进制、CA 证书与 tzdata，约 **12.8 MB**，支持 `linux/amd64` 与 `linux/arm64`：
 
 ```
-ghcr.io/khc8655/ocrprox2:latest         # main 分支最新构建
+ghcr.io/khc8655/ocrprox2:latest         # 最近正式发布
 ghcr.io/khc8655/ocrprox2:<version>      # 生产建议固定版本，如 v20261119-04
 ```
 

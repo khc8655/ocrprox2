@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check changed areas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Select checks for this update
+        id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git merge-base --is-ancestor "$BASE" "$GITHUB_SHA" 2>/dev/null; then
+            plan=$(node scripts/release-plan.mjs "$BASE" "$GITHUB_SHA")
+            scope=$(jq -er .scope <<<"$plan")
+          else
+            scope=full
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
+      - if: steps.plan.outputs.scope != 'none'
+        run: npm ci
+      - uses: actions/setup-go@v5
+        if: steps.plan.outputs.scope == 'full'
+        with:
+          go-version-file: go.mod
+
+      - name: Check UI and contracts
+        if: steps.plan.outputs.scope == 'ui' || steps.plan.outputs.scope == 'admin'
+        env:
+          SCOPE: ${{ steps.plan.outputs.scope }}
+        run: npm run verify:release -- "--scope=$SCOPE"
+
+      - name: Check runtime changes
+        if: steps.plan.outputs.scope == 'full'
+        run: |
+          npm run check
+          npm run test:release-flow
+
+      - name: Check generated files
+        if: steps.plan.outputs.scope != 'none'
+        run: git diff --exit-code --name-only

@@ -135,7 +135,7 @@ go test -race ./...
 # 4. 运行全量三层测试（T1 契约 + T2 单元 + T3 黑盒 E2E）
 npm run test:full
 
-# 5. 发版前执行 G1~G6 六道门禁校验
+# 5. 本地诊断时可独立运行全量发布门禁
 npm run verify:release
 ```
 
@@ -268,7 +268,7 @@ ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') \
 官方镜像发布在 GitHub Container Registry，基于 `scratch` 构建，仅打包静态二进制 + CA 证书 + tzdata（约 **12.8 MB**），支持 `linux/amd64` 与 `linux/arm64` 双架构：
 
 ```
-ghcr.io/khc8655/ocrprox2:latest        # main 分支最新构建
+ghcr.io/khc8655/ocrprox2:latest        # 最近正式发布
 ghcr.io/khc8655/ocrprox2:v20261119-04  # 指定版本（生产建议固定版本号）
 ```
 
@@ -307,7 +307,4 @@ mkdir -p "$(pwd)/llmproxy-data" && docker run -d --name llmproxy-full --restart 
 
 ### 6.3 GitHub Actions 自动化 CI/CD
 
-本仓库已配置完善的 GitHub Actions 工作流（[`.github/workflows/ci-release.yml`](.github/workflows/ci-release.yml)）：
-- **每次 Push (`main`) 与 Pull Request**：自动触发 `verify-gates` 任务，运行 G1~G6 全量门禁（T1 契约守卫、EdgeOne Hub 单测、Go `-race` 并发竞争检测、T3 真实进程黑盒 E2E、敏感私钥与凭据扫描）；
-- **推送版本 Tag (`v*` 如 `v20261119-04`)**：构建和发布 Linux amd64 / arm64 静态二进制及 SHA256 校验清单；
-- **容器镜像发布（`docker-release` job）**：分 `linux/amd64` 与 `linux/arm64` 构建推送到 `ghcr.io/khc8655/ocrprox2`，再用 `docker/buildx imagetools` 组装多架构 manifest——`main` 分支推 `latest` 标签，`v*` Tag 推版本号标签。
+`main` 和 Pull Request 运行[按改动范围选择的日常检查](.github/workflows/ci.yml)。EdgeOne 从 `main` 独立部署 Hub。节点正式发布由[发布工作流](.github/workflows/ci-release.yml)验证候选提交并生成两种 Linux 产物，再按成功的 Run ID 发布同一份产物。操作见[发版规范](docs/RELEASE_SPEC.md#四-独立部署与节点发布)。

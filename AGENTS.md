@@ -15,12 +15,12 @@
 
 ## 2. 两条车道：默认走快速迭代
 
-| | 快速迭代（默认） | 发版 |
+| | 快速迭代（默认） | 节点发版 |
 |---|---|---|
 | 什么时候 | 日常改动、修 bug、调界面 | 用户说「发版」 |
-| 检查 | 按第 3 节选择与改动相关的检查 | `npm run verify:release`（G1–G6，约 30 秒） |
-| 提交 | 改完即可提交到 `main`，不升版本号 | 升版本号 → 门禁 → 提交 → tag → 推送 |
-| 推送 | 推 `main` 会触发中枢部署和 CI，可以推 | 推 `main` + tag，tag 触发二进制与镜像发布 |
+| 检查 | 按第 3 节选择与改动相关的检查 | CI 按上一正式版本到候选提交的完整差异选择门禁 |
+| 提交 | 改完即可提交到 `main`，不升版本号 | 升版本号并生成一致的构建产物，再提交候选版本 |
+| 推送 | `main` 触发中枢独立部署和日常 CI | 候选提交上 `main` 后，验证与发布分两次手动触发 |
 
 **快速迭代**：改代码 → 验证受影响的部分 → 提交。
 不需要每次改动都写 CHANGELOG，改动先记在 CHANGELOG 顶部的 `## [Unreleased]`，发版时整理。
@@ -29,11 +29,8 @@
 1. `version.json`：`version`（`vYYYYMMDD-NN`）、`semver`、`release_date`、`title`、`changelog`；
    同步改 `cmd/llmproxy/main.go` 里的 `version` 和 `AppVersion` 两个字面量（有测试守着）；
    把 CHANGELOG 的 `[Unreleased]` 改成 `## [vYYYYMMDD-NN] - 日期`。
-2. `npm run build:presets && npm run build:admin && npm run verify:release`，G1–G6 必须全过。
-3. **一条命令完成提交、打 tag、推送**，前一步失败后面就不执行：
-   `git add -A && git commit -m "release: vX (semver) 摘要" && git tag vX && git push origin main && git push origin vX`
-   打 tag 前确认 `git log -1` 是这次的 `release:` 提交（曾经出过 tag 打在上一版的事故）。
-4. 等 CI 的 tag 构建变绿，确认 Linux 构建机的 `--version` 检查通过，再下载 Linux amd64 / arm64 产物核对 `SHA256SUMS`。
+2. 本地运行 `npm run build:presets && npm run build:admin`，提交版本文件与生成产物，推送候选提交到 `main`。
+3. 按[发布流程](docs/RELEASE_SPEC.md#四-独立部署与节点发布)触发验证构建，使用成功的 Run ID 发布同一份产物。CI 创建指向该提交的 tag，发布后下载 Linux 两种架构的产物核对 `SHA256SUMS`。
 
 线上中枢的实机冒烟（T4）只在改了 `edgeone-hub/` 且用户要求时做。
 

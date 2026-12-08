@@ -1,176 +1,184 @@
-name: CI & Release
+name: Node Release
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
-  pull_request:
-    branches:
-      - main
+  workflow_dispatch:
+    inputs:
+      verified_run:
+        description: "Leave empty to verify and build. Enter its successful run ID to publish."
+        type: string
+        required: false
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  verify-gates:
-    name: Verify Release Gates (G1~G6)
+  prepare:
+    name: Verify and package node release
+    if: inputs.verified_run == '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install frontend build dependencies
-        run: npm ci
-
-      - name: Setup Go 1.22+
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: 'go.mod'
-
-      - name: Run G1~G6 Release Gatekeeper
-        run: npm run verify:release
-
-  build-release:
-    name: Build & Release Artifacts
-    needs: verify-gates
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install frontend build dependencies
-        run: npm ci
-
-      - name: Setup Go 1.22+
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: 'go.mod'
-
-      - name: Cross-compile Release Binaries
-        run: npm run build:release
-
-      - name: Verify Linux Release Binaries
-        working-directory: dist
+      - name: Plan from the last published release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum --strict -c SHA256SUMS
-          version=$(node -p "require('../version.json').version")
-          semver=$(node -p "require('../version.json').semver")
-          commit=$(git rev-parse --short HEAD)
-          actual=$(./llmproxy-linux-amd64 --version)
-          printf '%s\n' "$actual"
-          test "$actual" = "llmproxy ${version} (semver ${semver}, commit ${commit})"
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          mkdir -p dist
+          node scripts/release-plan.mjs "$previous" "$GITHUB_SHA" --candidate > dist/release-plan.json
+          scope=$(jq -r '.scope | if . == "none" then "ui" else . end' dist/release-plan.json)
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          jq -r '"Release \(.version) · \(.base)..\(.commit) · scope \(.scope)"' dist/release-plan.json >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Workflow Artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: llmproxy2-release-binaries
+          node-version: '20'
+      - run: npm ci
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run selected gates once
+        env:
+          RELEASE_SCOPE: ${{ steps.plan.outputs.scope }}
+        run: |
+          npm run test:release-flow
+          npm run verify:release -- "--scope=$RELEASE_SCOPE"
+          git diff --exit-code --name-only
+
+      - name: Build and verify Linux artifacts
+        run: |
+          npm run build:release -- --skip-assets
+          node scripts/verify-release-assets.mjs dist --execute
+          jq -r '.changelog[] | "- " + .' version.json > dist/release-notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-node-release-${{ github.run_attempt }}
           path: |
             dist/llmproxy-linux-amd64
             dist/llmproxy-linux-arm64
             dist/SHA256SUMS
+            dist/release-plan.json
+            dist/release-notes.md
+          if-no-files-found: error
 
-      - name: Publish GitHub Release (v* Tags Only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/llmproxy-linux-amd64
-            dist/llmproxy-linux-arm64
-            dist/SHA256SUMS
-          name: Release ${{ github.ref_name }}
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  docker-release:
-    name: Build & Push Container Image (ghcr.io)
-    needs: build-release
+  publish:
+    name: Publish verified node release
+    if: inputs.verified_run != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: node-release-publication
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+      packages: write
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Download Release Binaries
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: llmproxy2-release-binaries
-          path: dist
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Set up QEMU (multi-arch emulation)
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Read release metadata
-        id: meta
+      - name: Download and validate the successful run's artifacts
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_RUN: ${{ inputs.verified_run }}
         run: |
-          VERSION=$(node -p "require('./version.json').version")
-          SEMVER=$(node -p "require('./version.json').semver")
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+          [[ "$VERIFIED_RUN" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .event == "workflow_dispatch" and .head_branch == "main" and
+            .head_repository.full_name == $repo and .conclusion == "success" and
+            (.path | split("@")[0]) == ".github/workflows/ci-release.yml"
+          ' <<<"$run" > /dev/null
+          attempt=$(jq -er '.run_attempt' <<<"$run")
+          sha=$(jq -er '.head_sha' <<<"$run")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$sha" "$GITHUB_SHA"
+          gh run download "$VERIFIED_RUN" --repo "$GITHUB_REPOSITORY" --name "verified-node-release-$attempt" --dir dist
+          node scripts/verify-release-assets.mjs dist
+          plan=dist/release-plan.json
+          base=$(jq -er '.base' "$plan")
+          version=$(jq -er '.version' "$plan")
+          semver=$(jq -er '.semver' "$plan")
+          [[ "$base" =~ ^v[0-9]{8}-[0-9]{2}$ && "$version" =~ ^v[0-9]{8}-[0-9]{2}$ && "$version" > "$base" ]]
+          [[ "$semver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          baseline_sha=$(git rev-parse "refs/tags/${base}^{commit}")
+          jq -e --arg sha "$sha" --arg baseline "$baseline_sha" \
+            '.commit == $sha and .baseline == $baseline' "$plan" > /dev/null
+          git show "$sha:version.json" | jq -e --arg version "$version" --arg semver "$semver" \
+            '.version == $version and .semver == $semver' > /dev/null
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          resume=false
+          if [[ "$previous" == "$version" ]]; then
+            # Resume promotion of latest after an interrupted post-release step.
+            test "$(git rev-parse "refs/tags/${version}^{commit}")" = "$sha"
+            published=$(mktemp -d)
+            gh release download "$version" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$published"
+            cmp "$published/SHA256SUMS" dist/SHA256SUMS
+            resume=true
+          else
+            test "$previous" = "$base"
+            if git show-ref --verify --quiet "refs/tags/$version"; then
+              test "$(git rev-parse "refs/tags/${version}^{commit}")" = "$sha"
+            fi
+          fi
+          printf 'version=%s\nsemver=%s\nsha=%s\nresume=%s\n' "$version" "$semver" "$sha" "$resume" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+        if: steps.candidate.outputs.resume == 'false'
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ github.token }}
 
-      # Images are pushed for both architectures so the panel's one-liner works
-      # on x86_64 and arm64 hosts alike. Tags: latest on main, version on tags.
-      - name: Build and push (linux/amd64)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64
-          push: true
-          build-args: |
-            TARGETARCH=amd64
-            VERSION=${{ steps.meta.outputs.version }}
-            SEMVER=${{ steps.meta.outputs.semver }}
-            COMMIT=${{ github.sha }}
-          tags: |
-            ghcr.io/khc8655/ocrprox2:${{ github.sha }}-amd64
-            ${{ startsWith(github.ref, 'refs/tags/v') && format('ghcr.io/khc8655/ocrprox2:{0}-amd64', github.ref_name) || format('ghcr.io/khc8655/ocrprox2:latest-amd64') }}
-
-      - name: Build and push (linux/arm64)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/arm64
-          push: true
-          build-args: |
-            TARGETARCH=arm64
-            VERSION=${{ steps.meta.outputs.version }}
-            SEMVER=${{ steps.meta.outputs.semver }}
-            COMMIT=${{ github.sha }}
-          tags: |
-            ghcr.io/khc8655/ocrprox2:${{ github.sha }}-arm64
-            ${{ startsWith(github.ref, 'refs/tags/v') && format('ghcr.io/khc8655/ocrprox2:{0}-arm64', github.ref_name) || format('ghcr.io/khc8655/ocrprox2:latest-arm64') }}
-
-      - name: Assemble multi-arch manifest
+      - name: Publish versioned images and GitHub Release
+        if: steps.candidate.outputs.resume == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.candidate.outputs.version }}
+          SEMVER: ${{ steps.candidate.outputs.semver }}
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
         run: |
-          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then TAG=latest; else TAG="${GITHUB_REF_NAME}"; fi
-          docker buildx imagetools create \
-            -t "ghcr.io/khc8655/ocrprox2:${TAG}" \
-            "ghcr.io/khc8655/ocrprox2:${GITHUB_SHA}-amd64" \
-            "ghcr.io/khc8655/ocrprox2:${GITHUB_SHA}-arm64"
-          docker buildx imagetools inspect "ghcr.io/khc8655/ocrprox2:${TAG}"
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          context=$(mktemp -d)
+          mkdir "$context/dist"
+          cp dist/llmproxy-linux-{amd64,arm64} "$context/dist"
+          git show "$CANDIDATE_SHA:Dockerfile" > "$context/Dockerfile"
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --push \
+              --build-arg "TARGETARCH=$arch" --build-arg "VERSION=$VERSION" \
+              --build-arg "SEMVER=$SEMVER" --build-arg "COMMIT=$CANDIDATE_SHA" \
+              --tag "$image:$VERSION-$arch" --tag "$image:$CANDIDATE_SHA-$arch" "$context"
+          done
+          docker buildx imagetools create --tag "$image:$VERSION" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          if ! git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$VERSION" -f "sha=$CANDIDATE_SHA" > /dev/null
+          fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Release $VERSION" --notes-file dist/release-notes.md --latest \
+            dist/llmproxy-linux-amd64 dist/llmproxy-linux-arm64 dist/SHA256SUMS
+
+      - name: Promote the released images to latest
+        env:
+          VERSION: ${{ steps.candidate.outputs.version }}
+        run: |
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          for arch in amd64 arm64; do
+            docker buildx imagetools create --tag "$image:latest-$arch" "$image:$VERSION-$arch"
+          done
+          docker buildx imagetools create --tag "$image:latest" "$image:$VERSION"
+          docker buildx imagetools inspect "$image:latest"

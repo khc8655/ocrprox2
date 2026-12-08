@@ -14,6 +14,11 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, '..');
+const buildArgs = process.argv.slice(2);
+if (buildArgs.length > 1 || (buildArgs.length === 1 && buildArgs[0] !== '--skip-assets')) {
+  throw new Error('Usage: npm run build:release -- [--skip-assets]');
+}
+const skipAssets = buildArgs.length === 1;
 
 const colors = {
   reset: '\x1b[0m',
@@ -57,32 +62,34 @@ try {
 
 logOk(`Version: ${version} (semver: ${semver}, commit: ${commit})`);
 
-// 2. Build catalog & admin assets
-logStep('2. Compiling shared preset catalog and admin UI');
-execFileSync('node', ['shared/presets/build-catalog.mjs'], {
-  cwd: projectRoot,
-  stdio: 'inherit',
-});
-logOk('Presets catalog built');
+if (!skipAssets) {
+  // 2. Build catalog & admin assets
+  logStep('2. Compiling shared preset catalog and admin UI');
+  execFileSync('node', ['shared/presets/build-catalog.mjs'], {
+    cwd: projectRoot,
+    stdio: 'inherit',
+  });
+  logOk('Presets catalog built');
 
-execFileSync('node', ['shared/admin/build.mjs'], {
-  cwd: projectRoot,
-  stdio: 'inherit',
-});
-logOk('Admin UI built');
+  execFileSync('node', ['shared/admin/build.mjs'], {
+    cwd: projectRoot,
+    stdio: 'inherit',
+  });
+  logOk('Admin UI built');
 
-// 3. Sync admin dist to internal/admin/assets/index.html to ensure zero drift
-logStep('3. Synchronizing embedded assets');
-const sharedDistHtml = join(projectRoot, 'shared/admin/dist/index.html');
-const internalAssetHtml = join(projectRoot, 'internal/admin/assets/index.html');
-if (existsSync(internalAssetHtml) && existsSync(sharedDistHtml)) {
-  const sharedContent = readFileSync(sharedDistHtml);
-  const internalContent = readFileSync(internalAssetHtml);
-  if (!sharedContent.equals(internalContent)) {
-    copyFileSync(sharedDistHtml, internalAssetHtml);
-    logOk('Updated internal/admin/assets/index.html from shared/admin/dist/index.html');
-  } else {
-    logOk('Embedded assets are already identical');
+  // 3. Sync admin dist to internal/admin/assets/index.html to ensure zero drift
+  logStep('3. Synchronizing embedded assets');
+  const sharedDistHtml = join(projectRoot, 'shared/admin/dist/index.html');
+  const internalAssetHtml = join(projectRoot, 'internal/admin/assets/index.html');
+  if (existsSync(internalAssetHtml) && existsSync(sharedDistHtml)) {
+    const sharedContent = readFileSync(sharedDistHtml);
+    const internalContent = readFileSync(internalAssetHtml);
+    if (!sharedContent.equals(internalContent)) {
+      copyFileSync(sharedDistHtml, internalAssetHtml);
+      logOk('Updated internal/admin/assets/index.html from shared/admin/dist/index.html');
+    } else {
+      logOk('Embedded assets are already identical');
+    }
   }
 }
 
