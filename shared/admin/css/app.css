@@ -85,9 +85,10 @@
   --gap-5: 20px;
   --gap-6: 24px;
 
-  /* 字号：页面标题 / 正文 / 控件 / 说明，共四档。CJK 小字号不用 600 字重，
+  /* 字号：标题 / 主导航 / 正文 / 控件 / 说明。CJK 小字号不用 600 字重，
      强调交给字号与颜色（沿用 v1 的经验）。 */
   --fs-title: 20px;
+  --fs-nav: 16px;
   --fs-body: 14px;
   --fs-ctl: 13px;
   --fs-note: 12px;
@@ -309,10 +310,10 @@ html { scrollbar-gutter: stable; }
   background: transparent;
   color: var(--fg-2);
   font-family: inherit;
-  font-size: var(--fs-body);
+  font-size: var(--fs-nav);
   font-weight: 400;
-  height: 26px;
-  padding: 0 14px;
+  height: var(--ctl-h);
+  padding: 0 var(--gap-3);
   border-radius: var(--r-ctl);
   cursor: pointer;
   white-space: nowrap;
@@ -2292,7 +2293,7 @@ button.row {
   }
 
   .seg-btn {
-    padding-inline: var(--gap-2);
+    padding-inline: clamp(var(--gap-1), 1.5vw, var(--gap-2));
   }
 
   .main-wrap {
