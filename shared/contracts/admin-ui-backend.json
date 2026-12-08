@@ -281,6 +281,7 @@
         "tz": "string (e.g. Asia/Shanghai)"
       },
       "response": {
+        "totals": "includes cache_hit_rate, cache_prompt_tokens and cache_counted_read_tokens (only calls with reported cache reads), and tps from reliably timed successful streams",
         "models": "request model (`req`) → usage summary; each request counts once. Older records without `req` fall back to `served`, then `unknown`",
         "providers": "provider ID → usage summary; optional last_success_date (YYYY-MM-DD in the requested timezone and period)"
       }
@@ -307,7 +308,7 @@
       },
       "response": {
         "ok": true,
-        "requests": "oldest-first UsageRecord array with request and served models, token counts, timing and status",
+        "requests": "oldest-first UsageRecord array with request and served models, token counts, timing and status, plus optional cache_prompt_tokens and output_tps when measurable",
         "source": "ledger | memory",
         "truncated": "true when fewer than limit rows are available"
       }

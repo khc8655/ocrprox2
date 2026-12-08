@@ -3,6 +3,7 @@ package scheduler
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -10,25 +11,28 @@ import (
 // extracting usage tokens (input, output, cache read/write, reasoning) and stop reasons
 // for OpenAI chat, OpenAI /v1/responses, and Anthropic messages protocols with zero buffering delay.
 type StreamUsageTracker struct {
-	StartTime          time.Time
-	FirstChunkTime     time.Time
-	FirstTextTime      time.Time
-	TTFTMillis         int64
-	FirstTextMillis    int64
-	FlowMillis         int64
+	StartTime       time.Time
+	FirstChunkTime  time.Time
+	FirstTextTime   time.Time
+	TTFTMillis      int64
+	FirstTextMillis int64
+	FlowMillis      int64
 
 	InTokens           int
 	OutTokens          int
 	TotalTokens        int
 	CacheReadTokens    int
+	CacheReadReported  bool
 	CacheWriteTokens   int
 	CacheWrite1hTokens int
 	ReasoningTokens    int
 	StopReason         string
 
-	tail               []byte
-	hasRecordedTTFT    bool
-	hasRecordedText    bool
+	tail            []byte
+	hasRecordedTTFT bool
+	lastOutputTime  time.Time
+	sawReasoning    bool
+	opening         streamOpening
 }
 
 // NewStreamUsageTracker creates a StreamUsageTracker initialized with request start time and pre-computed TTFT.
@@ -42,6 +46,11 @@ func NewStreamUsageTracker(reqStart time.Time, ttftMillis int64) *StreamUsageTra
 		hasRecordedTTFT: ttftMillis > 0,
 		FirstChunkTime:  time.Now(),
 	}
+}
+
+func (t *StreamUsageTracker) Write(chunk []byte) (int, error) {
+	t.FeedChunk(chunk)
+	return len(chunk), nil
 }
 
 // FeedChunk inspects an arbitrary streamed byte slice as it flows through the proxy.
@@ -74,28 +83,7 @@ func (t *StreamUsageTracker) FeedChunk(chunk []byte) {
 	t.tail = make([]byte, len(buf)-(cut+1))
 	copy(t.tail, buf[cut+1:])
 
-	// Quick keyword check before line splitting
-	if !t.hasRecordedText {
-		if bytes.Contains(complete, []byte(`"content"`)) ||
-			bytes.Contains(complete, []byte(`"text"`)) ||
-			bytes.Contains(complete, []byte(`"reasoning"`)) ||
-			bytes.Contains(complete, []byte(`content_block_delta`)) {
-			t.hasRecordedText = true
-			t.FirstTextTime = time.Now()
-			t.FirstTextMillis = time.Since(t.StartTime).Milliseconds()
-		}
-	}
-
-	if !bytes.Contains(complete, []byte(`"usage"`)) &&
-		!bytes.Contains(complete, []byte(`"finish_reason"`)) &&
-		!bytes.Contains(complete, []byte(`"stop_reason"`)) &&
-		!bytes.Contains(complete, []byte(`"message_start"`)) &&
-		!bytes.Contains(complete, []byte(`"message_delta"`)) &&
-		!bytes.Contains(complete, []byte(`"response.completed"`)) &&
-		!bytes.Contains(complete, []byte(`"response"`)) {
-		return
-	}
-
+	observed := time.Now()
 	lines := bytes.Split(complete, []byte("\n"))
 	for _, ln := range lines {
 		trimmed := bytes.TrimSpace(ln)
@@ -113,7 +101,64 @@ func (t *StreamUsageTracker) FeedChunk(chunk []byte) {
 		}
 
 		t.ParseJSON(obj)
+		t.observeOutput(obj, payload, observed)
 	}
+}
+
+func (t *StreamUsageTracker) observeOutput(obj map[string]any, payload []byte, observed time.Time) {
+	typ, _ := obj["type"].(string)
+	switch typ {
+	case "":
+		choices, _ := obj["choices"].([]any)
+		if len(choices) == 0 {
+			return
+		}
+		for _, entry := range choices {
+			choice, _ := entry.(map[string]any)
+			delta, _ := choice["delta"].(map[string]any)
+			reasoning, _ := delta["reasoning_content"].(string)
+			altReasoning, _ := delta["reasoning"].(string)
+			content, _ := delta["content"].(string)
+			t.sawReasoning = t.sawReasoning || reasoning != "" || altReasoning != "" ||
+				(t.opening.thoughtMarker != "" && strings.Contains(content, "<"+t.opening.thoughtMarker))
+		}
+	case "content_block_start", "content_block_delta", "response.output_item.added":
+		for _, field := range []string{"content_block", "delta", "item"} {
+			part, _ := obj[field].(map[string]any)
+			switch part["type"] {
+			case "thinking", "thinking_delta", "redacted_thinking", "reasoning":
+				t.sawReasoning = true
+				return
+			}
+		}
+	case "response.output_text.delta", "response.refusal.delta", "response.function_call_arguments.delta",
+		"response.custom_tool_call_input.delta", "response.output_audio.delta", "response.audio.delta":
+	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
+		t.sawReasoning = true
+		return
+	default:
+		return // Lifecycle events and complete snapshots do not advance the output window.
+	}
+	if !inspectStreamEvent("", payload, &t.opening).content {
+		return
+	}
+	if t.FirstTextTime.IsZero() {
+		t.FirstTextTime = observed
+		t.FirstTextMillis = observed.Sub(t.StartTime).Milliseconds()
+	}
+	t.lastOutputTime = observed
+}
+
+// outputWindowMillis follows Magpie's internal/usage/usage.go DecodeOf: a short
+// burst after a long wait cannot tell us the upstream's generation speed.
+func (t *StreamUsageTracker) outputWindowMillis() int64 {
+	window := t.lastOutputTime.Sub(t.FirstTextTime).Milliseconds()
+	out := t.OutTokens - t.ReasoningTokens
+	if window < 100 || out <= 0 || (t.sawReasoning && t.ReasoningTokens == 0) ||
+		(window < 1000 && t.FirstTextMillis > 4*window) || float64(out)*1000 > 10000*float64(window) {
+		return 0
+	}
+	return window
 }
 
 // ParseJSON parses a single parsed JSON event object or non-streaming response body.
@@ -124,25 +169,16 @@ func (t *StreamUsageTracker) ParseJSON(obj map[string]any) {
 			if fr, ok := ch["finish_reason"].(string); ok && fr != "" {
 				t.StopReason = fr
 			}
-			if !t.hasRecordedText {
-				if delta, ok := ch["delta"].(map[string]any); ok {
-					if c, ok := delta["content"].(string); ok && c != "" {
-						t.hasRecordedText = true
-						t.FirstTextTime = time.Now()
-						t.FirstTextMillis = time.Since(t.StartTime).Milliseconds()
-					} else if rc, ok := delta["reasoning_content"].(string); ok && rc != "" {
-						t.hasRecordedText = true
-						t.FirstTextTime = time.Now()
-						t.FirstTextMillis = time.Since(t.StartTime).Milliseconds()
-					}
-				}
-			}
 		}
 	}
 
 	// 2. OpenAI Chat Completions top-level usage
 	if u, ok := obj["usage"].(map[string]any); ok {
-		t.extractOpenAIUsage(u)
+		if obj["object"] == "response" {
+			t.extractResponsesUsage(u)
+		} else {
+			t.extractOpenAIUsage(u)
+		}
 	}
 
 	// 3. OpenAI Responses API (/v1/responses)
@@ -173,12 +209,6 @@ func (t *StreamUsageTracker) ParseJSON(obj map[string]any) {
 				t.StopReason = sr
 			}
 		}
-	case "content_block_delta", "content_block_start":
-		if !t.hasRecordedText {
-			t.hasRecordedText = true
-			t.FirstTextTime = time.Now()
-			t.FirstTextMillis = time.Since(t.StartTime).Milliseconds()
-		}
 	case "message":
 		// Non-streaming Anthropic response
 		if sr, ok := obj["stop_reason"].(string); ok && sr != "" {
@@ -201,10 +231,9 @@ func (t *StreamUsageTracker) extractOpenAIUsage(u map[string]any) {
 		t.TotalTokens = tt
 	}
 	if ptd, ok := u["prompt_tokens_details"].(map[string]any); ok {
-		if cr := toInt(ptd["cached_tokens"]); cr > t.CacheReadTokens {
-			t.CacheReadTokens = cr
-		}
+		t.recordCacheRead(ptd["cached_tokens"])
 	}
+	t.recordCacheRead(u["prompt_cache_hit_tokens"])
 	if ctd, ok := u["completion_tokens_details"].(map[string]any); ok {
 		if rt := toInt(ctd["reasoning_tokens"]); rt > t.ReasoningTokens {
 			t.ReasoningTokens = rt
@@ -223,9 +252,7 @@ func (t *StreamUsageTracker) extractResponsesUsage(u map[string]any) {
 		t.TotalTokens = tt
 	}
 	if itd, ok := u["input_tokens_details"].(map[string]any); ok {
-		if cr := toInt(itd["cached_tokens"]); cr > t.CacheReadTokens {
-			t.CacheReadTokens = cr
-		}
+		t.recordCacheRead(itd["cached_tokens"])
 	}
 	if otd, ok := u["output_tokens_details"].(map[string]any); ok {
 		if rt := toInt(otd["reasoning_tokens"]); rt > t.ReasoningTokens {
@@ -241,9 +268,7 @@ func (t *StreamUsageTracker) extractAnthropicUsage(u map[string]any) {
 	if ot := toInt(u["output_tokens"]); ot > t.OutTokens {
 		t.OutTokens = ot
 	}
-	if cr := toInt(u["cache_read_input_tokens"]); cr > t.CacheReadTokens {
-		t.CacheReadTokens = cr
-	}
+	t.recordCacheRead(u["cache_read_input_tokens"])
 	if cw := toInt(u["cache_creation_input_tokens"]); cw > t.CacheWriteTokens {
 		t.CacheWriteTokens = cw
 	}
@@ -257,6 +282,13 @@ func (t *StreamUsageTracker) extractAnthropicUsage(u map[string]any) {
 	}
 	if c1h := toInt(u["ephemeral_1h_input_tokens"]); c1h > t.CacheWrite1hTokens {
 		t.CacheWrite1hTokens = c1h
+	}
+}
+
+func (t *StreamUsageTracker) recordCacheRead(raw any) {
+	if count, ok := raw.(float64); ok && count >= 0 && count == float64(int(count)) {
+		t.CacheReadReported = true
+		t.CacheReadTokens = max(t.CacheReadTokens, int(count))
 	}
 }
 

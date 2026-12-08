@@ -470,11 +470,13 @@ type RequestTrace struct {
 	InTokens           int               `json:"in_tokens"`
 	OutTokens          int               `json:"out_tokens"`
 	CacheReadTokens    int               `json:"cache_read_tokens,omitempty"`
+	CacheReadReported  bool              `json:"cache_read_reported,omitempty"`
 	CacheWriteTokens   int               `json:"cache_write_tokens,omitempty"`
 	CacheWrite1hTokens int               `json:"cache_write_1h_tokens,omitempty"`
 	ReasoningTokens    int               `json:"reasoning_tokens,omitempty"`
 	TTFTMillis         int64             `json:"ttft_ms"`
 	FlowMillis         int64             `json:"flow_ms,omitempty"`
+	OutputMillis       int64             `json:"output_ms,omitempty"`
 	OwnMillis          int64             `json:"own_ms,omitempty"`
 	QueuedMillis       int64             `json:"queued_ms,omitempty"`
 	SentMillis         int64             `json:"sent_ms,omitempty"`

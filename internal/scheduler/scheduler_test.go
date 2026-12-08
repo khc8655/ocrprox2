@@ -464,7 +464,8 @@ func TestScheduler_KeepaliveHeadersAndStreamOnlyJsonSafety(t *testing.T) {
 			f.Flush()
 		}
 		time.Sleep(45 * time.Millisecond) // longer than test keepaliveInterval (15ms)
-		_, _ = w.Write([]byte("data: {\"id\":\"1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"clean json\"}}]}\n\ndata: [DONE]\n\n"))
+		_, _ = w.Write([]byte("data: {\"id\":\"1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"clean json\"}}]}\n\n" +
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":20}}}\n\ndata: [DONE]\n\n"))
 	}))
 	defer tsStreamOnly.Close()
 
@@ -483,7 +484,8 @@ func TestScheduler_KeepaliveHeadersAndStreamOnlyJsonSafety(t *testing.T) {
 		},
 	}
 
-	sched := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
+	sink := &recordSink{}
+	sched := NewScheduler(&mockConfigSource{config: cfg}, sink, true)
 	sched.keepaliveInterval = 15 * time.Millisecond
 
 	rec := httptest.NewRecorder()
@@ -496,6 +498,13 @@ func TestScheduler_KeepaliveHeadersAndStreamOnlyJsonSafety(t *testing.T) {
 	}
 	if rec.Header().Get("X-Routed-Via") != "p-so" {
 		t.Errorf("expected X-Routed-Via=p-so, got %q", rec.Header().Get("X-Routed-Via"))
+	}
+	if len(sink.traces) != 1 {
+		t.Fatalf("expected one aggregated request trace, got %d", len(sink.traces))
+	}
+	trace := sink.traces[0]
+	if !trace.CacheReadReported || trace.CacheReadTokens != 20 || trace.InTokens != 30 || trace.OutTokens != 5 || trace.OutputMillis != 0 {
+		t.Fatalf("incorrect usage for upstream SSE aggregated to JSON: %+v", trace)
 	}
 
 	// 2. An explicitly single-attempt stream may commit on keepalive and return a later error as SSE.

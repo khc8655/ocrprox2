@@ -48,6 +48,15 @@
       rec.source !== 'probe' && rec.ep !== '/admin/test-key';
   }
 
+  function cacheMetric(read, prompt, rate) {
+    if (!(prompt > 0)) return { label: '—', title: '上游未提供可计算的缓存读取数据' };
+    const percent = 100 * (rate ?? read / prompt);
+    const label = percent > 0 && percent < 0.01 ? '<0.01%'
+      : percent < 100 && percent > 99.99 ? '>99.99%'
+      : `${percent.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
+    return { label, title: `缓存读取 ${(Number(read) || 0).toLocaleString()} / 输入 ${Number(prompt).toLocaleString()} Token` };
+  }
+
   function renderOverviewUsage(usage) {
     const totals = usage.totals || {};
     const requests = totals.requests || 0;
@@ -59,6 +68,10 @@
     $('statRequestsSub').textContent = `成功率 ${formatRate(totals.success || 0, requests)}`;
     $('statTokens').textContent = formatTokens(input + output);
     $('statTokensSub').textContent = `输入 ${formatTokens(input)} · 输出 ${formatTokens(output)}`;
+    const cache = cacheMetric(totals.cache_counted_read_tokens, totals.cache_prompt_tokens, totals.cache_hit_rate);
+    $('statCacheHit').textContent = cache.label;
+    $('statCacheHit').title = cache.title;
+    $('statCacheHitSub').textContent = totals.cache_prompt_tokens ? `缓存读取 ${formatTokens(totals.cache_counted_read_tokens)}` : '暂无缓存计数';
     $('statFailures').textContent = failures.toLocaleString();
 
     const retried = totals.retried_requests || 0;
@@ -218,11 +231,10 @@
   }
 
   function requestSpeed(rec) {
-    const out = Number(rec.out);
-    const ttft = Number(rec.ttft_ms);
-    const flow = Number(rec.flow_ms) || (ttft > 0 ? Number(rec.ms) - ttft : 0);
-    return rec.stream && Number.isFinite(out) && out > 0 && flow >= 20
-      ? `${Math.round(out * 1000 / flow).toLocaleString()} token/秒` : '—';
+    const speed = Number(rec.output_tps);
+    if (!Number.isFinite(speed) || speed <= 0) return '—';
+    if (speed < 0.1) return '<0.1 tok/s';
+    return `${speed.toLocaleString(undefined, { maximumFractionDigits: speed < 10 ? 1 : 0 })} tok/s`;
   }
 
   function renderRecentTraffic(records) {
@@ -235,7 +247,7 @@
     wrap.className = 'table-wrap';
     const table = ce('table');
     table.className = 'data-table data-table--compact overview-traffic';
-    table.innerHTML = '<thead><tr><th>时间</th><th class="cell-flex">请求模型</th><th class="cell-flex">实际模型 / 供应商</th><th class="r">输入 Token</th><th class="r">输出 Token</th><th class="r">首字耗时</th><th class="r">总耗时</th><th class="r" title="仅显示有可靠输出计时的流式请求">速度</th><th>状态</th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>时间</th><th class="cell-flex">请求模型</th><th class="cell-flex">实际模型 / 供应商</th><th class="r">输入 Token</th><th class="r">输出 Token</th><th class="r" title="缓存读取 Token 占完整输入的比例">缓存命中率</th><th class="r">首字耗时</th><th class="r">总耗时</th><th class="r overview-speed" title="仅显示有可靠输出计时的流式请求">输出速度</th><th>状态</th></tr></thead>';
     const body = table.createTBody();
     for (const rec of records.slice().reverse()) {
       const row = body.insertRow();
@@ -248,14 +260,16 @@
       const withDetail = failed || failures > 0;
       const retryLabel = !failed && failures ? `<span class="text-muted"> · 重试 ${failures} 次</span>` : '';
       const provider = rec.provider || rec.try_failed?.at(-1)?.provider;
+      const cache = cacheMetric(Number(rec.cache_read) || 0, rec.cache_prompt_tokens);
       row.innerHTML = `<td class="tabular text-muted" title="${eh(date.toLocaleString())}">${eh(date.toLocaleTimeString([], { hour12: false }))}</td>
         <td>${lineText(rec.req || '—')}</td>
         <td>${lineText(provider ? `${rec.served || '—'} · ${providerNameOf(provider)}` : rec.served || '—')}</td>
         <td class="r tabular">${(Number(rec.in) || 0).toLocaleString()}</td>
         <td class="r tabular">${(Number(rec.out) || 0).toLocaleString()}</td>
+        <td class="r tabular" title="${eh(cache.title)}">${eh(cache.label)}</td>
         <td class="r tabular">${rec.stream && rec.ttft_ms > 0 ? requestDuration(rec.ttft_ms) : '—'}</td>
         <td class="r tabular">${requestDuration(rec.ms)}</td>
-        <td class="r tabular">${requestSpeed(rec)}</td>
+        <td class="r tabular">${lineText(requestSpeed(rec))}</td>
         <td>${withDetail ? `<button type="button" class="overview-error-button" aria-label="查看 ${eh(rec.req || '请求')} 的失败尝试">${statusHtml}${retryLabel}</button>` : statusHtml}</td>`;
       const button = row.querySelector('button');
       clk(button, () => showRequestError([rec], button));
@@ -318,9 +332,10 @@
     if (latestOverviewUsage) {
       renderOverviewUsage(latestOverviewUsage);
     } else {
-      for (const id of ['statRequests', 'statRequestsSub', 'statTokens', 'statTokensSub', 'statFailures', 'statFailuresSub']) {
+      for (const id of ['statRequests', 'statRequestsSub', 'statTokens', 'statTokensSub', 'statCacheHit', 'statCacheHitSub', 'statFailures', 'statFailuresSub']) {
         $(id).textContent = '—';
       }
+      $('statCacheHit').removeAttribute('title');
       $('usageChartBox').replaceChildren(listRow({ title: '用量加载失败', cls: 'text-muted' }));
       $('usageModelRanks').replaceChildren();
     }

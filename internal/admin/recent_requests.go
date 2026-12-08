@@ -31,7 +31,7 @@ type recentRequestsSnapshotProvider interface {
 //
 // It returns the newest requests from the on-disk ledger so the console still
 // has data after a restart (the in-memory trace ring does not survive one), with
-// the raw UsageRecord fields untouched. Response:
+// the raw UsageRecord fields and any measured cache and output metrics. Response:
 //
 //	{"ok":true,"requests":[UsageRecord...],"source":"ledger"|"memory","truncated":bool}
 //
@@ -64,15 +64,21 @@ func (s *Server) handleRecentRequests(w http.ResponseWriter, r *http.Request) {
 	} else if p, ok := s.obsSink.(recentRequestsProvider); ok {
 		requests, source, truncated = p.RecentRequestsReplay(limit, onlyFailed)
 	}
-	if requests == nil {
-		requests = []obs.UsageRecord{}
+	type requestRow struct {
+		obs.UsageRecord
+		CachePromptTokens int     `json:"cache_prompt_tokens,omitempty"`
+		OutputTPS         float64 `json:"output_tps,omitempty"`
+	}
+	rows := make([]requestRow, 0, len(requests))
+	for _, rec := range requests {
+		rows = append(rows, requestRow{rec, rec.CachePromptTokens(), rec.OutputTPS()})
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":        true,
-		"requests":  requests,
+		"requests":  rows,
 		"source":    source,
 		"truncated": truncated,
 	})

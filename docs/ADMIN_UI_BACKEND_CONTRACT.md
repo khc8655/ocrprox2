@@ -164,6 +164,8 @@ Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优�
 
 `models` 以账本中的对外请求模型名 `req` 为键，每次请求只计一次，成功、失败和 Token 计入同一模型。仅当旧记录缺少 `req` 时回退到 `served`，两者都为空时用 `unknown`。
 `providers[供应商 ID].last_success_date` 是查询时段内该供应商最近一次成功响应的日历日期，按请求的 `tz` 计算。时段内没有成功请求时省略。
+`cache_hit_rate` 是缓存读取 Token 除以 `cache_prompt_tokens`。分母只包含有缓存读取计数的请求。OpenAI 兼容接口的输入已含缓存，Anthropic 的完整输入还包含缓存读取与写入。旧账本中非零的读取计数仍可使用。分母为零表示暂无可计算的命中率。
+`tps` 与 `tok_per_sec` 只聚合采集到有效输出窗口的成功流式请求，按输出 Token 总数除以窗口总时长计算。
 
 ```json
 {
@@ -203,6 +205,8 @@ Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优�
   ]
 }
 ```
+
+`GET /api/admin/recent-requests` 每条记录可附 `cache_prompt_tokens`（有缓存计数时的完整输入）和 `output_tps`（可靠流式输出速度）。缺少字段表示无法计算。流式输出速度使用网关收到实际输出增量的时间，排除可单独计数的思考 Token，并跳过集中到包的响应。
 
 ### 5.2 最近 60 次请求轨迹与多跳故障转移回放 `GET /api/admin/traces`
 直接对应 `magpie/internal/gateway/trace.go` 的 `RequestTrace` + `Tries []Try` 结构：

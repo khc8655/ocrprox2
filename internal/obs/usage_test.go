@@ -119,7 +119,7 @@ func TestUsage_TPS_CacheHitRate_Series_Heatmap(t *testing.T) {
 	loc := time.UTC
 	now := time.Now().In(loc)
 
-	// Record 1: 100 in, 50 out, 50 cache read, FlowMillis 500ms -> TPS = 50 / 0.5s = 100 tok/s
+	// Record 1: 100 in, 50 out, 50 cache read, OutputMillis 500ms -> TPS = 50 / 0.5s = 100 tok/s
 	mgr.RecordRequest(types.RequestTrace{
 		ID:               "req-1",
 		Timestamp:        now.Unix(),
@@ -135,12 +135,13 @@ func TestUsage_TPS_CacheHitRate_Series_Heatmap(t *testing.T) {
 		CacheReadTokens:  50,
 		CacheWriteTokens: 20,
 		TTFTMillis:       200,
-		FlowMillis:       500,
+		Stream:           true,
+		OutputMillis:     500,
 		TotalMillis:      700,
 		Tries:            []types.Try{{Attempt: 1, Status: 200}},
 	})
 
-	// Record 2: 200 in, 100 out, 0 cache read, FlowMillis 1000ms -> TPS = 100 / 1.0s = 100 tok/s
+	// Record 2: 200 in, 100 out, 0 cache read, OutputMillis 1000ms -> TPS = 100 / 1.0s = 100 tok/s
 	mgr.RecordRequest(types.RequestTrace{
 		ID:               "req-2",
 		Timestamp:        now.Unix(),
@@ -156,7 +157,8 @@ func TestUsage_TPS_CacheHitRate_Series_Heatmap(t *testing.T) {
 		CacheReadTokens:  0,
 		CacheWriteTokens: 0,
 		TTFTMillis:       300,
-		FlowMillis:       1000,
+		Stream:           true,
+		OutputMillis:     1000,
 		TotalMillis:      1300,
 		Tries:            []types.Try{{Attempt: 1, Status: 200}},
 	})
@@ -182,10 +184,10 @@ func TestUsage_TPS_CacheHitRate_Series_Heatmap(t *testing.T) {
 	}
 
 	// Cache hit rate calculation:
-	// cache_read = 50, in_tokens = 300, totalPrompt = 350 -> 50 / 350 = ~0.1429
+	// OpenAI counts cache as part of the prompt. Only the first request reports it.
 	hitRate, ok := totals["cache_hit_rate"].(float64)
-	if !ok || hitRate < 0.14 || hitRate > 0.15 {
-		t.Errorf("expected cache_hit_rate ~0.1429, got %v", totals["cache_hit_rate"])
+	if !ok || hitRate != 0.5 || totals["cache_prompt_tokens"] != 100 {
+		t.Errorf("expected 50/100 cache hit rate, got %v / %v", totals["cache_hit_rate"], totals["cache_prompt_tokens"])
 	}
 
 	// Series for "today" must have 24 hourly points

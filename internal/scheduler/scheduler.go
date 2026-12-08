@@ -1312,9 +1312,17 @@ func (s *Scheduler) Dispatch(
 					// Client asked for non-stream, but provider was stream_only: aggregate to JSON!
 					aggBytes := peekRes.FirstChunk
 					var aggErr error
+					var usageTracker *StreamUsageTracker
+					if hasObs {
+						usageTracker = NewStreamUsageTracker(reqStart, ttftMillis)
+					}
 					if !peekRes.BareJSONPayload {
 						var completion streamCompletion
-						aggBytes, aggErr = adapters.AggregateStreamToJSON(io.TeeReader(peekRes.CombinedBody, &completion))
+						var observer io.Writer = &completion
+						if usageTracker != nil {
+							observer = io.MultiWriter(observer, usageTracker)
+						}
+						aggBytes, aggErr = adapters.AggregateStreamToJSON(io.TeeReader(peekRes.CombinedBody, observer))
 						aggErr = completion.result(aggErr)
 					}
 					stopFirstWait()
@@ -1336,18 +1344,15 @@ func (s *Scheduler) Dispatch(
 					s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
 					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand, order.Home)
 
-					var usageTracker *StreamUsageTracker
-					if hasObs {
-						usageTracker = NewStreamUsageTracker(reqStart, ttftMillis)
-						var aggMap map[string]any
-						if json.Unmarshal(aggBytes, &aggMap) == nil {
-							usageTracker.ParseJSON(aggMap)
+					totalMillis := time.Since(reqStart).Milliseconds()
+					if usageTracker != nil {
+						if peekRes.BareJSONPayload {
+							var aggMap map[string]any
+							if json.Unmarshal(aggBytes, &aggMap) == nil {
+								usageTracker.ParseJSON(aggMap)
+							}
 						}
 						usageTracker.Finish()
-					}
-
-					totalMillis := time.Since(reqStart).Milliseconds()
-					if hasObs {
 						ownMillis := totalMillis - (sentMillis + tryElapsed)
 						if ownMillis < 0 {
 							ownMillis = 0
@@ -1376,6 +1381,7 @@ func (s *Scheduler) Dispatch(
 							InTokens:           usageTracker.InTokens,
 							OutTokens:          usageTracker.OutTokens,
 							CacheReadTokens:    usageTracker.CacheReadTokens,
+							CacheReadReported:  usageTracker.CacheReadReported,
 							CacheWriteTokens:   usageTracker.CacheWriteTokens,
 							CacheWrite1hTokens: usageTracker.CacheWrite1hTokens,
 							ReasoningTokens:    usageTracker.ReasoningTokens,
@@ -1413,33 +1419,41 @@ func (s *Scheduler) Dispatch(
 					done = true
 					retErr = nil
 
-					// Record usage from the synthesized body so streaming stats are not lost.
+					// Read usage from the original JSON, including fields absent from the synthesized stream.
 					var usageTracker *StreamUsageTracker
 					if hasObs {
 						usageTracker = NewStreamUsageTracker(reqStart, ttftMillis)
-						usageTracker.FeedChunk(synthBytes)
+						var upstream map[string]any
+						if json.Unmarshal(peekRes.FirstChunk, &upstream) == nil {
+							usageTracker.ParseJSON(upstream)
+						}
 					}
 					if usageTracker != nil {
 						s.recordFinalTrace(types.RequestTrace{
-							ID:             traceID,
-							Timestamp:      time.Now().Unix(),
-							Mode:           "agent",
-							Endpoint:       endpoint,
-							ReqModel:       reqModel,
-							ServedModel:    cand.TargetModel,
-							WinnerProvider: cand.Provider.ID,
-							WinnerKey:      cand.KeyEntry.Label,
-							Status:         http.StatusOK,
-							Stream:         true,
-							InTokens:       usageTracker.InTokens,
-							OutTokens:      usageTracker.OutTokens,
-							StopReason:     usageTracker.StopReason,
-							TTFTMillis:     ttftMillis,
-							TotalMillis:    totalMillis,
-							UpBytes:        len(mutatedBody),
-							DownBytes:      len(synthBytes),
-							ReqHeaders:     reqHeaders,
-							Tries:          tries,
+							ID:                 traceID,
+							Timestamp:          time.Now().Unix(),
+							Mode:               "agent",
+							Endpoint:           endpoint,
+							ReqModel:           reqModel,
+							ServedModel:        cand.TargetModel,
+							WinnerProvider:     cand.Provider.ID,
+							WinnerKey:          cand.KeyEntry.Label,
+							Status:             http.StatusOK,
+							Stream:             true,
+							InTokens:           usageTracker.InTokens,
+							OutTokens:          usageTracker.OutTokens,
+							CacheReadTokens:    usageTracker.CacheReadTokens,
+							CacheReadReported:  usageTracker.CacheReadReported,
+							CacheWriteTokens:   usageTracker.CacheWriteTokens,
+							CacheWrite1hTokens: usageTracker.CacheWrite1hTokens,
+							ReasoningTokens:    usageTracker.ReasoningTokens,
+							StopReason:         usageTracker.StopReason,
+							TTFTMillis:         ttftMillis,
+							TotalMillis:        totalMillis,
+							UpBytes:            len(mutatedBody),
+							DownBytes:          len(synthBytes),
+							ReqHeaders:         reqHeaders,
+							Tries:              tries,
 						})
 					} else {
 						s.recordFinalTrace(types.RequestTrace{
@@ -1475,6 +1489,7 @@ func (s *Scheduler) Dispatch(
 				var usageTracker *StreamUsageTracker
 				if hasObs {
 					usageTracker = NewStreamUsageTracker(reqStart, ttftMillis)
+					usageTracker.opening.thoughtMarker = peekOptions.thoughtMarker
 				}
 
 				downBytes := releasedBytes
@@ -1572,12 +1587,14 @@ func (s *Scheduler) Dispatch(
 						InTokens:           usageTracker.InTokens,
 						OutTokens:          usageTracker.OutTokens,
 						CacheReadTokens:    usageTracker.CacheReadTokens,
+						CacheReadReported:  usageTracker.CacheReadReported,
 						CacheWriteTokens:   usageTracker.CacheWriteTokens,
 						CacheWrite1hTokens: usageTracker.CacheWrite1hTokens,
 						ReasoningTokens:    usageTracker.ReasoningTokens,
 						StopReason:         usageTracker.StopReason,
 						TTFTMillis:         ttftMillis,
 						FlowMillis:         flowMillis,
+						OutputMillis:       usageTracker.outputWindowMillis(),
 						OwnMillis:          ownMillis,
 						QueuedMillis:       queuedMillis,
 						SentMillis:         sentMillis,
@@ -1760,6 +1777,7 @@ func (s *Scheduler) Dispatch(
 					InTokens:           usageTracker.InTokens,
 					OutTokens:          usageTracker.OutTokens,
 					CacheReadTokens:    usageTracker.CacheReadTokens,
+					CacheReadReported:  usageTracker.CacheReadReported,
 					CacheWriteTokens:   usageTracker.CacheWriteTokens,
 					CacheWrite1hTokens: usageTracker.CacheWrite1hTokens,
 					ReasoningTokens:    usageTracker.ReasoningTokens,

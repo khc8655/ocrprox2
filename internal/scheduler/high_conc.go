@@ -1007,6 +1007,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					InTokens:           usageTracker.InTokens,
 					OutTokens:          usageTracker.OutTokens,
 					CacheReadTokens:    usageTracker.CacheReadTokens,
+					CacheReadReported:  usageTracker.CacheReadReported,
 					CacheWriteTokens:   usageTracker.CacheWriteTokens,
 					CacheWrite1hTokens: usageTracker.CacheWrite1hTokens,
 					ReasoningTokens:    usageTracker.ReasoningTokens,

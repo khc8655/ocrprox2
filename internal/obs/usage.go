@@ -34,12 +34,14 @@ type UsageRecord struct {
 	InTokens           int          `json:"in"`
 	OutTokens          int          `json:"out"`
 	CacheReadTokens    int          `json:"cache_read,omitempty"`
+	CacheReadReported  bool         `json:"cache_read_reported,omitempty"`
 	CacheWriteTokens   int          `json:"cache_write,omitempty"`
 	CacheWrite1hTokens int          `json:"cache_write_1h,omitempty"`
 	ReasoningTokens    int          `json:"reasoning,omitempty"`
 	Millis             int64        `json:"ms"`
 	TTFTMillis         int64        `json:"ttft_ms,omitempty"`
 	FlowMillis         int64        `json:"flow_ms,omitempty"`
+	OutputMillis       int64        `json:"output_ms,omitempty"`
 	OwnMillis          int64        `json:"own_ms,omitempty"`
 	QueuedMillis       int64        `json:"queued_ms,omitempty"`
 	SentMillis         int64        `json:"sent_ms,omitempty"`
@@ -58,6 +60,56 @@ type UsageRecord struct {
 	ErrType   string `json:"err_type,omitempty"`
 	Err       string `json:"err,omitempty"`
 	RequestID string `json:"rid,omitempty"`
+}
+
+// CachePromptTokens follows Magpie's internal/usage/usage.go Totals.HitRate.
+// Chat and Responses already include cached input. Messages reports it separately.
+func (r UsageRecord) CachePromptTokens() int {
+	if !r.CacheReadReported && r.CacheReadTokens <= 0 {
+		return 0
+	}
+	prompt := r.InTokens
+	if r.Endpoint == "/v1/messages" || r.Endpoint == "/api/v1/messages" {
+		prompt += r.CacheReadTokens + r.CacheWriteTokens
+	}
+	if prompt <= 0 || r.CacheReadTokens < 0 || r.CacheReadTokens > prompt {
+		return 0
+	}
+	return prompt
+}
+
+func (r UsageRecord) outputTiming() (int, int64) {
+	out := r.OutTokens - r.ReasoningTokens
+	if !r.Stream || r.Status < 200 || r.Status >= 300 || r.OutputMillis <= 0 || out <= 0 {
+		return 0, 0
+	}
+	return out, r.OutputMillis
+}
+
+func (r UsageRecord) OutputTPS() float64 {
+	out, millis := r.outputTiming()
+	if millis == 0 {
+		return 0
+	}
+	return float64(out) * 1000 / float64(millis)
+}
+
+type cacheHitCounts struct {
+	read, prompt int
+}
+
+func (c *cacheHitCounts) add(read, prompt int) {
+	if prompt > 0 {
+		c.read += read
+		c.prompt += prompt
+	}
+}
+
+func (c cacheHitCounts) rate() float64 {
+	if c.prompt == 0 {
+		return 0
+	}
+	return float64(c.read) / float64(c.prompt)
 }
 
 // TryFailure attributes one failed upstream attempt to the key that produced it,
@@ -435,12 +487,14 @@ func (m *Manager) RecordRequest(trace types.RequestTrace) {
 		InTokens:           trace.InTokens,
 		OutTokens:          trace.OutTokens,
 		CacheReadTokens:    trace.CacheReadTokens,
+		CacheReadReported:  trace.CacheReadReported,
 		CacheWriteTokens:   trace.CacheWriteTokens,
 		CacheWrite1hTokens: trace.CacheWrite1hTokens,
 		ReasoningTokens:    trace.ReasoningTokens,
 		Millis:             trace.TotalMillis,
 		TTFTMillis:         trace.TTFTMillis,
 		FlowMillis:         trace.FlowMillis,
+		OutputMillis:       trace.OutputMillis,
 		OwnMillis:          trace.OwnMillis,
 		QueuedMillis:       trace.QueuedMillis,
 		SentMillis:         trace.SentMillis,
@@ -618,6 +672,8 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		CacheWriteTokens   int     `json:"cache_write_tokens"`
 		CacheWrite1hTokens int     `json:"cache_write_1h_tokens,omitempty"`
 		CacheHitRate       float64 `json:"cache_hit_rate"`
+		CachePromptTokens  int     `json:"cache_prompt_tokens"`
+		cacheHits          cacheHitCounts
 		ReasoningTokens    int     `json:"reasoning_tokens"`
 		UpBytes            int     `json:"up_bytes,omitempty"`
 		DownBytes          int     `json:"down_bytes,omitempty"`
@@ -632,83 +688,89 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 	}
 
 	type KeyStats struct {
-		Provider         string  `json:"provider"`
-		KeyID            string  `json:"key_id"`
-		Requests         int     `json:"requests"`
-		Successes        int     `json:"successes"`
-		Failed           int     `json:"failed"`
-		Retried          int     `json:"retried"`
-		SuccessRate      float64 `json:"success_rate,omitempty"`
-		InTokens         int     `json:"in_tokens"`
-		OutTokens        int     `json:"out_tokens"`
-		CacheReadTokens  int     `json:"cache_read_tokens"`
-		CacheWriteTokens int     `json:"cache_write_tokens"`
-		CacheHitRate     float64 `json:"cache_hit_rate"`
-		ReasoningTokens  int     `json:"reasoning_tokens"`
-		UpBytes          int     `json:"up_bytes,omitempty"`
-		DownBytes        int     `json:"down_bytes,omitempty"`
-		AvgTTFTMillis    int64   `json:"avg_ttft_ms,omitempty"`
-		AvgTotalMillis   int64   `json:"avg_total_ms,omitempty"`
-		TPS              float64 `json:"tps"`
-		ttftSum          int64
-		ttftCount        int
-		totalMsSum       int64
-		flowSum          int64
-		flowOutSum       int
+		Provider          string  `json:"provider"`
+		KeyID             string  `json:"key_id"`
+		Requests          int     `json:"requests"`
+		Successes         int     `json:"successes"`
+		Failed            int     `json:"failed"`
+		Retried           int     `json:"retried"`
+		SuccessRate       float64 `json:"success_rate,omitempty"`
+		InTokens          int     `json:"in_tokens"`
+		OutTokens         int     `json:"out_tokens"`
+		CacheReadTokens   int     `json:"cache_read_tokens"`
+		CacheWriteTokens  int     `json:"cache_write_tokens"`
+		CacheHitRate      float64 `json:"cache_hit_rate"`
+		CachePromptTokens int     `json:"cache_prompt_tokens"`
+		cacheHits         cacheHitCounts
+		ReasoningTokens   int     `json:"reasoning_tokens"`
+		UpBytes           int     `json:"up_bytes,omitempty"`
+		DownBytes         int     `json:"down_bytes,omitempty"`
+		AvgTTFTMillis     int64   `json:"avg_ttft_ms,omitempty"`
+		AvgTotalMillis    int64   `json:"avg_total_ms,omitempty"`
+		TPS               float64 `json:"tps"`
+		ttftSum           int64
+		ttftCount         int
+		totalMsSum        int64
+		flowSum           int64
+		flowOutSum        int
 	}
 
 	type ProviderStats struct {
-		Provider         string `json:"provider,omitempty"`
-		Requests         int    `json:"requests"`
-		Successes        int    `json:"successes"`
-		LastSuccessDate  string `json:"last_success_date,omitempty"`
-		lastSuccessUnix  int64
-		Failed           int            `json:"failed"`
-		Retried          int            `json:"retried"`
-		SuccessRate      float64        `json:"success_rate,omitempty"`
-		InTokens         int            `json:"in_tokens"`
-		OutTokens        int            `json:"out_tokens"`
-		CacheReadTokens  int            `json:"cache_read_tokens"`
-		CacheWriteTokens int            `json:"cache_write_tokens"`
-		CacheHitRate     float64        `json:"cache_hit_rate"`
-		ReasoningTokens  int            `json:"reasoning_tokens"`
-		UpBytes          int            `json:"up_bytes,omitempty"`
-		DownBytes        int            `json:"down_bytes,omitempty"`
-		TPS              float64        `json:"tps"`
-		AvgTTFTMillis    int64          `json:"avg_ttft_ms,omitempty"`
-		AvgTotalMillis   int64          `json:"avg_total_ms,omitempty"`
-		Keys             map[string]int `json:"keys"`
-		ttftSum          int64
-		ttftCount        int
-		totalMsSum       int64
-		flowSum          int64
-		flowOutSum       int
+		Provider          string `json:"provider,omitempty"`
+		Requests          int    `json:"requests"`
+		Successes         int    `json:"successes"`
+		LastSuccessDate   string `json:"last_success_date,omitempty"`
+		lastSuccessUnix   int64
+		Failed            int     `json:"failed"`
+		Retried           int     `json:"retried"`
+		SuccessRate       float64 `json:"success_rate,omitempty"`
+		InTokens          int     `json:"in_tokens"`
+		OutTokens         int     `json:"out_tokens"`
+		CacheReadTokens   int     `json:"cache_read_tokens"`
+		CacheWriteTokens  int     `json:"cache_write_tokens"`
+		CacheHitRate      float64 `json:"cache_hit_rate"`
+		CachePromptTokens int     `json:"cache_prompt_tokens"`
+		cacheHits         cacheHitCounts
+		ReasoningTokens   int            `json:"reasoning_tokens"`
+		UpBytes           int            `json:"up_bytes,omitempty"`
+		DownBytes         int            `json:"down_bytes,omitempty"`
+		TPS               float64        `json:"tps"`
+		AvgTTFTMillis     int64          `json:"avg_ttft_ms,omitempty"`
+		AvgTotalMillis    int64          `json:"avg_total_ms,omitempty"`
+		Keys              map[string]int `json:"keys"`
+		ttftSum           int64
+		ttftCount         int
+		totalMsSum        int64
+		flowSum           int64
+		flowOutSum        int
 	}
 
 	type EndpointStats struct {
-		Endpoint         string  `json:"endpoint"`
-		Mode             string  `json:"mode,omitempty"`
-		Requests         int     `json:"requests"`
-		Successes        int     `json:"successes"`
-		Failed           int     `json:"failed"`
-		Retried          int     `json:"retried"`
-		SuccessRate      float64 `json:"success_rate,omitempty"`
-		InTokens         int     `json:"in_tokens"`
-		OutTokens        int     `json:"out_tokens"`
-		CacheReadTokens  int     `json:"cache_read_tokens"`
-		CacheWriteTokens int     `json:"cache_write_tokens"`
-		CacheHitRate     float64 `json:"cache_hit_rate"`
-		ReasoningTokens  int     `json:"reasoning_tokens"`
-		UpBytes          int     `json:"up_bytes,omitempty"`
-		DownBytes        int     `json:"down_bytes,omitempty"`
-		TPS              float64 `json:"tps"`
-		AvgTTFTMillis    int64   `json:"avg_ttft_ms,omitempty"`
-		AvgTotalMillis   int64   `json:"avg_total_ms,omitempty"`
-		ttftSum          int64
-		ttftCount        int
-		totalMsSum       int64
-		flowSum          int64
-		flowOutSum       int
+		Endpoint          string  `json:"endpoint"`
+		Mode              string  `json:"mode,omitempty"`
+		Requests          int     `json:"requests"`
+		Successes         int     `json:"successes"`
+		Failed            int     `json:"failed"`
+		Retried           int     `json:"retried"`
+		SuccessRate       float64 `json:"success_rate,omitempty"`
+		InTokens          int     `json:"in_tokens"`
+		OutTokens         int     `json:"out_tokens"`
+		CacheReadTokens   int     `json:"cache_read_tokens"`
+		CacheWriteTokens  int     `json:"cache_write_tokens"`
+		CacheHitRate      float64 `json:"cache_hit_rate"`
+		CachePromptTokens int     `json:"cache_prompt_tokens"`
+		cacheHits         cacheHitCounts
+		ReasoningTokens   int     `json:"reasoning_tokens"`
+		UpBytes           int     `json:"up_bytes,omitempty"`
+		DownBytes         int     `json:"down_bytes,omitempty"`
+		TPS               float64 `json:"tps"`
+		AvgTTFTMillis     int64   `json:"avg_ttft_ms,omitempty"`
+		AvgTotalMillis    int64   `json:"avg_total_ms,omitempty"`
+		ttftSum           int64
+		ttftCount         int
+		totalMsSum        int64
+		flowSum           int64
+		flowOutSum        int
 	}
 
 	modelMap := make(map[string]*ModelStats)
@@ -725,6 +787,7 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 	totalIn := 0
 	totalOut := 0
 	totalCacheRead := 0
+	var cacheHits cacheHitCounts
 	totalCacheWrite := 0
 	totalCacheWrite1h := 0
 	totalReasoning := 0
@@ -811,17 +874,12 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		}
 		sumTotal += r.Millis
 
-		var effFlow int64
-		if r.Stream && r.TTFTMillis > 0 && r.Millis-r.TTFTMillis >= 20 {
-			effFlow = r.Millis - r.TTFTMillis
-		} else if r.FlowMillis >= 20 {
-			effFlow = r.FlowMillis
-		} else if r.Millis > 0 {
-			effFlow = r.Millis
-		}
-		if effFlow > 0 && r.OutTokens > 0 {
+		prompt := r.CachePromptTokens()
+		cacheHits.add(r.CacheReadTokens, prompt)
+		out, effFlow := r.outputTiming()
+		if effFlow > 0 {
 			sumFlow += effFlow
-			flowOutSum += r.OutTokens
+			flowOutSum += out
 		}
 
 		if r.OwnMillis > 0 {
@@ -863,6 +921,7 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		ms.InTokens += r.InTokens
 		ms.OutTokens += r.OutTokens
 		ms.CacheReadTokens += r.CacheReadTokens
+		ms.cacheHits.add(r.CacheReadTokens, prompt)
 		ms.CacheWriteTokens += r.CacheWriteTokens
 		ms.CacheWrite1hTokens += r.CacheWrite1hTokens
 		ms.ReasoningTokens += r.ReasoningTokens
@@ -873,9 +932,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 			ms.ttftSum += r.TTFTMillis
 			ms.ttftCount++
 		}
-		if effFlow > 0 && r.OutTokens > 0 {
+		if effFlow > 0 {
 			ms.flowSum += effFlow
-			ms.flowOutSum += r.OutTokens
+			ms.flowOutSum += out
 		}
 
 		// Endpoint / Channel aggregate
@@ -900,6 +959,7 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		eps.InTokens += r.InTokens
 		eps.OutTokens += r.OutTokens
 		eps.CacheReadTokens += r.CacheReadTokens
+		eps.cacheHits.add(r.CacheReadTokens, prompt)
 		eps.CacheWriteTokens += r.CacheWriteTokens
 		eps.ReasoningTokens += r.ReasoningTokens
 		eps.UpBytes += r.UpBytes
@@ -909,9 +969,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 			eps.ttftSum += r.TTFTMillis
 			eps.ttftCount++
 		}
-		if effFlow > 0 && r.OutTokens > 0 {
+		if effFlow > 0 {
 			eps.flowSum += effFlow
-			eps.flowOutSum += r.OutTokens
+			eps.flowOutSum += out
 		}
 
 		// Provider aggregate
@@ -939,6 +999,7 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 			ps.InTokens += r.InTokens
 			ps.OutTokens += r.OutTokens
 			ps.CacheReadTokens += r.CacheReadTokens
+			ps.cacheHits.add(r.CacheReadTokens, prompt)
 			ps.CacheWriteTokens += r.CacheWriteTokens
 			ps.ReasoningTokens += r.ReasoningTokens
 			ps.UpBytes += r.UpBytes
@@ -948,9 +1009,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 				ps.ttftSum += r.TTFTMillis
 				ps.ttftCount++
 			}
-			if effFlow > 0 && r.OutTokens > 0 {
+			if effFlow > 0 {
 				ps.flowSum += effFlow
-				ps.flowOutSum += r.OutTokens
+				ps.flowOutSum += out
 			}
 			if r.KeyID != "" {
 				ps.Keys[r.KeyID]++
@@ -977,6 +1038,7 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 			ks.InTokens += r.InTokens
 			ks.OutTokens += r.OutTokens
 			ks.CacheReadTokens += r.CacheReadTokens
+			ks.cacheHits.add(r.CacheReadTokens, prompt)
 			ks.CacheWriteTokens += r.CacheWriteTokens
 			ks.ReasoningTokens += r.ReasoningTokens
 			ks.UpBytes += r.UpBytes
@@ -986,9 +1048,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 				ks.ttftSum += r.TTFTMillis
 				ks.ttftCount++
 			}
-			if effFlow > 0 && r.OutTokens > 0 {
+			if effFlow > 0 {
 				ks.flowSum += effFlow
-				ks.flowOutSum += r.OutTokens
+				ks.flowOutSum += out
 			}
 		}
 
@@ -1030,9 +1092,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 						b.ttftSum += r.TTFTMillis
 						b.ttftCount++
 					}
-					if effFlow > 0 && r.OutTokens > 0 {
+					if effFlow > 0 {
 						b.flowSum += effFlow
-						b.flowOutSum += r.OutTokens
+						b.flowOutSum += out
 					}
 				}
 			}
@@ -1057,9 +1119,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 				b.ttftSum += r.TTFTMillis
 				b.ttftCount++
 			}
-			if effFlow > 0 && r.OutTokens > 0 {
+			if effFlow > 0 {
 				b.flowSum += effFlow
-				b.flowOutSum += r.OutTokens
+				b.flowOutSum += out
 			}
 		}
 
@@ -1101,11 +1163,6 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		overallTPS = math.Round((float64(flowOutSum)/(float64(sumFlow)/1000.0))*100) / 100
 	}
 
-	var cacheHitRate float64
-	if totalIn+totalCacheRead > 0 {
-		cacheHitRate = math.Round((float64(totalCacheRead)/float64(totalIn+totalCacheRead))*10000) / 10000
-	}
-
 	var modelList []*ModelStats
 	for _, ms := range modelMap {
 		if ms.Requests > 0 {
@@ -1118,9 +1175,8 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		if ms.flowSum > 0 && ms.flowOutSum > 0 {
 			ms.TPS = math.Round((float64(ms.flowOutSum)/(float64(ms.flowSum)/1000.0))*100) / 100
 		}
-		if ms.InTokens+ms.CacheReadTokens > 0 {
-			ms.CacheHitRate = math.Round((float64(ms.CacheReadTokens)/float64(ms.InTokens+ms.CacheReadTokens))*10000) / 10000
-		}
+		ms.CacheHitRate = ms.cacheHits.rate()
+		ms.CachePromptTokens = ms.cacheHits.prompt
 		modelList = append(modelList, ms)
 	}
 
@@ -1138,9 +1194,8 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		if ps.flowSum > 0 && ps.flowOutSum > 0 {
 			ps.TPS = math.Round((float64(ps.flowOutSum)/(float64(ps.flowSum)/1000.0))*100) / 100
 		}
-		if ps.InTokens+ps.CacheReadTokens > 0 {
-			ps.CacheHitRate = math.Round((float64(ps.CacheReadTokens)/float64(ps.InTokens+ps.CacheReadTokens))*10000) / 10000
-		}
+		ps.CacheHitRate = ps.cacheHits.rate()
+		ps.CachePromptTokens = ps.cacheHits.prompt
 	}
 
 	var keyList []*KeyStats
@@ -1155,9 +1210,8 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		if ks.flowSum > 0 && ks.flowOutSum > 0 {
 			ks.TPS = math.Round((float64(ks.flowOutSum)/(float64(ks.flowSum)/1000.0))*100) / 100
 		}
-		if ks.InTokens+ks.CacheReadTokens > 0 {
-			ks.CacheHitRate = math.Round((float64(ks.CacheReadTokens)/float64(ks.InTokens+ks.CacheReadTokens))*10000) / 10000
-		}
+		ks.CacheHitRate = ks.cacheHits.rate()
+		ks.CachePromptTokens = ks.cacheHits.prompt
 		keyList = append(keyList, ks)
 	}
 
@@ -1173,9 +1227,8 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		if eps.flowSum > 0 && eps.flowOutSum > 0 {
 			eps.TPS = math.Round((float64(eps.flowOutSum)/(float64(eps.flowSum)/1000.0))*100) / 100
 		}
-		if eps.InTokens+eps.CacheReadTokens > 0 {
-			eps.CacheHitRate = math.Round((float64(eps.CacheReadTokens)/float64(eps.InTokens+eps.CacheReadTokens))*10000) / 10000
-		}
+		eps.CacheHitRate = eps.cacheHits.rate()
+		eps.CachePromptTokens = eps.cacheHits.prompt
 		endpointList = append(endpointList, eps)
 	}
 	sort.Slice(endpointList, func(i, j int) bool {
@@ -1298,34 +1351,36 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		"series":  seriesPoints,
 		"heatmap": heatmap,
 		"totals": map[string]any{
-			"requests":              totalReqs,
-			"success":               totalSuccess,
-			"failed":                totalReqs - totalSuccess,
-			"success_rate":          successRate,
-			"retried_requests":      totalRetried,
-			"retry_rate":            retryRate,
-			"input_tokens":          totalIn,
-			"output_tokens":         totalOut,
-			"cache_read_tokens":     totalCacheRead,
-			"cache_write_tokens":    totalCacheWrite,
-			"cache_write_1h_tokens": totalCacheWrite1h,
-			"reasoning_tokens":      totalReasoning,
-			"cache_hit_rate":        cacheHitRate,
-			"tps":                   overallTPS,
-			"tok_per_sec":           overallTPS,
-			"up_bytes":              totalUpBytes,
-			"down_bytes":            totalDownBytes,
-			"avg_ttft_ms":           avgTTFT,
-			"avg_total_ms":          avgTotal,
-			"avg_own_ms":            avgOwn,
-			"avg_queued_ms":         avgQueued,
-			"avg_sent_ms":           avgSent,
-			"status_counts":         statusCounts,
-			"stop_reasons":          stopReasons,
-			"channels":              channelCounts,
-			"active_days":           len(heatmap.Days),
-			"year_calls":            yearCalls,
-			"year_tokens":           yearTokens,
+			"requests":                  totalReqs,
+			"success":                   totalSuccess,
+			"failed":                    totalReqs - totalSuccess,
+			"success_rate":              successRate,
+			"retried_requests":          totalRetried,
+			"retry_rate":                retryRate,
+			"input_tokens":              totalIn,
+			"output_tokens":             totalOut,
+			"cache_read_tokens":         totalCacheRead,
+			"cache_write_tokens":        totalCacheWrite,
+			"cache_write_1h_tokens":     totalCacheWrite1h,
+			"reasoning_tokens":          totalReasoning,
+			"cache_hit_rate":            cacheHits.rate(),
+			"cache_prompt_tokens":       cacheHits.prompt,
+			"cache_counted_read_tokens": cacheHits.read,
+			"tps":                       overallTPS,
+			"tok_per_sec":               overallTPS,
+			"up_bytes":                  totalUpBytes,
+			"down_bytes":                totalDownBytes,
+			"avg_ttft_ms":               avgTTFT,
+			"avg_total_ms":              avgTotal,
+			"avg_own_ms":                avgOwn,
+			"avg_queued_ms":             avgQueued,
+			"avg_sent_ms":               avgSent,
+			"status_counts":             statusCounts,
+			"stop_reasons":              stopReasons,
+			"channels":                  channelCounts,
+			"active_days":               len(heatmap.Days),
+			"year_calls":                yearCalls,
+			"year_tokens":               yearTokens,
 		},
 		"summary": map[string]any{
 			"total_requests":   totalReqs,

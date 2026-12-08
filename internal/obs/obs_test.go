@@ -219,7 +219,7 @@ func TestUsageManager_FullMode(t *testing.T) {
 	}
 }
 
-func TestUsage_NonStreamTPSNeverInflated(t *testing.T) {
+func TestUsage_OnlyReliablyTimedStreamsContributeToTPS(t *testing.T) {
 	tmpDir := t.TempDir()
 	mgr, err := NewManager(types.RoleFull, tmpDir)
 	if err != nil {
@@ -229,8 +229,7 @@ func TestUsage_NonStreamTPSNeverInflated(t *testing.T) {
 
 	now := time.Now().Unix()
 
-	// Non-streaming request where TotalMillis=1836 and TTFTMillis=1835 (1ms apart) with 20 OutTokens.
-	// Must use TotalMillis (1.836s) -> ~10.89 tok/s, NEVER (1836-1835)=1ms -> 20000.0 tok/s!
+	// A non-streaming request has no measured output window.
 	mgr.RecordRequest(types.RequestTrace{
 		ID:             "req-nonstream-tps",
 		Timestamp:      now,
@@ -260,12 +259,11 @@ func TestUsage_NonStreamTPSNeverInflated(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected float64 tps, got %T", totals["tps"])
 	}
-	// 20 / 1.836 = 10.8932 -> 10.89
-	if tps < 10.5 || tps > 11.5 {
-		t.Fatalf("expected realistic non-streaming TPS ~10.89 tok/s, got %v", tps)
+	if tps != 0 {
+		t.Fatalf("expected no non-streaming TPS, got %v", tps)
 	}
 
-	// Also verify streaming request with tiny post-TTFT delta (< 20ms) falls back to TotalMillis
+	// An older burst record has no measured output window either.
 	mgr2, err := NewManager(types.RoleLite, "")
 	if err != nil {
 		t.Fatalf("NewManager lite error: %v", err)
@@ -290,24 +288,26 @@ func TestUsage_NonStreamTPSNeverInflated(t *testing.T) {
 		t.Fatalf("QueryUsage lite error: %v", err)
 	}
 	tps2 := stats2["totals"].(map[string]any)["tps"].(float64)
-	if tps2 < 10.5 || tps2 > 11.5 {
-		t.Fatalf("expected burst stream (<20ms delta) TPS ~10.89 tok/s, got %v", tps2)
+	if tps2 != 0 {
+		t.Fatalf("expected no TPS without observed output timing, got %v", tps2)
 	}
 
 	// Verify genuine streaming request (TTFT=200ms, Total=1200ms -> 1000ms generation for 60 tokens = 60 tok/s)
 	mgr3, _ := NewManager(types.RoleLite, "")
 	defer mgr3.Close()
 	mgr3.RecordRequest(types.RequestTrace{
-		ID:          "req-real-stream",
-		Timestamp:   now,
-		Mode:        "agent",
-		ReqModel:    "gpt-4o",
-		ServedModel: "gpt-4o",
-		Status:      200,
-		Stream:      true,
-		OutTokens:   60,
-		TTFTMillis:  200,
-		TotalMillis: 1200,
+		ID:              "req-real-stream",
+		Timestamp:       now,
+		Mode:            "agent",
+		ReqModel:        "gpt-4o",
+		ServedModel:     "gpt-4o",
+		Status:          200,
+		Stream:          true,
+		OutTokens:       80,
+		ReasoningTokens: 20,
+		OutputMillis:    1000,
+		TTFTMillis:      200,
+		TotalMillis:     1200,
 	})
 	stats3, _ := mgr3.QueryUsage("today", "UTC")
 	tps3 := stats3["totals"].(map[string]any)["tps"].(float64)

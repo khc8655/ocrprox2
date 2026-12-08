@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,66 @@ import (
 
 	"github.com/khc8655/llmproxy2/internal/types"
 )
+
+func TestStreamUsageTracker_CacheReadAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		read       int
+		reported   bool
+	}{
+		{"omitted", `{"usage":{"prompt_tokens":100}}`, 0, false},
+		{"null", `{"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":null}}}`, 0, false},
+		{"zero", `{"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":0}}}`, 0, true},
+		{"deepseek", `{"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":80}}`, 80, true},
+		{"responses", `{"object":"response","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":70}}}`, 70, true},
+		{"anthropic", `{"type":"message","usage":{"input_tokens":30,"cache_read_input_tokens":60,"cache_creation_input_tokens":10}}`, 60, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(tc.body), &obj); err != nil {
+				t.Fatal(err)
+			}
+			tracker := NewStreamUsageTracker(time.Now(), 0)
+			tracker.ParseJSON(obj)
+			if tracker.CacheReadTokens != tc.read || tracker.CacheReadReported != tc.reported {
+				t.Fatalf("cache read got %d (reported %t)", tracker.CacheReadTokens, tracker.CacheReadReported)
+			}
+		})
+	}
+}
+
+func TestStreamUsageTracker_OutputWindowIgnoresBurstsAndMetadata(t *testing.T) {
+	start := time.Now()
+	for _, tc := range []struct {
+		name        string
+		first, last time.Duration
+		wantMillis  int64
+	}{
+		{"timed", 200 * time.Millisecond, 700 * time.Millisecond, 500},
+		{"single burst", 4 * time.Second, 4 * time.Second, 0},
+		{"held then replayed", 4800 * time.Millisecond, 4910 * time.Millisecond, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker := NewStreamUsageTracker(start, 0)
+			observe := func(raw string, elapsed time.Duration) {
+				t.Helper()
+				var obj map[string]any
+				if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+					t.Fatal(err)
+				}
+				tracker.ParseJSON(obj)
+				tracker.observeOutput(obj, []byte(raw), start.Add(elapsed))
+			}
+			observe(`{"choices":[{"delta":{"role":"assistant","content":""}}]}`, 50*time.Millisecond)
+			observe(`{"choices":[{"delta":{"content":"first"}}]}`, tc.first)
+			observe(`{"choices":[{"delta":{"content":"last"}}]}`, tc.last)
+			observe(`{"choices":[],"usage":{"completion_tokens":289,"completion_tokens_details":{"reasoning_tokens":249}}}`, 10*time.Second)
+			if got := tracker.outputWindowMillis(); got != tc.wantMillis {
+				t.Fatalf("output window %d ms, want %d", got, tc.wantMillis)
+			}
+		})
+	}
+}
 
 func TestStreamUsageTracker_OpenAIChat(t *testing.T) {
 	reqStart := time.Now().Add(-100 * time.Millisecond)
