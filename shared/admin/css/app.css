@@ -84,14 +84,9 @@
   --gap-5: 20px;
   --gap-6: 24px;
 
-  /* 主数字、弹框标题、分区与导航、正文、控件和辅助信息。 */
-  --fs-metric: 24px;
-  --fs-metric-sm: 20px;
-  --fs-dialog: 18px;
-  --fs-heading: 16px;
-  --fs-nav: var(--fs-heading);
-  --fs-body: 14px;
-  --fs-ctl: 13px;
+  /* 概览数字、界面文字、辅助文字。 */
+  --fs-metric: 20px;
+  --fs-body: 13px;
   --fs-note: 12px;
   --lh-metric: 1.2;
   --lh-heading: 1.35;
@@ -212,7 +207,7 @@ html, body {
   /* 系统默认字体（v2 §1.5）：一处声明全站继承，不用等宽栈。 */
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   font-size: var(--fs-body);
-  line-height: 1.5;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
@@ -275,7 +270,7 @@ html { scrollbar-gutter: stable; }
 }
 
 .brand-name {
-  font-size: var(--fs-heading);
+  font-size: var(--fs-body);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--fg);
@@ -313,7 +308,7 @@ html { scrollbar-gutter: stable; }
   background: transparent;
   color: var(--fg-2);
   font-family: inherit;
-  font-size: var(--fs-nav);
+  font-size: var(--fs-body);
   font-weight: 400;
   height: var(--ctl-h);
   padding: 0 var(--gap-3);
@@ -385,7 +380,7 @@ html { scrollbar-gutter: stable; }
 
 /* 计数摘要由各页面填充。 */
 .view-count {
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 400;
   color: var(--muted);
   white-space: nowrap;
@@ -437,7 +432,7 @@ html { scrollbar-gutter: stable; }
   background-color: var(--surface);
   color: var(--fg);
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 500;
   height: var(--ctl-h);
   padding: 0 12px;
@@ -501,7 +496,7 @@ html { scrollbar-gutter: stable; }
 .btn--sm {
   height: var(--ctl-h-sm);
   padding: 0 10px;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
 }
 
 /* 图标按钮（顶栏纯图标操作）。 */
@@ -598,7 +593,7 @@ html { scrollbar-gutter: stable; }
 
 /* 表单标签与辅助说明分档。 */
 .form-label {
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 500;
   color: var(--fg-2);
   display: flex;
@@ -656,7 +651,7 @@ input[type="checkbox"] {
   border: none;
   padding: 0;
   font: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
 }
 
 .text-link:hover {
@@ -689,7 +684,7 @@ input[type="checkbox"] {
 .input--compact {
   height: var(--ctl-h-sm);
   padding: 0 8px;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   width: 72px;
   min-width: 72px;
 }
@@ -728,7 +723,7 @@ input[type="checkbox"] {
 
 .block-title {
   margin: 0;
-  font-size: var(--fs-heading);
+  font-size: var(--fs-body);
   line-height: var(--lh-heading);
   font-weight: 500;
   color: var(--fg);
@@ -760,7 +755,7 @@ input[type="checkbox"] {
 
 .card-title {
   margin: 0;
-  font-size: var(--fs-heading);
+  font-size: var(--fs-body);
   line-height: var(--lh-heading);
   font-weight: 500;
   color: var(--fg);
@@ -924,7 +919,7 @@ button.row {
   gap: var(--gap-2);
   flex: 0 0 auto;
   min-width: var(--row-status-w);
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   color: var(--fg-2);
   white-space: nowrap;
 }
@@ -970,13 +965,13 @@ button.row {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
 }
 
 /* 表头与数据同号，通过字重和颜色区分。 */
 .data-table th {
   text-align: left;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 500;
   color: var(--fg-2);
   padding: 9px 12px;
@@ -1263,7 +1258,7 @@ button.row {
 }
 
 .route-strategy strong {
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 600;
 }
 
@@ -1382,7 +1377,7 @@ button.row {
 }
 
 .form-2col > label {
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   color: var(--fg-2);
   text-align: right;
   white-space: nowrap;
@@ -1437,7 +1432,7 @@ button.row {
   gap: var(--gap-2);
   cursor: pointer;
   user-select: none;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 500;
   color: var(--fg-2);
 }
@@ -1472,8 +1467,8 @@ button.row {
 
 .dialog-title {
   margin: 0;
-  font-size: var(--fs-dialog);
-  font-weight: 500;
+  font-size: var(--fs-body);
+  font-weight: 600;
   line-height: var(--lh-heading);
   color: var(--fg);
 }
@@ -1509,7 +1504,7 @@ button.row {
   color: var(--fg);
 }
 
-/* 确认文案：正文 14px，换行保留。 */
+/* 确认文案保留换行。 */
 .dialog-text {
   margin: 0;
   font-size: var(--fs-body);
@@ -1625,7 +1620,7 @@ button.row {
   background: transparent;
   color: var(--fg);
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   text-align: left;
   padding: 6px 8px;
   border-radius: var(--r-ctl);
@@ -1768,7 +1763,7 @@ button.row {
 }
 
 .kpi-label {
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 400;
   color: var(--fg-2);
 }
@@ -1842,7 +1837,7 @@ button.row {
 }
 .overview-chart-head h2 {
   margin: 0;
-  font-size: var(--fs-heading);
+  font-size: var(--fs-body);
   font-weight: 500;
   line-height: var(--lh-heading);
 }
@@ -1978,7 +1973,7 @@ button.row {
   gap: var(--gap-2);
   padding: var(--gap-3) var(--gap-5);
   color: var(--fg-2);
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
 }
 .access-copy-row + .access-copy-row { border-top: 1px solid var(--line-2); }
 .access-copy-row small { display: block; color: var(--muted); font-size: var(--fs-note); }
@@ -2239,7 +2234,7 @@ button.row {
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: var(--shadow-pop);
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   color: var(--fg);
   white-space: nowrap;
 }
@@ -2261,7 +2256,7 @@ button.row {
 .mb-1 { margin-bottom: 4px; }
 .mb-2 { margin-bottom: 8px; }
 .ml-2 { margin-left: 8px; }
-.text-sm { font-size: var(--fs-ctl); }
+.text-sm { font-size: var(--fs-body); }
 .text-xs { font-size: var(--fs-note); }
 .text-muted { color: var(--fg-2); }
 .text-danger { color: var(--err); }
@@ -2315,11 +2310,6 @@ button.row {
 
   .kpi-card {
     padding: 12px;
-  }
-
-  .kpi-value,
-  .overview-metric strong {
-    font-size: var(--fs-metric-sm);
   }
 
   .form-grid {
@@ -2453,7 +2443,7 @@ button.row {
   border-radius: 8px;
   display: inline-grid;
   place-items: center;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 600;
   flex: none;
   user-select: none;
@@ -2463,7 +2453,7 @@ button.row {
   width: 22px;
   height: 22px;
   border-radius: var(--r-ctl);
-  font-size: 11px;
+  font-size: var(--fs-note);
 }
 
 .av--dash {
@@ -2499,10 +2489,7 @@ button.row {
   gap: 8px;
 }
 
-#fullOverviewBox > .glabel {
-  font-size: var(--fs-heading);
-  color: var(--fg);
-}
+#fullOverviewBox > .glabel { color: var(--fg); }
 
 .glabel .text-link { font-weight: 400; }
 
@@ -2563,7 +2550,7 @@ button.row {
   padding: var(--gap-2) var(--gap-5);
   background: var(--surface-2);
   color: var(--fg-2);
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 500;
 }
 
@@ -2663,7 +2650,7 @@ button.row {
   border: none;
   background: transparent;
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   padding: 4px 12px;
   border-radius: var(--r-ctl);
   color: var(--fg-2);
@@ -2701,7 +2688,7 @@ button.row {
   background-color: var(--surface);
   color: var(--fg);
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
   outline: none;
 }
@@ -2727,7 +2714,7 @@ button.row {
   padding: 5px 10px;
   min-height: var(--ctl-h);
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   color: var(--fg);
   display: inline-flex;
   align-items: center;
@@ -2825,7 +2812,7 @@ button.row {
   background: transparent;
   color: var(--fg);
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   text-align: left;
   padding: 7px 10px;
   border-radius: var(--r-ctl);
@@ -2866,7 +2853,7 @@ button.row {
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  font-size: 10px;
+  font-size: var(--fs-note);
   line-height: 1;
   display: inline-grid;
   place-items: center;
@@ -2894,7 +2881,7 @@ button.row {
   border-radius: var(--r-box);
   box-shadow: var(--shadow-pop);
   padding: var(--gap-2) var(--gap-3);
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-note);
   font-weight: 400;
   line-height: var(--lh-note);
   color: var(--fg-2);
@@ -2925,13 +2912,20 @@ button.row {
     left: anchor(left);
     position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block;
   }
+
+  @media (max-width: 640px) {
+    .tip {
+      inset-inline: var(--gap-3);
+      margin-inline: auto;
+      max-inline-size: var(--tip-max-w);
+      inline-size: auto;
+      position-try-fallbacks: flip-block;
+    }
+  }
 }
 
 /* 设置分节与控件行。 */
-#settingsContent .glabel {
-  margin: var(--gap-3) var(--gap-1) var(--gap-1);
-  font-size: var(--fs-ctl);
-}
+#settingsContent .glabel { margin: var(--gap-3) var(--gap-1) var(--gap-1); }
 #settingsContent #settingsGrpAccess > .glabel { margin-top: 0; }
 
 .sect-head {
@@ -2942,7 +2936,7 @@ button.row {
 
 .sect-head h2 {
   margin: 0;
-  font-size: var(--fs-heading);
+  font-size: var(--fs-body);
   font-weight: 500;
   line-height: var(--lh-heading);
   color: var(--fg);
@@ -3028,7 +3022,7 @@ button.row {
 
 .krow-n {
   min-width: 0;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   font-weight: 500;
   display: flex;
   align-items: center;
@@ -3132,7 +3126,7 @@ button.row {
   border-radius: 8px;
   padding: 9px 10px;
   font-family: inherit;
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-body);
   color: var(--fg);
   background-color: var(--surface);
   text-align: left;
@@ -3169,7 +3163,7 @@ button.row {
 
 .tile-proto {
   display: block;
-  font-size: 11px;
+  font-size: var(--fs-note);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
