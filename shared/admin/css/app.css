@@ -2910,6 +2910,8 @@ button.row {
 }
 
 /* 设置分节与控件行。 */
+#viewSettings { --fs-ctl: var(--fs-note); }
+
 #viewSettings > .view-header { margin-bottom: var(--gap-3); }
 
 #settingsContent .glabel { margin: var(--gap-3) var(--gap-1) var(--gap-1); }

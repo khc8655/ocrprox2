@@ -23,30 +23,61 @@
     'cfgCooldownNet', 'cfgCooldownAuth', 'cfgOcrInflight', 'cfgKbConcurrency',
     'gwClientKey', 'cfgVaultUrl', 'cfgVaultToken',
   ];
-  const settingsBaseline = {};
+  const secretSettingIDs = new Set(['gwClientKey', 'cfgVaultToken']);
+  const settingsSecrets = {};
+  let settingsBaseline = null;
   let settingsSaveBar = null;
 
   function settingsSnapshot() {
     const snap = {};
     for (const id of SETTINGS_DIRTY_IDS) {
       const el = $(id);
-      if (el) snap[id] = String(el.value ?? '');
+      if (el) snap[id] = secretSettingIDs.has(id) ? (settingsSecrets[id] || '') : String(el.value ?? '');
     }
     return snap;
   }
 
   function markSettingsBaseline() {
-    for (const k of Object.keys(settingsBaseline)) delete settingsBaseline[k];
-    Object.assign(settingsBaseline, settingsSnapshot());
+    settingsBaseline = settingsSnapshot();
   }
 
   function settingsDirtyCount() {
+    if (!settingsBaseline) return 0;
     const cur = settingsSnapshot();
     return SETTINGS_DIRTY_IDS.reduce((n, id) => (id in cur && cur[id] !== settingsBaseline[id] ? n + 1 : n), 0);
   }
 
   function settingsSaveBarUpdate() {
     if (settingsSaveBar) settingsSaveBar.update(settingsDirtyCount());
+  }
+
+  function showSettingSecret(id, value) {
+    const el = $(id);
+    if (!el) return;
+    settingsSecrets[id] = value;
+    el.readOnly = true;
+    el.type = 'text';
+    el.value = maskKeyForDisplay(value);
+  }
+
+  function editSettingSecret(id) {
+    const el = $(id);
+    if (!el || !settingsBaseline) return;
+    el.type = 'password';
+    el.readOnly = false;
+    el.value = settingsSecrets[id] || '';
+    el.focus();
+    el.select();
+  }
+
+  function handleSettingsInput(event) {
+    const el = event.target;
+    if (secretSettingIDs.has(el.id)) {
+      if (el.readOnly) el.value = maskKeyForDisplay(settingsSecrets[el.id]);
+      else if (el.matches(':autofill')) el.value = settingsSecrets[el.id] || '';
+      else settingsSecrets[el.id] = el.value;
+    }
+    settingsSaveBarUpdate();
   }
 
   // 放弃：二次确认后把所有可编辑字段回填成当前已保存的值。
@@ -74,11 +105,19 @@
     }
     // 脏检查挂在 section 上：输入框敲字（input）与下拉切换（change）都算改动；
     // 程序赋值（如「随机生成」）不触发事件，由触发方手动 settingsSaveBarUpdate()。
-    section.addEventListener('input', settingsSaveBarUpdate);
+    section.addEventListener('input', handleSettingsInput);
     section.addEventListener('change', settingsSaveBarUpdate);
+    clk($('btnEditClientKey'), () => editSettingSecret('gwClientKey'));
+    clk($('btnEditVaultToken'), () => editSettingSecret('cfgVaultToken'));
+    clk($('btnGenClientKey'), () => {
+      if (!settingsBaseline) return;
+      showSettingSecret('gwClientKey', generateClientSecretKey());
+      settingsSaveBarUpdate();
+    });
+    const gatewayAddress = $('gwBaseUrl');
+    if (gatewayAddress) gatewayAddress.title = gatewayAddress.value = accessCopyValues().openai;
     // UI v2.2 §3.5：不再有左侧锚点导航，一页从上往下排；分节标题按角色显示。
     applySettingsSections();
-    markSettingsBaseline();
   }
 
   function renderSettingsLegacyStrategy(value) {
@@ -179,7 +218,7 @@
           `<input class="input input--code input--wide" id="gwBaseUrl" readonly>`, 'gwBaseUrlGroup'),
         settingRow('客户端密钥',
           '调用 /v1/* 的主密钥；修改后旧密钥立即失效。在 Hub 端修改后会通过 /api/node/config 下发至所有节点，并覆盖 Lite 节点的本地 --client-key。',
-          `<input class="input input--code input--wide privacy-mask" id="gwClientKey" type="${hub ? 'text' : 'password'}" autocomplete="off" placeholder="输入或生成客户端 API Key"><button class="btn" id="btnGenClientKey" type="button">生成</button>`),
+          `<input class="input input--code input--wide privacy-mask" id="gwClientKey" type="text" readonly autocomplete="new-password" aria-label="客户端密钥" placeholder="未配置"><button class="btn" id="btnEditClientKey" type="button" aria-label="修改客户端密钥">修改</button><button class="btn" id="btnGenClientKey" type="button">生成</button>`),
       ].join('');
     }
     // Vault link (Full only): URL + node token.
@@ -188,10 +227,10 @@
       vaultRows.innerHTML = [
         settingRow('中枢地址',
           '中枢（Hub）的根地址；改地址必须重新输入 Token。',
-          `<input class="input input--code input--wide" id="cfgVaultUrl" data-address-text placeholder="https://key.example.com">`),
+          `<input class="input input--code input--wide" id="cfgVaultUrl" data-address-text autocomplete="off" placeholder="https://key.example.com">`),
         settingRow('节点 Token',
           '该节点专属的 stk_node_* 令牌，仅用于向中枢拉取配置与供应商；丢失请在中枢轮换。',
-          `<input class="input input--code input--wide privacy-mask" id="cfgVaultToken" type="password" autocomplete="off" placeholder="输入 NODE_TOKEN">`),
+          `<input class="input input--code input--wide privacy-mask" id="cfgVaultToken" type="text" readonly autocomplete="new-password" aria-label="节点 Token" placeholder="未配置"><button class="btn" id="btnEditVaultToken" type="button" aria-label="修改节点 Token">修改</button>`),
       ].join('');
     }
     // Config backup: export / import.
@@ -433,22 +472,14 @@
     const gwBaseUrlGroup = $('gwBaseUrlGroup');
     if (gwBaseUrlGroup) gwBaseUrlGroup.hidden = !isFull;
 
-    const baseOrigin = location.origin || 'http://127.0.0.1:3425';
-    const localBase = `${baseOrigin}/v1`;
-    const clientKey = s.client_key || s.proxy_api_key || '';
-
-    const gwBaseUrl = $('gwBaseUrl');
-    if (gwBaseUrl) gwBaseUrl.title = gwBaseUrl.value = localBase;
-
-    const gwClientKey = $('gwClientKey');
-    if (gwClientKey) gwClientKey.value = clientKey;
+    showSettingSecret('gwClientKey', s.client_key || s.proxy_api_key || '');
 
     if (window.HOST.capabilities.vaultClient) {
       const v = state.config?.vault || {};
       setVal('cfgVaultUrl', v.url || '');
       const vaultAddress = $('cfgVaultUrl');
       if (vaultAddress) vaultAddress.title = scrubUiText(v.url || '');
-      setVal('cfgVaultToken', v.node_token || '');
+      showSettingSecret('cfgVaultToken', v.node_token || '');
     }
 
     const rawArea = $('rawConfigTextarea');
@@ -466,17 +497,6 @@
     else renderPresetSyncRow();
     const s = state.config.settings;
     $('settingsCount').textContent = hub && !(s.client_key || s.proxy_api_key) ? '待设置下发至节点的密钥' : '';
-    const gwClientKey = $('gwClientKey');
-    const btnGen = $('btnGenClientKey');
-    if (btnGen) {
-      btnGen.onclick = () => {
-        const rand = generateClientSecretKey();
-        if (gwClientKey) gwClientKey.value = rand;
-        // 程序赋值不触发 input 事件：手动刷新一次浮条。
-        settingsSaveBarUpdate();
-      };
-    }
-
     renderSystemVersion();
     renderSettingsCooldown();
 
@@ -519,6 +539,7 @@
   // 保存浮条上的「保存」：与旧页头「保存全部设置」按钮完全相同的校验与落盘路径
   // （原 #btnSaveSettings 的处理体，按钮本身已由浮条取代）。
   async function saveSettingsFromBar() {
+    if (!settingsDirtyCount()) return;
     state.config = state.config || {};
     state.config.settings = state.config.settings || {};
     const s = state.config.settings;
@@ -551,7 +572,7 @@
     if (window.HOST.capabilities.vaultClient) {
       const prevUrl = (state.config?.vault?.url || '').trim();
       const vUrl = ($('cfgVaultUrl')?.value || '').trim();
-      const vToken = ($('cfgVaultToken')?.value || '').trim();
+      const vToken = (settingsSecrets.cfgVaultToken || '').trim();
       const maskedToken = isMaskedSecretVal(vToken);
       if (maskedToken && vUrl && vUrl !== prevUrl) {
         toast('更换 Vault 中枢地址时，请重新填写对应的 NODE_TOKEN', 'warn');
@@ -567,7 +588,7 @@
       }
     }
 
-    const ck = ($('gwClientKey')?.value || '').trim();
+    const ck = (settingsSecrets.gwClientKey || '').trim();
     s.client_key = ck;
     s.proxy_api_key = ck;
     s.agent_routing_strategy = $('cfgRoutingStrategy')?.value || 'sticky_failover';
