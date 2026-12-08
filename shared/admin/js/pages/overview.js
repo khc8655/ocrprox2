@@ -906,6 +906,7 @@
       const curlWrap = $('curlPasteWrap');
       if (curlWrap && !curlWrap.hidden) toggle(curlWrap, false);
       renderVaultProviderPicks();
+      if (!$('newProvVaultSearchBox')?.hidden) $('newProvVaultSearch')?.focus();
     }
   }
 
@@ -918,6 +919,7 @@
     const localProviders = state.config?.providers || {};
     const manifestProvs = vaultManifestProviders();
     const entries = Object.entries(manifestProvs).filter(([pId]) => !localProviders[pId]);
+    $('newProvVaultSearchBox').hidden = entries.length === 0;
     if (entries.length === 0) {
       const empty = ce('span');
       empty.className = 'text-xs text-muted';
@@ -936,17 +938,20 @@
     tableWrap.className = 'table-wrap';
     tableWrap.innerHTML = `<table class="data-table data-table--compact"><thead><tr><th class="cell-flex">名称</th><th class="cell-flex">预设 · 版本</th><th>Key 数</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>`;
     const tbody = tableWrap.querySelector('tbody');
+    const query = $('newProvVaultSearch').value.trim().toLowerCase();
     for (const [pId, meta] of entries) {
-      const keyCount = Array.isArray(meta.keys) ? meta.keys.length : 0;
-      const tr = ce('tr');
       // 预设 · 版本：中枢 manifest 的 preset_id + 服务端预设库的版本（PRESETS_META；
       // Full 端 presets-extra 已把服务端版本并进表）。没有预设绑定时显示「自定义」。
       const pickMeta = matchPresetMeta(pId, meta.base_url) || PRESETS_META[meta.preset_id || ''] || null;
       const presetText = meta.preset_id
         ? `${meta.preset_id}${pickMeta?.version ? ` v${pickMeta.version}` : ''}`
         : '自定义';
+      const name = meta.name && meta.name !== pId ? `${meta.name} · ${pId}` : pId;
+      if (query && ![name, presetText].some((text) => text.toLowerCase().includes(query))) continue;
+      const keyCount = Array.isArray(meta.keys) ? meta.keys.length : 0;
+      const tr = ce('tr');
       tr.innerHTML = `
-        <td>${lineText(meta.name && meta.name !== pId ? `${meta.name} · ${pId}` : pId)}</td>
+        <td>${lineText(name)}</td>
         <td>${lineText(presetText)}</td>
         <td><span class="tabular text-xs text-muted">${keyCount}</span></td>
         <td><span class="pill pill--green">可添加</span></td>
@@ -955,6 +960,7 @@
       clk(tr.querySelector('button[data-vault-add]'), () => pullVaultProvider(pId));
       tbody.appendChild(tr);
     }
+    if (!tbody.childElementCount) tbody.innerHTML = '<tr><td colspan="5" class="text-muted">没有匹配的供应商</td></tr>';
     box.appendChild(tableWrap);
   }
 

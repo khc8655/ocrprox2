@@ -2012,7 +2012,14 @@
     if (!dlg || !body) return;
     body.innerHTML = `
       <div id="newProvVaultGroup" hidden>
-        <div class="section-bar"><span class="form-label">选择中枢托管供应商</span><span class="text-xs text-muted" id="newProvVaultHint" role="status"></span></div>
+        <div class="section-bar">
+          <span class="form-label">选择中枢托管供应商</span>
+          <div class="search-box" id="newProvVaultSearchBox" hidden>
+            <span class="search-ico" aria-hidden="true">${window.uiIcon ? window.uiIcon('search') : ''}</span>
+            <input class="input search-input" id="newProvVaultSearch" type="search" placeholder="搜索名称、ID 或预设" aria-label="筛选中枢托管供应商">
+          </div>
+          <span class="text-xs text-muted" id="newProvVaultHint" role="status"></span>
+        </div>
         <div class="probe-pills-wrap" id="newProvVaultPick"></div>
       </div>
       <div class="form-2col dialog-fields" id="newProvForm">
@@ -2060,6 +2067,7 @@
   }
 
   function wireAddProviderDialog(modes) {
+    $('newProvVaultSearch').addEventListener('input', renderVaultProviderPicks);
     $('curlPasteInput')?.addEventListener('input', (event) => {
       const parsed = parseCurl(event.target.value);
       if (!parsed?.base || !parsed.key) return;
