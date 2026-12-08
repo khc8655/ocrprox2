@@ -85,7 +85,7 @@ payload.admin_password_note =
 }
 if (!clientKey) {
 payload.client_key_note =
-'Hub 未配置主客户端密钥（settings.client_key）；节点安装时使用的是一次性随机密钥，未在 Hub 存储，请在系统设置配置后重新获取安装命令';
+'Hub 未配置共享客户端密钥（settings.client_key）。签发时生成的密钥未保存在 Hub，请以节点安装时使用的密钥为准。';
 }
 return new Response(
 JSON.stringify(payload),

@@ -162,8 +162,6 @@
     if (topVersionBox) topVersionBox.hidden = !caps.vaultHub;
     if (cfgVaultLinkBox) cfgVaultLinkBox.hidden = !caps.vaultClient;
     if (fullOverviewBox) fullOverviewBox.hidden = isHub;
-    // 中枢没有数据面：这两个分组的参数只是「下发给 Lite 节点的默认值」，
-    // 不说明白的话没人知道改了它影响谁。
     const sysBox = $('systemUpdateBox');
     if (sysBox) sysBox.hidden = !caps.systemUpdate;
     const provSub = $('providersSubtitle');
@@ -171,10 +169,6 @@
       provSub.textContent = isHub
         ? '统一维护共享供应商与密钥池，按节点权限范围安全下发至接入的 Full / Lite 节点'
         : '集中管理本地私有供应商；中枢托管供应商按需拉取（清单 → 整体拉取 → 按 Key 补拉）';
-    }
-    const modelsTitle = $('modelsTitle');
-    if (modelsTitle) {
-      modelsTitle.textContent = '模型';
     }
     switchTab('activity');
   }

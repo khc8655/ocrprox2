@@ -357,7 +357,7 @@ html { scrollbar-gutter: stable; }
   padding-block: 28px 80px;
 }
 
-/* 页面头（v2.1 §3）：标题 + 灰色计数摘要，右侧至多一个主按钮，不写副标题。 */
+/* 页面工具栏：左侧计数摘要，右侧操作。 */
 .view-header {
   display: flex;
   align-items: center;
@@ -367,24 +367,23 @@ html { scrollbar-gutter: stable; }
   flex-wrap: wrap;
 }
 
-.view-headings {
-  display: flex;
-  align-items: baseline;
-  gap: var(--gap-2);
-  min-width: 0;
-  flex-wrap: wrap;
+.view-header > :only-child {
+  margin-inline-start: auto;
 }
 
-.view-title {
-  margin: 0;
-  font-size: var(--fs-title);
-  font-weight: 600;
-  color: var(--fg);
-  letter-spacing: -0.01em;
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
-/* 计数摘要（如「12 个 · 22 把 Key · 19 把可用」）：灰字，行内排在标题右侧，
-   由各页面 JS 填充；为空时不可见。 */
+/* 计数摘要由各页面填充。 */
 .view-count {
   font-size: var(--fs-ctl);
   font-weight: 400;
@@ -2911,8 +2910,6 @@ button.row {
 
 /* 设置分节与控件行。 */
 #viewSettings { --fs-ctl: var(--fs-note); }
-
-#viewSettings > .view-header { margin-bottom: var(--gap-3); }
 
 #settingsContent .glabel { margin: var(--gap-3) var(--gap-1) var(--gap-1); }
 #settingsContent #settingsGrpAccess > .glabel { margin-top: 0; }

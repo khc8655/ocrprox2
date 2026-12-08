@@ -133,7 +133,7 @@
     for (const id of ['settingsSectHubLite', 'settingsSectHubSelf', 'settingsGrpCatalog', 'settingsBackupTitle']) {
       $(id).hidden = !hub;
     }
-    for (const id of ['settingsGrpGuards', 'settingsGrpHub', 'settingsSectFullSystem']) {
+    for (const id of ['settingsGrpAccess', 'settingsGrpGuards', 'settingsGrpHub', 'settingsSectFullSystem']) {
       $(id).hidden = hub;
     }
     $('settingsAdvancedRouting').textContent = hub ? 'Lite 节点高级调度设置' : '高级调度设置';
@@ -211,13 +211,13 @@
       });
     }
     const gwRows = $('gatewayAccessRows');
-    if (gwRows && !gwRows.childElementCount) {
+    if (!hub && gwRows && !gwRows.childElementCount) {
       gwRows.innerHTML = [
         settingRow('网关地址',
           '客户端实际调用用的完整基址，供复制到 Cursor / Claude Code 等客户端；只读，由当前访问地址推导。',
-          `<input class="input input--code input--wide" id="gwBaseUrl" readonly>`, 'gwBaseUrlGroup'),
+          `<input class="input input--code input--wide" id="gwBaseUrl" readonly>`),
         settingRow('客户端密钥',
-          '调用 /v1/* 的主密钥；修改后旧密钥立即失效。在 Hub 端修改后会通过 /api/node/config 下发至所有节点，并覆盖 Lite 节点的本地 --client-key。',
+          '用于调用本机 /v1/*。保存新密钥后，旧密钥失效。',
           `<input class="input input--code input--wide privacy-mask" id="gwClientKey" type="text" readonly autocomplete="new-password" aria-label="客户端密钥" placeholder="未配置"><button class="btn" id="btnEditClientKey" type="button" aria-label="修改客户端密钥">修改</button><button class="btn" id="btnGenClientKey" type="button">生成</button>`),
       ].join('');
     }
@@ -443,12 +443,10 @@
   }
 
   // 按当前 state.config 回填所有可编辑字段（id 与 mountSettingRows 挂载的行一致）。
-  // 分组显隐也在这里按端能力设置。每次回填后由 renderSettingsView 重取脏检查基线。
   function fillSettingsValues() {
     state.config = state.config || {};
     state.config.settings = state.config.settings || {};
     const s = state.config.settings;
-    const isFull = Boolean(window.HOST.capabilities.kbModels);
 
     const setVal = (id, val) => {
       const el = $(id);
@@ -468,9 +466,6 @@
     setVal('cfgCooldownAuth', isZeroVersion && !s.cooldown_auth_error_sec ? 86400 : (s.cooldown_auth_error_sec ?? 86400));
     setVal('cfgOcrInflight', s.ocr_max_inflight || DEFAULT_OCR_INFLIGHT);
     setVal('cfgKbConcurrency', s.kb_global_max_concurrency || 16);
-
-    const gwBaseUrlGroup = $('gwBaseUrlGroup');
-    if (gwBaseUrlGroup) gwBaseUrlGroup.hidden = !isFull;
 
     showSettingSecret('gwClientKey', s.client_key || s.proxy_api_key || '');
 
@@ -495,8 +490,6 @@
     fillSettingsValues();
     if (hub) renderModelCatalogCard();
     else renderPresetSyncRow();
-    const s = state.config.settings;
-    $('settingsCount').textContent = hub && !(s.client_key || s.proxy_api_key) ? '待设置下发至节点的密钥' : '';
     renderSystemVersion();
     renderSettingsCooldown();
 
@@ -588,9 +581,11 @@
       }
     }
 
-    const ck = (settingsSecrets.gwClientKey || '').trim();
-    s.client_key = ck;
-    s.proxy_api_key = ck;
+    if ($('gwClientKey')) {
+      const ck = (settingsSecrets.gwClientKey || '').trim();
+      s.client_key = ck;
+      s.proxy_api_key = ck;
+    }
     s.agent_routing_strategy = $('cfgRoutingStrategy')?.value || 'sticky_failover';
     s.agent_first_byte_timeout_sec = fbTimeout.val;
     s.cooldown_rate_limit_sec = cd429.val;

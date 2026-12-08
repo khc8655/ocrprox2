@@ -41,10 +41,10 @@
   <main class="main-wrap">
     <!-- Full / Hub 共用概览页，各自展示对应角色的数据。 -->
     <section id="viewActivity">
+      <h1 class="visually-hidden">概览</h1>
       <!-- page:overview -->
       <div id="fullOverviewBox" hidden>
         <div class="view-header">
-          <h1 class="view-title">概览</h1>
           <div class="segp" id="activityPeriodSeg" role="group" aria-label="统计周期">
             <button class="segp-btn on" data-period="today" type="button" aria-pressed="true">今天</button>
             <button class="segp-btn" data-period="7d" type="button" aria-pressed="false">7 天</button>
@@ -94,9 +94,6 @@
 
       <div id="statsView" hidden>
         <div class="view-header">
-          <div class="view-headings">
-            <h1 class="view-title">概览</h1>
-          </div>
           <div class="view-actions">
             <span class="view-count" id="statsUpdatedAt"></span>
             <button class="btn btn--ghost" id="btnStatsRefresh" type="button">刷新</button>
@@ -154,11 +151,9 @@
 
     <!-- page:providers -->
     <section id="viewProviders" hidden>
+      <h1 class="visually-hidden">供应商</h1>
       <div class="view-header">
-        <div class="view-headings">
-          <h1 class="view-title">供应商</h1>
-          <span class="view-count" id="providersCount"></span>
-        </div>
+        <span class="view-count" id="providersCount"></span>
         <div class="view-actions">
           <div class="search-box">
             <span class="search-ico" id="providerSearchIcon"></span>
@@ -207,11 +202,9 @@
 
     <!-- page:models -->
     <section id="viewModels" hidden>
+      <h1 class="visually-hidden">模型</h1>
       <div class="view-header">
-        <div class="view-headings">
-          <h1 class="view-title" id="modelsTitle">模型</h1>
-          <span class="view-count" id="modelsCount"></span>
-        </div>
+        <span class="view-count" id="modelsCount"></span>
         <div class="view-actions">
           <button class="btn" id="btnImportHubRoute" type="button" hidden>从 Hub 导入</button>
           <button class="btn" id="btnNewRoute" type="button">新建路由</button>
@@ -309,11 +302,9 @@
 
     <!-- page:nodes -->
     <section id="viewNodes" hidden>
+      <h1 class="visually-hidden">节点</h1>
       <div class="view-header">
-        <div class="view-headings">
-          <h1 class="view-title">节点</h1>
-          <span class="view-count" id="nodesCount"></span>
-        </div>
+        <span class="view-count" id="nodesCount"></span>
         <div class="view-actions">
           <button class="btn" id="btnHubRefreshOverview" type="button">刷新</button>
           <button class="btn btn--primary" id="btnIssueNode" type="button">添加节点</button>
@@ -380,7 +371,7 @@
 
     <!-- page:access -->
     <section id="viewAccess" hidden>
-      <div class="view-header"><h1 class="view-title">接入信息</h1></div>
+      <h1 class="visually-hidden">接入信息</h1>
       <div class="gcard" id="gwCopyChips">
         <div class="access-copy-row">
           <div>OpenAI 兼容 <small id="accessOpenAIModels"></small></div><span class="access-copy-value tabular clip-text" id="accessOpenAI"></span>
@@ -406,19 +397,14 @@
 
     <!-- page:settings -->
     <section id="viewSettings" hidden>
-      <div class="view-header">
-        <div class="view-headings">
-          <h1 class="view-title">设置</h1>
-          <span class="view-count" id="settingsCount"></span>
-        </div>
-      </div>
+      <h1 class="visually-hidden">设置</h1>
 
       <div id="settingsContent">
         <div class="sect-head" id="settingsSectHubLite" hidden>
           <h2>Lite 节点</h2>
           <p>保存后随配置下发给所有 Lite 节点，节点下次同步时生效。</p>
         </div>
-        <div id="settingsGrpAccess">
+        <div id="settingsGrpAccess" hidden>
           <div class="glabel"><span>接入</span></div>
           <div class="gcard" id="gatewayAccessRows"></div>
         </div>

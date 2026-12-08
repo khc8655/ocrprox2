@@ -357,7 +357,7 @@
         <button class="btn btn--sm" data-copy-admin-pass type="button">复制密码</button>
       </div>` : '<div class="notice-strip mb-2"><span>Lite 从 Hub 拉取已授权的模型和运行设置。安装后可用 <code>/v1/models</code> 查看同步的模型，用 <code>/healthz</code> 检查状态。</span></div>'}
       <div class="notice-strip mb-2">
-        <span>客户端接入信息 — <strong class="tabular" data-client-base-hint></strong> · API Key: <strong class="tabular">${eh(clientKey || '请先在系统设置配置主客户端密钥')}</strong></span>
+        <span>客户端接入信息 — <strong class="tabular" data-client-base-hint></strong> · API Key: <strong class="tabular">${eh(clientKey || '请以节点安装时使用的密钥为准')}</strong></span>
         ${clientKey ? '<button class="btn btn--sm" data-copy-client-key type="button">复制 API Key</button>' : ''}
       </div>
       <textarea class="textarea input--code" data-cmd-output readonly rows="3"></textarea>
@@ -678,7 +678,7 @@
         `<label>配置访问</label><div class="text-sm tabular">${lineText(`${accessed} · ${Number(node.sync_count) || 0} 次 · ${nodeConfigVersionText(node)}`)}</div>`,
         `<label>日报 / 版本</label><div class="text-sm tabular">${lineText([node.usage?.date || '暂无日报', node.last_binary_version].filter(Boolean).join(' · '))}</div>`,
         secretRow('node_token', '节点 Token', '未保存明文（旧版本节点，轮换后可回看）'),
-        secretRow('client_key', '客户端密钥', 'Hub 未配置主客户端密钥'),
+        secretRow('client_key', '客户端密钥', '请以节点安装时使用的密钥为准'),
       );
       if (node.role === 'full') {
         const accessURL = node.usage?.access_url;
