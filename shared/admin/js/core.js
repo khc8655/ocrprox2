@@ -462,6 +462,7 @@
   //             这类带子项操作的行）；常规列表行不要用
   //   tag       'button'：下拉选项这类要参与键盘焦点循环的行
   //   cls       附加类名（如空状态行的 text-muted）
+  //   chevron   可点击的行默认显示箭头；已有快捷控件的行可隐藏
   //   onOpen    点击行的回调；点击行内的按钮 / 输入框 / 链接等控件不触发
   function listRow(opts = {}) {
     const {
@@ -479,6 +480,7 @@
       tag = '',
       cls = '',
       onOpen = null,
+      chevron = true,
     } = opts;
     const row = ce(tag === 'button' ? 'button' : 'div');
     if (row.tagName === 'BUTTON') row.type = 'button';
@@ -556,11 +558,13 @@
     }
     if (trailing && trailing.nodeType === 1) row.appendChild(trailing);
     if (typeof onOpen === 'function') {
-      const chev = ce('span');
-      chev.className = 'row-chev';
-      chev.setAttribute('aria-hidden', 'true');
-      chev.textContent = '›';
-      row.appendChild(chev);
+      if (chevron) {
+        const chev = ce('span');
+        chev.className = 'row-chev';
+        chev.setAttribute('aria-hidden', 'true');
+        chev.textContent = '›';
+        row.appendChild(chev);
+      }
       clk(row, (ev) => {
         const hit = ev.target instanceof Element
           ? ev.target.closest('button, input, select, textarea, a, label')

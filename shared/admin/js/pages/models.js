@@ -745,6 +745,7 @@
           status: { dot: st.dot, label: st.word },
           count: modelSourceSummary(cands, providerCounts.get(mName)),
           trailing: control,
+          chevron: false,
           onOpen: () => openModelEditDialog(mName),
         });
         clk(row.querySelector('.model-row-open'), () => openModelEditDialog(mName));
