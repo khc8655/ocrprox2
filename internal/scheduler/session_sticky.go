@@ -46,6 +46,7 @@ type stickyEntry struct {
 	compositeKey string
 	keyTag       string
 	lastUsed     time.Time
+	hour         *hourPrefix // immutable; present only on overflow with confirmed upstream evidence
 }
 
 // stickySet is a bounded, TTL-evicted string -> KeyTag map with LRU eviction.
@@ -100,6 +101,10 @@ func (c *stickySet) lookup(k string) (stickyEntry, bool) {
 }
 
 func (c *stickySet) set(k, keyTag string) {
+	c.setWith(k, keyTag, time.Time{}, nil)
+}
+
+func (c *stickySet) setWith(k, keyTag string, started time.Time, next func(*hourPrefix, time.Time) *hourPrefix) {
 	now := c.now()
 
 	c.mu.Lock()
@@ -107,6 +112,17 @@ func (c *stickySet) set(k, keyTag string) {
 
 	if elem, ok := c.items[k]; ok {
 		ent := elem.Value.(*stickyEntry)
+		if ent.hour != nil && !started.IsZero() && ent.hour.started.After(started) {
+			return
+		}
+		if next != nil {
+			if ent.keyTag != keyTag {
+				ent.hour = nil
+			}
+			ent.hour = next(ent.hour, now)
+		} else {
+			ent.hour = nil
+		}
 		ent.keyTag = keyTag
 		ent.lastUsed = now
 		c.lru.MoveToFront(elem)
@@ -124,15 +140,28 @@ func (c *stickySet) set(k, keyTag string) {
 	}
 
 	ent := &stickyEntry{compositeKey: k, keyTag: keyTag, lastUsed: now}
+	if next != nil {
+		ent.hour = next(nil, now)
+	}
 	c.items[k] = c.lru.PushFront(ent)
 }
 
 func (c *stickySet) forget(k, keyTag string, started time.Time) {
+	c.forgetUnlessNewer(k, keyTag, started, false)
+}
+
+// Returning home clears ordinary overflow immediately, as before. Only an
+// overlapping, newer successful request's confirmed hour binding is protected.
+func (c *stickySet) forgetUnlessNewer(k, keyTag string, started time.Time, home bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if elem := c.items[k]; elem != nil {
 		entry := elem.Value.(*stickyEntry)
-		if (keyTag == "" || entry.keyTag == keyTag) && !entry.lastUsed.After(started) {
+		newer := !home && entry.lastUsed.After(started)
+		if entry.hour != nil && !entry.hour.started.IsZero() {
+			newer = newer || entry.hour.started.After(started)
+		}
+		if (keyTag == "" || entry.keyTag == keyTag) && !newer {
 			c.lru.Remove(elem)
 			delete(c.items, k)
 		}
@@ -203,10 +232,12 @@ func makeStickyCompositeKey(model, sessionKey, agentID string) string {
 // one, and the fingerprint of the prompt prefix any conversation on the same
 // project can reuse from cache.
 type SessionIdentity struct {
-	Key       string
-	AgentID   string
-	PrefixKey string
-	stage     stickyStage
+	Key          string
+	AgentID      string
+	PrefixKey    string
+	stage        stickyStage
+	hourEligible bool
+	started      time.Time
 }
 
 // ExtractAgentID returns the subagent id a request names, or "" for a lead

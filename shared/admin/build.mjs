@@ -333,6 +333,16 @@ for (const f of appJsPaths.slice(1)) {
 }
 
 mkdirSync(distDir, { recursive: true });
+// The standalone browser bundle includes adapted Magpie curl parsing.
+// Carry the same third-party notices as the node binaries without a visual change.
+const thirdPartyNotices = readFileSync(join(projectRoot, 'THIRD_PARTY_NOTICES'), 'utf8').trim();
+if (!thirdPartyNotices || /<!--|--!?>/.test(thirdPartyNotices)) {
+  throw new Error('THIRD_PARTY_NOTICES must be nonempty and safe for an HTML comment');
+}
+if (!/^<!doctype html>/i.test(bundledHtml)) throw new Error('Missing admin HTML doctype');
+bundledHtml = bundledHtml.replace(/^<!doctype html>/i, (doctype) =>
+  doctype + '\n<!--\n' + thirdPartyNotices + '\n-->\n');
+
 const distPath = join(distDir, 'index.html');
 writeFileSync(distPath, bundledHtml, 'utf8');
 

@@ -11,6 +11,15 @@ const projectRoot = join(__dirname, '../..');
 
 describe('T1 Static Contracts & Schema Gate Suite', () => {
 
+  test('standalone admin distributions carry the canonical third-party notices', () => {
+    const notices = readFileSync(join(projectRoot, 'THIRD_PARTY_NOTICES'), 'utf8');
+    const marker = '<!--\n' + notices.trim() + '\n-->';
+    for (const file of ['shared/admin/dist/index.html', 'internal/admin/assets/index.html', 'admin/index.html']) {
+      assert.ok(readFileSync(join(projectRoot, file), 'utf8').includes(marker), file);
+    }
+    assert.equal(readFileSync(join(projectRoot, 'internal/admin/assets/THIRD_PARTY_NOTICES'), 'utf8'), notices);
+  });
+
   describe('T1.settings_contract', () => {
     test('settings.schema.json, runtime-profiles.json, and Go RuntimeSettings 1:1 aligned with no deprecated fields', () => {
       // 1. Load settings.schema.json

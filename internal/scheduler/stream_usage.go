@@ -25,8 +25,11 @@ type StreamUsageTracker struct {
 	CacheReadReported  bool
 	CacheWriteTokens   int
 	CacheWrite1hTokens int
-	ReasoningTokens    int
-	StopReason         string
+	// Canonical Anthropic counters only, collected from the same usage pass.
+	hourWrite, hourRead int
+	hourReadReported    bool
+	ReasoningTokens     int
+	StopReason          string
 
 	tail            []byte
 	hasRecordedTTFT bool
@@ -268,13 +271,18 @@ func (t *StreamUsageTracker) extractAnthropicUsage(u map[string]any) {
 	if ot := toInt(u["output_tokens"]); ot > t.OutTokens {
 		t.OutTokens = ot
 	}
-	t.recordCacheRead(u["cache_read_input_tokens"])
+	if count, ok := cacheCount(u["cache_read_input_tokens"]); ok {
+		t.CacheReadReported, t.hourReadReported = true, true
+		t.CacheReadTokens = max(t.CacheReadTokens, count)
+		t.hourRead = max(t.hourRead, count)
+	}
 	if cw := toInt(u["cache_creation_input_tokens"]); cw > t.CacheWriteTokens {
 		t.CacheWriteTokens = cw
 	}
 	if cc, ok := u["cache_creation"].(map[string]any); ok {
-		if c1h := toInt(cc["ephemeral_1h_input_tokens"]); c1h > t.CacheWrite1hTokens {
-			t.CacheWrite1hTokens = c1h
+		if c1h, ok := cacheCount(cc["ephemeral_1h_input_tokens"]); ok && c1h > 0 {
+			t.hourWrite = max(t.hourWrite, c1h)
+			t.CacheWrite1hTokens = max(t.CacheWrite1hTokens, c1h)
 		}
 	}
 	if c1h := toInt(u["cache_creation_1h_input_tokens"]); c1h > t.CacheWrite1hTokens {
@@ -286,9 +294,25 @@ func (t *StreamUsageTracker) extractAnthropicUsage(u map[string]any) {
 }
 
 func (t *StreamUsageTracker) recordCacheRead(raw any) {
-	if count, ok := raw.(float64); ok && count >= 0 && count == float64(int(count)) {
+	if count, ok := cacheCount(raw); ok {
 		t.CacheReadReported = true
-		t.CacheReadTokens = max(t.CacheReadTokens, int(count))
+		t.CacheReadTokens = max(t.CacheReadTokens, count)
+	}
+}
+
+func cacheCount(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case float64:
+		return int(v), v >= 0 && v == float64(int(v))
+	case int:
+		return v, v >= 0
+	case int64:
+		return int(v), v >= 0 && int64(int(v)) == v
+	case json.Number:
+		n, err := v.Int64()
+		return int(n), err == nil && n >= 0 && int64(int(n)) == n
+	default:
+		return 0, false
 	}
 }
 

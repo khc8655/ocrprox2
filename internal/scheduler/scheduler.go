@@ -743,10 +743,14 @@ func (s *Scheduler) Dispatch(
 	globalStrategy := snap.Config.Settings.AgentRoutingStrategy
 	strategy := effectiveStrategy(route, globalStrategy)
 	ident := routeIdentity(r, reqBody, route, strategy)
+	ident.started = reqStart
+	ident.hourEligible = strategy == "sticky_failover" && route.ActiveKey == "" && routeAffinity(route, strategy) == "auto" &&
+		EntryProtocol(endpoint) == ProtoAnthropic && explicitHourSession(ident)
 	order := s.orderCandidates(route, snap.Config.Providers, reqModel, globalStrategy, ident, true)
 	candidates := order.List
 	var openingQueued time.Duration
 	sticky := order.Home != ""
+	collectHour := sticky && ident.hourEligible
 	preferred := ""
 	if sticky {
 		preferred = routeCandidateID(candidates[0])
@@ -1217,6 +1221,9 @@ func (s *Scheduler) Dispatch(
 			}
 
 			// Upstream returned 200 OK!
+			// The common path (home, other policy/protocol, or no explicit
+			// conversation) adds no body inspection.
+			wantsHour := collectHour && order.Home != routeCandidateID(cand)
 			// Case A: Streaming request (either client requested stream, or provider is StreamOnly)
 			if clientStream || upstreamStream {
 				var peekOptions streamPeekOptions
@@ -1316,8 +1323,18 @@ func (s *Scheduler) Dispatch(
 					if hasObs {
 						usageTracker = NewStreamUsageTracker(reqStart, ttftMillis)
 					}
+					var hour *StreamUsageTracker
+					if wantsHour {
+						hour = usageTracker
+						if hour == nil {
+							hour = &StreamUsageTracker{}
+						}
+					}
 					if !peekRes.BareJSONPayload {
 						var completion streamCompletion
+						if !hasObs {
+							completion.hourUsage = hour
+						}
 						var observer io.Writer = &completion
 						if usageTracker != nil {
 							observer = io.MultiWriter(observer, usageTracker)
@@ -1340,9 +1357,11 @@ func (s *Scheduler) Dispatch(
 					w.Header().Set("Content-Type", "application/json")
 					w.Header().Set("X-Routed-Via", cand.Provider.ID)
 					w.WriteHeader(http.StatusOK)
-					_, _ = w.Write(aggBytes)
+					_, writeErr := w.Write(aggBytes)
 					s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
-					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand, order.Home)
+					if peekRes.BareJSONPayload && hour != nil && !hasObs {
+						hour.parseHourUsage(aggBytes)
+					}
 
 					totalMillis := time.Since(reqStart).Milliseconds()
 					if usageTracker != nil {
@@ -1353,6 +1372,12 @@ func (s *Scheduler) Dispatch(
 							}
 						}
 						usageTracker.Finish()
+					}
+					if writeErr != nil {
+						hour = nil
+					}
+					s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
+					if usageTracker != nil {
 						ownMillis := totalMillis - (sentMillis + tryElapsed)
 						if ownMillis < 0 {
 							ownMillis = 0
@@ -1398,6 +1423,7 @@ func (s *Scheduler) Dispatch(
 							Tries:              tries,
 						})
 					}
+
 					done = true
 					retErr = nil
 					return
@@ -1412,7 +1438,7 @@ func (s *Scheduler) Dispatch(
 					stream.begin(cand.Provider.ID, false)
 
 					synthBytes := adapters.SynthesizeSSEFromJSON(peekRes.FirstChunk)
-					_, _ = stream.Write(synthBytes)
+					_, synthWriteErr := stream.Write(synthBytes)
 					stream.stop()
 
 					totalMillis := time.Since(reqStart).Milliseconds()
@@ -1426,6 +1452,16 @@ func (s *Scheduler) Dispatch(
 						var upstream map[string]any
 						if json.Unmarshal(peekRes.FirstChunk, &upstream) == nil {
 							usageTracker.ParseJSON(upstream)
+						}
+					}
+					if wantsHour && synthWriteErr == nil {
+						hour := usageTracker
+						if hour == nil {
+							hour = &StreamUsageTracker{}
+							hour.parseHourUsage(peekRes.FirstChunk)
+						}
+						if hour.hourReadReported || hour.hourWrite > 0 {
+							s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
 						}
 					}
 					if usageTracker != nil {
@@ -1494,6 +1530,14 @@ func (s *Scheduler) Dispatch(
 
 				downBytes := releasedBytes
 				var completion streamCompletion
+				var hour *StreamUsageTracker
+				if wantsHour {
+					hour = usageTracker
+					if hour == nil {
+						hour = &StreamUsageTracker{}
+						completion.hourUsage = hour
+					}
+				}
 				var streamReadErr, clientWriteErr error
 				buf := make([]byte, 32*1024)
 				for {
@@ -1536,6 +1580,9 @@ func (s *Scheduler) Dispatch(
 					streamReadErr = cause
 				}
 				streamErr := completion.result(streamReadErr)
+				if usageTracker != nil {
+					usageTracker.Finish()
+				}
 				switch {
 				case clientWriteErr != nil && completion.failure == nil:
 					streamErr = clientWriteErr
@@ -1555,7 +1602,7 @@ func (s *Scheduler) Dispatch(
 				default:
 					lastStatus = http.StatusOK
 					s.latency.Record(routeCandidateID(cand), time.Since(sendStart).Milliseconds())
-					s.updateStickyKey(reqModel, ident, route, globalStrategy, cand, order.Home)
+					s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
 					if hasObs {
 						tries = append(tries, types.Try{
 							Attempt: attemptNumber, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
@@ -1566,7 +1613,6 @@ func (s *Scheduler) Dispatch(
 				}
 
 				if usageTracker != nil {
-					usageTracker.Finish()
 					flowMillis := usageTracker.FlowMillis
 					totalMillis := time.Since(reqStart).Milliseconds()
 					ownMillis := totalMillis - (sentMillis + flowMillis)
@@ -1728,6 +1774,10 @@ func (s *Scheduler) Dispatch(
 				return
 			}
 
+			var upstreamBody []byte
+			if wantsHour {
+				upstreamBody = respBody
+			}
 			transformed, transErr := s.engine.TransformNonStreamResponse(endpoint, respBody, cand.Provider, reqModel)
 			if transErr == nil {
 				respBody = transformed
@@ -1736,18 +1786,35 @@ func (s *Scheduler) Dispatch(
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("X-Routed-Via", cand.Provider.ID)
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(respBody)
+			_, writeErr := w.Write(respBody)
 
 			s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
-			s.updateStickyKey(reqModel, ident, route, globalStrategy, cand, order.Home)
+			var hour *StreamUsageTracker
+			if wantsHour && !hasObs {
+				hour = &StreamUsageTracker{}
+				hour.parseHourUsage(upstreamBody)
+			}
+			var usageTracker *StreamUsageTracker
 			if hasObs {
-				usageTracker := NewStreamUsageTracker(reqStart, tryElapsed)
+				usageTracker = NewStreamUsageTracker(reqStart, tryElapsed)
 				var respMap map[string]any
 				if json.Unmarshal(respBody, &respMap) == nil {
 					usageTracker.ParseJSON(respMap)
 				}
+				if wantsHour {
+					hour = usageTracker
+					if len(respBody) != len(upstreamBody) || len(respBody) > 0 && &respBody[0] != &upstreamBody[0] {
+						hour = &StreamUsageTracker{}
+						hour.parseHourUsage(upstreamBody)
+					}
+				}
 				usageTracker.Finish()
-
+			}
+			if writeErr != nil {
+				hour = nil
+			}
+			s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
+			if usageTracker != nil {
 				totalMillis := time.Since(reqStart).Milliseconds()
 				ownMillis := totalMillis - (sentMillis + tryElapsed)
 				if ownMillis < 0 {
@@ -1794,6 +1861,7 @@ func (s *Scheduler) Dispatch(
 					Tries:              tries,
 				})
 			}
+
 			done = true
 			retErr = nil
 		}()
@@ -1923,6 +1991,10 @@ func (s *Scheduler) Dispatch(
 }
 
 func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, route *types.AgentModelRoute, globalStrategy string, cand *CandidateKey, home string) {
+	s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, home, nil)
+}
+
+func (s *Scheduler) updateStickyWithUsage(reqModel string, ident SessionIdentity, route *types.AgentModelRoute, globalStrategy string, cand *CandidateKey, home string, usage *StreamUsageTracker) {
 	if route == nil || cand == nil || s.sessionSticky == nil {
 		return
 	}
@@ -1935,9 +2007,19 @@ func (s *Scheduler) updateStickyKey(reqModel string, ident SessionIdentity, rout
 		key := makeStickyCompositeKey(routeAffinityKey(reqModel, mode), ident.Key, ident.AgentID)
 		tag := routeCandidateID(cand)
 		if tag == home {
-			s.sessionSticky.overflow.forget(key, "", s.sessionSticky.nowFunc())
+			started := ident.started
+			if started.IsZero() {
+				started = s.sessionSticky.nowFunc()
+			}
+			s.sessionSticky.overflow.forgetUnlessNewer(key, "", started, true)
 		} else {
-			s.sessionSticky.overflow.set(key, tag)
+			if mode == "auto" && explicitHourSession(ident) {
+				s.sessionSticky.overflow.setWith(key, tag, ident.started, func(old *hourPrefix, now time.Time) *hourPrefix {
+					return old.after(reqModel, ident, cand, usage, now)
+				})
+			} else {
+				s.sessionSticky.overflow.set(key, tag)
+			}
 		}
 		return
 	}

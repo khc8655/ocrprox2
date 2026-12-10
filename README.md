@@ -1,6 +1,6 @@
 # LLMProxy2 (OCRProxy v2) — 轻量级多协议 AI 网关与中枢系统
 
-> **定位**：`ocrprox`（1 代）的彻底重构升级版 —— **1 代完整业务能力（EdgeOne 密钥中枢 + Agent/KB 双模 + 零拷贝 OCR + 时段调度） × `yetone/magpie` 工业级 Go 内核**。
+> **定位**：`ocrprox`（1 代）的 Go 重构版，保留 EdgeOne 密钥中枢、Agent/KB、OCR 与时段调度；择优复用 `yetone/magpie` 的独立模块，不依赖其网关。
 > **核心目标**：彻底解决 1 代 Python (FastAPI + Uvicorn) 运行时内存占用高、依赖重、无法在廉价/受限 **NAT VM（64MB~256MB 内存、共享公网 IPv4 / 纯 IPv6、不可信磁盘）** 上稳定运行的问题。
 
 ---
@@ -13,7 +13,7 @@
 | **EdgeOne 职责与计费** | EdgeOne 既做 Vault 又做 `/v1/*` 流量中转，KV 读写频繁，受 25s 流式超时和 900KB 请求体限制 | **EdgeOne Makers 仅做轻中枢（Hub）**：只管 Key/规则维护与 VM 节点签发/注销；**零 `/v1/*` 流量中转、零定时轮询、零心跳** |
 | **NAT VM 安全性** | 密钥加密落盘在本地 `proxy_config.enc`，合租/借用 NAT 小鸡存在磁盘被导出风险 | **极简模式（`lite`）纯内存运行**：按需向中枢拉取一次（Lazy-Once + Lease），**零落盘、零管理写接口**，进程退出或吊销即刻清空 |
 | **NAT VM 复杂网络适应力** | 依赖系统默认网络栈，遇到 NAT 小鸡 IPv6 黑洞易卡死 | **双栈监听 (`IPV6_V6ONLY=0`) + Go 标准库 RFC 6555 Happy Eyeballs**：300ms 内 IPv6 黑洞自动无感切 IPv4，稳健零自定义连接池 Bug |
-| **代码复用与稳定性防火墙** | Python 与 EdgeOne JS 双栈重复维护适配逻辑 | **80% 1代成熟业务架构 + 20% Magpie 冻结级标准库微模块**：仅搬运 Magpie 经受 734 个版本 0 修改考验的底层微模块（`netguard`、`steady`、`lastgood`、`filelock`、`filememo`、`readonly.go` 等 ~1650 行），彻底隔绝 Magpie 上层日更百次的大泥球代码 |
+| **代码复用与稳定性防火墙** | Python 与 EdgeOne JS 双栈重复维护适配逻辑 | 固定版本同步文件写入、恢复和锁；本地改造与参考设计按 [Magpie 同步手册](docs/MAGPIE_UPSTREAM_SYNC.md) 单独维护 |
 
 ---
 
@@ -63,17 +63,16 @@ llmproxy2/
 ├── cmd/
 │   └── llmproxy/
 │       └── main.go                  # 统一二进制入口 (--role=lite|full，RLIMIT_CORE=0，双栈监听)
-├── internal/                        # Go 核心包（20% Magpie 冻结级微模块 + 80% 1代成熟业务）
+├── internal/                        # Go 网关、角色与本地存储
 │   ├── types/                       # 全局共享核心结构体与接口契约（多 Agent 协作零歧义基石）
-│   ├── netguard/                    # [搬运自 Magpie · 0改动] SSRF 公共地址守卫 + DNS Pinning 拨号器
-│   ├── steady/                      # [搬运自 Magpie · 1改动] Full 模式跨平台原子文件写入 (Temp+Fsync+Rename)
-│   ├── lastgood/                    # [搬运自 Magpie · 0改动] 配置防损坏内存快照与 .corrupt 自愈
-│   ├── filelock/                    # [搬运自 Magpie · 0改动] 跨进程 OS 文件锁 (syscall.Flock)
-│   ├── filememo/                    # [搬运自 Magpie · 0改动] 基于 mtime+size 的零重解析内存缓存
-│   ├── crypto/                      # [搬运自 Magpie · 0改动] PBKDF2-SHA256 + AES-256-GCM + 1代 Fernet 兼容
-│   ├── router/                      # [搬运自 Magpie readonly.go + 1代 middleware] Lite 只读白名单守卫与 CORS
-│   ├── upstream/                    # [搬运自 Magpie sse.go + Go原生 Happy Eyeballs] 300ms IPv6->IPv4 回退与 SSE 扫描
-│   ├── auth/                        # [融合 Magpie access + 1代 auth] SHA-256 常量时间四权鉴权与 IP 防爆破
+│   ├── netguard/                    # 公共地址守卫改造 + 本仓 DNS Pinning
+│   ├── steady/                      # 复用 Magpie：跨平台原子文件写入
+│   ├── lastgood/                    # 复用 Magpie：最后一份可读配置与备份恢复
+│   ├── filelock/                    # 复用 Magpie：跨进程文件锁
+│   ├── crypto/                      # 本仓 AES-GCM 配置信封与 1 代 Fernet 兼容
+│   ├── router/                      # 改造的只读守卫与本仓角色白名单
+│   ├── upstream/                    # 本仓上游 HTTP 传输与 IPv6/IPv4 回退
+│   ├── auth/                        # 本仓管理与客户端鉴权
 │   ├── config/                      # [移植自 1代 config_store] Full 本地加密配置源 + Kernel Guard 防掩码覆盖
 │   ├── hubsync/                     # [2代核心新增] Lite 按需 Lazy-Once + Lease + ETag 304 续租 + 401 PurgeMemory
 │   ├── adapters/                    # [移植自 1代 proxy_routes + gemini_compat + Magpie gemini_schema] 16家厂商声明式适配
@@ -107,7 +106,7 @@ llmproxy2/
 | **多 Agent 协同蓝图** | [`docs/MULTI_AGENT_BLUEPRINT.md`](file:///Users/xk/Documents/llmproxy2/docs/MULTI_AGENT_BLUEPRINT.md) | **多 Agent 并行必读**：`internal/types` 全局接口锁死、W0~W6 物理文件所有权矩阵（零冲突） |
 | **架构标准** | [`ARCHITECTURE_STANDARDS.md`](file:///Users/xk/Documents/llmproxy2/ARCHITECTURE_STANDARDS.md) | 七大工程铁律（SSOT、Magpie 复用、零轮询、零落盘、四权分立等） |
 | **核心系统设计** | [`docs/SYSTEM_DESIGN_SPEC.md`](file:///Users/xk/Documents/llmproxy2/docs/SYSTEM_DESIGN_SPEC.md) | 完整重构设计方案（含前任方案缺陷诊断、三端架构、状态机、数据流） |
-| **Magpie 上游同步（必读）** | [`docs/MAGPIE_UPSTREAM_SYNC.md`](file:///Users/xk/Documents/llmproxy2/docs/MAGPIE_UPSTREAM_SYNC.md) | **搬运了什么 / 本地改了什么 / 上游改了怎么跟**：A 逐字节（10 文件）、B 改造（3 文件）、C 语义同源（9 模块）、D 拒绝搬运；基线 `18cfe278`（v0.1.4624），核对 `node scripts/magpie-sync.mjs check` |
+| **Magpie 上游同步（必读）** | [同步手册](docs/MAGPIE_UPSTREAM_SYNC.md) | 代码、行为、预设和 UI 的上游对应关系与快速同步流程 |
 | **Magpie 复用决策审计** | [`docs/MAGPIE_REUSE_MATRIX.md`](file:///Users/xk/Documents/llmproxy2/docs/MAGPIE_REUSE_MATRIX.md) | 2026-11-08 的「要不要搬」论证与变更热度实测（历史背景；现状以同步手册为准） |
 | **安全与凭据规范** | [`docs/SECURITY_SPEC.md`](file:///Users/xk/Documents/llmproxy2/docs/SECURITY_SPEC.md) | 节点签发/吊销、极简模式内存安全、SSRF DNS Pinning、密钥隔离 |
 | **前后端与节点契约** | [`docs/ADMIN_UI_BACKEND_CONTRACT.md`](file:///Users/xk/Documents/llmproxy2/docs/ADMIN_UI_BACKEND_CONTRACT.md) | `POST /api/node/config` 协议、`HOST.capabilities`、设置项生效契约 |

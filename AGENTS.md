@@ -32,13 +32,13 @@
 2. 本地运行 `npm run build:presets && npm run build:admin`，提交版本文件与生成产物，推送候选提交到 `main`。
 3. 按[发布流程](docs/RELEASE_SPEC.md#四-独立部署与节点发布)触发验证构建，使用成功的 Run ID 发布同一份产物。CI 创建指向该提交的 tag，发布后下载 Linux 两种架构的产物核对 `SHA256SUMS`。
 
-线上中枢的实机冒烟（T4）只在改了 `edgeone-hub/` 且用户要求时做。
+线上中枢的[实机冒烟（T4）](docs/TESTING_SPEC.md#五t4已部署-hub-的受控冒烟)只在改了 `edgeone-hub/` 且用户要求时做，默认只读；临时节点生命周期需另行授权。
 
 ## 3. 测试：按改动挑，不全量跑
 
 | 改了什么 | 跑什么 |
 |---|---|
-| `shared/admin/` | `npm run build:admin`（含零内联样式、零抽屉、包体 ≤ 384 KiB） |
+| `shared/admin/` | `npm run build:admin`；页面 JS 另跑 `npm run test:t1`，发版构建另有更严格的包体检查 |
 | `edgeone-hub/` | `npm run test:hub` |
 | `internal/`、`cmd/` | `go test ./internal/<包>/...`；碰了并发再加 `-race` |
 | 契约、schema、预设 | `npm run test:t1` |

@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -84,6 +84,50 @@ test('controller JS gets contract checks and runtime edits in main.go get full c
   assert.equal(releasePlan(baseline, head, cwd).scope, 'admin');
   const runtime = commit({ 'cmd/llmproxy/main.go': mainGo(candidate, '3.6.16', 'limit = 3') });
   assert.equal(releasePlan(baseline, runtime, cwd).scope, 'full');
+});
+
+test('only admin and full gates block on a failing canonical test:t1', (t) => {
+  const cwd = fixture(t);
+  const files = {
+    'version.json': JSON.stringify({ version: candidate, semver: '3.6.16', release_date: '2026-12-08',
+      commit: 'fixture', title: 'fixture', changelog: ['fixture'] }),
+    'cmd/llmproxy/main.go': mainGo(candidate, '3.6.16'),
+    'CHANGELOG.md': `[${candidate}]`,
+    'THIRD_PARTY_NOTICES': 'yetone/magpie MIT License',
+    'shared/presets/catalog.json': '{}',
+    'shared/presets/build-catalog.mjs': '',
+    'shared/admin/dist/index.html': '<html>',
+    'shared/admin/build.mjs': '',
+    'internal/admin/assets/index.html': '<html>',
+    // The old hand-picked subset is green; a separately registered T1 check fails.
+    'tests/t1_contracts/verify_contracts.test.mjs': '',
+    'scripts/model-catalog/build-catalog.test.mjs': '',
+    'package.json': JSON.stringify({ scripts: { 'test:t1': 'node fixture-t1.mjs' } }),
+    'fixture-t1.mjs': "console.error('fixture T1 was executed'); process.exit(1);",
+  };
+  for (const [path, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), data);
+  }
+  // The verifier resolves the project root relative to scripts/.
+  const verifier = join(cwd, 'scripts', 'verify-release.mjs');
+  copyFileSync(new URL('../../scripts/verify-release.mjs', import.meta.url), verifier);
+  // Stub G2's Go compile only, so this test exercises gates without compiling or running G5.
+  mkdirSync(join(cwd, 'bin'));
+  writeFileSync(join(cwd, 'bin/go'), '#!/bin/sh\n[ "$1" = build ]\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: `${join(cwd, 'bin')}:${process.env.PATH}` };
+  delete env.NODE_TEST_CONTEXT; // Run as a standalone CLI, not a nested node:test runner.
+  for (const scope of ['ui', 'admin', 'full']) {
+    const run = spawnSync(process.execPath, [verifier, `--scope=${scope}`], {
+      cwd, env, encoding: 'utf8',
+    });
+    assert.equal(run.status, scope === 'ui' ? 0 : 1, run.stderr);
+    if (scope === 'ui') assert.doesNotMatch(run.stderr, /fixture T1 was executed/);
+    else {
+      assert.match(run.stderr, /fixture T1 was executed/);
+      assert.match(run.stderr, /G3 & G4 FAILED/);
+    }
+  }
 });
 
 test('authentication, Hub API, shared schema, and unknown tooling changes get full gates', async (t) => {

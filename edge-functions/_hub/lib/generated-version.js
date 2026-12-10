@@ -1,3 +1,3 @@
-export const VERSION = "v20261209-02";
-export const SEMVER = "3.6.19";
-export const RELEASE_DATE = "2026-12-09";
+export const VERSION = "v20261210-01";
+export const SEMVER = "3.6.20";
+export const RELEASE_DATE = "2026-12-10";

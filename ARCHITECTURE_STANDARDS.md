@@ -4,11 +4,11 @@
 
 ---
 
-## 准则一：1 代成熟业务架构（80%） × Magpie 冻结级微模块（20%）
+## 准则一：保留 1 代业务边界，择优复用 Magpie 独立模块
 
-1. **定位清晰**：本项目以 **1 代 `ocrprox` 经过生产验证的业务语义与声明式架构** 为核心主体（80%），仅从 `yetone/magpie` 中择优引入已经彻底沉淀、长期零缺陷的**底层标准库微模块**（20%）。
+1. **定位清晰**：以 1 代 `ocrprox` 的业务语义和声明式架构为核心；从 `yetone/magpie` 只择优移植并验证有明确边界的模块或行为。
 2. **稳定性防火墙（只取冻结级基石，拒引高频变动泥球）**：
-   - 经对 `magpie` 近 1,000 次提交（7 天 734 个版本）的审计：只允许静态迁入在 734 个版本中 **0 缺陷 / 0 修改** 的底层标准库微模块（`netguard` + DNS Pinning、`steady`、`lastgood`、`filelock`、`filememo`、`crypto` AES-256-GCM、`readonly.go` 守卫、`sse.go` 扫描器，共约 1,650 行，详见 [`docs/MAGPIE_REUSE_MATRIX.md`](file:///Users/xk/Documents/llmproxy2/docs/MAGPIE_REUSE_MATRIX.md)）。
+   - 复用范围、来源及快速同步流程以 [Magpie 上游同步手册](docs/MAGPIE_UPSTREAM_SYNC.md) 为准，不把本仓独立实现当作上游副本。
    - **严禁搬运** `magpie` 内部日更数十次的巨型泥球代码（如 10,321 行的 `gateway.go`、4,631 行的 `fallback.go`、2,471 行的 `routing.go` 以及曾触发 `GOAWAY too_many_pings` 断流的 `netproxy` 自定义 Ping 探活器）。
    - 核心调度（`scheduler`）、声明式适配（`adapters`）与 Gemini/Vertex 兼容层（`gemini_compat`）100% 按照 1 代已稳定运行的 Python 逻辑 1:1 干净转写为 Go，彻底废除前任方案的 `unsupported[]` 阉割。
 3. **零 CGO 静态编译**：Go 节点必须保持 `CGO_ENABLED=0`，不引入 SQLite C 绑定、不引入 Wails 桌面依赖、不动态 `go get` 依赖 `magpie` 主干，确保单二进制可在 64MB 内存的 NAT VM 上直接启动且不受上游频繁更新影响。
@@ -71,7 +71,7 @@
 |---|---|---|---|
 | **`ADMIN_PASSWORD`** | 管理端控制台与 `/api/admin/*`、`/api/config` | 管理员浏览器 → EdgeOne Hub 或 Go Full 节点 | 环境变量；带防爆破 IP 速率限制（5 次失败锁定 600s） |
 | **`NODE_TOKEN`** | `POST /api/node/config`（节点激活与拉取配置） | Go Lite/Full 节点 → EdgeOne Hub | 每台 VM 节点独立签发（`stk_node_<48hex>`）；中枢仅存 `sha256` 摘要、绑定 `scope`（允许的 providers/models）与 `enabled` 状态 |
-| **`CLIENT_KEY`** | 客户端数据面 `/v1/*` | 下游 AI 客户端 → Go Lite/Full 节点 | 复用 Magpie `internal/access`；**全来源强制鉴权（含 `127.0.0.1`/`::1`）**，支持按 Key 限制可用模型与配额 |
+| **`CLIENT_KEY`** | 客户端数据面 `/v1/*` | 下游 AI 客户端 → Go Lite/Full 节点 | 本仓实现；**全来源强制鉴权（含 `127.0.0.1`/`::1`）**，支持按 Key 限制可用模型与配额 |
 | **`ENCRYPT_KEY`** | Full 节点本地配置加解密 | Go Full 进程内部 | 环境变量；通过 PBKDF2 派生 AES-256-GCM 密钥 |
 
 ---

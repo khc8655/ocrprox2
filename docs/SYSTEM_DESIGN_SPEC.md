@@ -2,7 +2,7 @@
 
 > **状态**：正式立项基线（v2.0 架构规范 · 经 Magpie 稳定性审计修正版）
 > **更新日期**：2026-11-08
-> **演进关系**：全面取代前任 Agent 撰写的 v1 初稿，以 **1 代 `ocrprox` 成熟稳定的业务架构为骨架（80%）**，精准鑲嵌 **`yetone/magpie` 经受 734 个版本零缺陷考验的底层标准库微模块（20%）**，同时严防死守隔离 `magpie` 上层高频变动的大泥球代码。
+> **演进关系**：以 1 代 `ocrprox` 的业务架构为骨架，择优复用独立的 Magpie 模块。当前源码归属与同步方案见 [Magpie 上游同步手册](MAGPIE_UPSTREAM_SYNC.md)；下文 §1 的变更频率是历史样本。
 
 ---
 
@@ -174,27 +174,25 @@ flowchart TB
 
 ---
 
-## 四、 Go 二进制内部架构（20% Magpie 冻结级基石 + 80% 1 代成熟业务移植）
+## 四、 Go 二进制内部架构
 
 ```text
 cmd/llmproxy/main.go               入口：解析 --role=lite|full，设置 RLIMIT_CORE=0，装配双栈 Listener
 internal/
   types/
     types.go                       [多 Agent 协作锁死基石] 全局唯一结构体 (ProxyConfig/RuntimeSnapshot/RequestTrace) 与 6 大跨包接口
-  netguard/                        [搬运自 Magpie · 734版本0修改] SSRF 地址判定 + DNS Pinning 防 Rebinding 拨号器
-  steady/                          [搬运自 Magpie · 734版本1修改] Full 模式跨平台原子写文件 (Temp+Chmod+Fsync+Rename)
-  lastgood/                        [搬运自 Magpie · 734版本0修改] 配置防损坏内存快照与 .corrupt 备份自愈
-  filelock/                        [搬运自 Magpie · 734版本0修改] 跨进程 OS 文件锁 (syscall.Flock)
-  filememo/                        [搬运自 Magpie · 734版本0修改] 基于 mtime+size 的文件解析内存缓存
-  crypto/                          [搬运自 Magpie · 734版本0修改] 标准库 PBKDF2-SHA256 + AES-256-GCM + 1代 Fernet 兼容解密
+  netguard/                        [改造 Magpie 公网地址判定；本仓 DNS Pinning]
+  steady/                          [复用 Magpie] Full 跨平台原子文件写入
+  lastgood/                        [复用 Magpie] 最后一份可读配置与备份恢复
+  filelock/                        [复用 Magpie] 跨进程文件锁
+  crypto/                          [本仓实现] AES-GCM 配置信封与 1 代 Fernet 兼容
   router/
-    readonly.go                    [搬运自 Magpie · 734版本0逻辑修改] Lite 模式只读路由白名单守卫 + routeMux 测试门禁
+    readonly.go                    [改造 Magpie 守卫] Lite 白名单及路由登记验证
     middleware.go                  [移植自 1代 middleware.py] 安全响应头 + 仅 /v1* 开启 CORS
   upstream/
-    sse.go                         [搬运自 Magpie · 734版本1修改] SSE 流式扫描器、裸错误 JSON 识别、: keep-alive 保活
     transport.go                   [Go 标准库原生] RFC 6555 Happy Eyeballs (300ms IPv6->IPv4 自动回退) + netguard 集成
     url.go                         [移植自 1代 upstream.py] JoinUpstream 与 BuildMessagesUpstream
-  auth/                            [融合 Magpie access + 1代 auth.py] SHA-256 常量时间比对、CLIENT_KEY 全来源强制、IP 防爆破
+  auth/                            [本仓实现] 鉴权、角色与常量时间比较
   config/                          [移植自 1代 config_store.py] LocalSource (Full 加密持久化 + Kernel Guard 防 ● 覆盖 + CAS 409)
   hubsync/                         [2代核心新增] HubSource (Lite 按需 Lazy-Once + Lease + ETag 304 续租 + 401 PurgeMemory)
   adapters/                        [1:1 移植自 1代 proxy_routes.py + gemini_compat.py + Magpie gemini_schema.go]
@@ -210,7 +208,7 @@ internal/
   kb/                              [1:1 移植自 1代 proxy_routes.py (Full 专属)] 预读信号量 + 20MB 零拷贝分片流式 OCR + Emb/Rerank
   oauth/                           [1:1 移植自 1代 oauth_credentials.py (Full 专属)] MiniMax Device Flow + PKCE + 6h 保活
   obs/                             [全面借鉴 Magpie 三层轻量可观测体系，彻底取代 1代 stats.py & agent_metrics.py]
-    applog.go                      [搬运自 Magpie · 734版本0修改] 20行内置 scrub 密钥脱敏 + Full 模式 5MB 双文件自轮转 (Lite 仅挂 stderr)
+    applog.go                      [改造 Magpie] 脱敏、日志轮转；Lite 不落盘
     usage.go                       [借鉴自 Magpie usage.jsonl] 单句柄追加写 Token/延迟流水账本 + 按 today/7d/30d 与时区聚合
     trace.go                       [借鉴自 Magpie trace.go] traceKeep=60 内存环形缓冲区，完整记录单请求内 Tries[] 多跳故障转移轨迹
   admin/                           [移植自 1代 admin_routes.py (Full 专属)] 管理 API、Vault 客户端、内嵌 shared/admin 静态产物

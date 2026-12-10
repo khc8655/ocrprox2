@@ -38,9 +38,9 @@ var (
 	// Release metadata. scripts/build-release.mjs overrides these via -ldflags;
 	// the literals below are the fallback for plain `go build` and must be kept
 	// in sync with version.json (guarded by npm run verify:release).
-	version    = "v20261209-02"
+	version    = "v20261210-01"
 	commit     = "dev"
-	AppVersion = "3.6.19"
+	AppVersion = "3.6.20"
 
 	// Buffer pool for reusable request byte buffers (zero allocations on hot path)
 	bufferPool = sync.Pool{
@@ -190,7 +190,13 @@ func main() {
 	// Accept the retired flag so an installed service can upgrade in place.
 	flag.String("heartbeat-interval", "", "Deprecated, ignored; nodes send daily usage reports")
 	versionFlag := flag.Bool("version", false, "Print version and exit")
+	licensesFlag := flag.Bool("licenses", false, "Print third-party notices and exit")
 	flag.Parse()
+
+	if *licensesFlag {
+		fmt.Print(string(admin.ThirdPartyNotices()))
+		return
+	}
 
 	if *versionFlag {
 		fmt.Printf("llmproxy %s (semver %s, commit %s)\n", version, AppVersion, commit)

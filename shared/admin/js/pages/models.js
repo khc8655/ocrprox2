@@ -307,6 +307,16 @@
     }
   }
 
+  // Magpie provider/list_change.go inspired this display-only comparison.
+  // It reads two existing lists; no network, credentials, or saved model changes.
+  function modelListChange(before, after) {
+    if (!Array.isArray(before)) return '';
+    const old = new Set(before), next = new Set(after);
+    const added = [...next].filter(id => !old.has(id)).length;
+    const removed = [...old].filter(id => !next.has(id)).length;
+    return [added && `新增 ${added}`, removed && `减少 ${removed}`].filter(Boolean).join('、') || '与上次相同';
+  }
+
   async function probeUpstream(provId) {
     const p = state.config?.providers?.[provId] || {};
     try {
@@ -317,9 +327,11 @@
       });
       const models = Array.isArray(res?.models) ? res.models : [];
       if (models.length > 0) {
+        const change = modelListChange(state.modelProbeTimes[provId] && Object.hasOwn(state.probedModelsByProvider, provId)
+          ? state.probedModelsByProvider[provId] : undefined, models);
         state.probedModelsByProvider[provId] = models;
         state.modelProbeTimes[provId] = Date.now();
-        return { ok: true, count: models.length };
+        return { ok: true, count: models.length, change };
       }
       // 拉取失败只显示一句原因，引导「手动填写」。
       const reason = res?.error ? scrubUiText(String(res.error)) : '上游没有返回任何模型';
@@ -486,7 +498,8 @@
     if (st.pickedModels !== picked) return;
     st.probingFor = '';
     st.probeError = r.reason || '';
-    if (st === amState && r.ok) toast(`拉取到 ${r.count} 个上游模型`, 'ok');
+    st.probeChange = r.change || '';
+    if (st === amState && r.ok) toast([`拉取到 ${r.count} 个上游模型`, r.change].filter(Boolean).join(' · '), 'ok');
     draw();
   }
 
@@ -517,7 +530,7 @@
     const n = state.probedModelsByProvider[st.provId]?.length;
     if (st.probingFor) note.textContent = '正在拉取上游模型…';
     else if (st.probeError) note.textContent = `拉取失败：${st.probeError}。可手动填写模型 ID`;
-    else note.textContent = ts && n ? `${fmtTime(ts)}拉取 · ${n} 个上游模型` : '';
+    else note.textContent = ts && n ? [`${fmtTime(ts)}拉取 · ${n} 个上游模型`, st.probeChange].filter(Boolean).join(' · ') : '';
     note.title = note.textContent;
   }
 
@@ -556,6 +569,7 @@
     st.manualOpen = false;
     st.probingFor = '';
     st.probeError = '';
+    st.probeChange = '';
   }
 
   // ============ 模型列表：名称和行内开关 / 单行来源摘要 ============

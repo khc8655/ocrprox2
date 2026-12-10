@@ -248,6 +248,7 @@ func responseHasStreamOutput(raw json.RawMessage) bool {
 // bounded like the usage tracker. A protocol end marker distinguishes a normal
 // close from a 200 stream that simply disappeared.
 type streamCompletion struct {
+	hourUsage   *StreamUsageTracker // nil unless backup cache evidence is needed without observability
 	tail        []byte
 	discard     bool
 	event       string
@@ -304,7 +305,11 @@ func (s *streamCompletion) inspectLine(line []byte) {
 			s.event = ""
 		}
 	case bytes.HasPrefix(line, []byte("data:")):
-		frame := inspectStreamEvent(s.event, bytes.TrimSpace(line[len("data:"):]), nil)
+		payload := bytes.TrimSpace(line[len("data:"):])
+		if s.hourUsage != nil {
+			s.hourUsage.parseHourUsage(payload)
+		}
+		frame := inspectStreamEvent(s.event, payload, nil)
 		s.ended = s.ended || frame.end
 		s.pendingStop = s.pendingStop || frame.terminal
 		s.failure = frame.failure

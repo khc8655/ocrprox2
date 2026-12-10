@@ -337,7 +337,17 @@ func (s *Scheduler) orderStickySession(candidates []*CandidateKey, route *types.
 	}
 	if bound && id.stage != stickyToolTurn && s.sessionSticky.nowFunc().Sub(entry.lastUsed) >= 5*time.Minute &&
 		s.candidateHasRoom(candidates[0]) {
+		// Only the exact conversation and physical source can use its confirmed
+		// hour cache. A subagent may inherit ordinary overflow, never this extension.
 		bound = false
+		if id.hourEligible && entry.hour != nil && entry.hour.live(s.sessionSticky.nowFunc()) {
+			for _, c := range candidates {
+				if routeCandidateID(c) == entry.keyTag && entry.hour.matches(model, id, c) && s.candidateHasRoom(c) {
+					bound = true
+					break
+				}
+			}
+		}
 	}
 	if bound {
 		candidates, _ = moveMatchingCandidateFirst(candidates, func(c *CandidateKey) bool { return routeCandidateID(c) == entry.keyTag })

@@ -1,18 +1,18 @@
 {
-  "_comment": "Upstream baseline for the vendored yetone/magpie code. Read by scripts/magpie-sync.mjs; the narrative is in docs/MAGPIE_UPSTREAM_SYNC.md. Update reference_commit + verified_at only after a sync round passes the release gates.",
+  "_comment": "Pinned source baseline for vendored yetone/magpie code. A-class hashes cover the local bytes, including the declared module rewrite. See docs/MAGPIE_UPSTREAM_SYNC.md before advancing the reference.",
   "upstream_repo": "https://github.com/yetone/magpie",
   "upstream_module": "github.com/yetone/magpie",
   "our_module": "github.com/khc8655/llmproxy2",
-  "reference_commit": "18cfe278b99c50c8f0756447125a2f2c83f715b3",
-  "reference_release": "v0.1.4624",
-  "reference_date": "2026-11-21",
+  "reference_commit": "6a745479152bf9ad61817f0010a3e65ed15cba7e",
+  "reference_release": "v0.1.6068",
+  "reference_date": "2026-12-10",
   "vendored_at": "2026-11-08",
-  "verified_at": "2026-11-21",
+  "verified_at": "2026-12-10",
   "verbatim": [
     {
       "ours": "internal/steady/steady.go",
       "upstream": "internal/steady/steady.go",
-      "sha256": "faa4728fd951311177298d086420723b66f16406495ec46c3c8c3f86268b2a55"
+      "sha256": "c54c6f9450037ea36814fdfb76cc599f01e60aa5e428af53b6530965198f4170"
     },
     {
       "ours": "internal/steady/steady_test.go",
@@ -22,7 +22,7 @@
     {
       "ours": "internal/steady/write_test.go",
       "upstream": "internal/steady/write_test.go",
-      "sha256": "0188ec390e605dd4e6548d39feda92e10d24aa75278e51da73f7fbf05f8c936c"
+      "sha256": "3acdfdd65496bcc54b0d8a2d9dc7f41aed115c4570e6a39c2820b1c42d5849cc"
     },
     {
       "ours": "internal/steady/steady_windows_test.go",
@@ -32,7 +32,7 @@
     {
       "ours": "internal/lastgood/lastgood.go",
       "upstream": "internal/lastgood/lastgood.go",
-      "sha256": "ef21f2cb8fb5b6c2017cf3b89182be1ce853c7edf86c58498fcd28fced8dcbad",
+      "sha256": "30d615c5aa069ae794cbba886248d1b50f957bfa328cddf0e3d596a2526b2f57",
       "rewrite_module": true,
       "note": "唯一本地改动：import github.com/yetone/magpie/internal/steady -> 本仓路径"
     },
@@ -42,9 +42,15 @@
       "sha256": "2fc5ba2a873467ac3f16da83d8060c9f8854f8c915ae8a174cf4450f4e8a179e"
     },
     {
+      "ours": "internal/lastgood/edited_test.go",
+      "upstream": "internal/lastgood/edited_test.go",
+      "sha256": "e2297d016728ee3f8de2e8652f8545adde591f5d24dd53379e1a80ebbf1ead71",
+      "note": "上游 Edited 助手随附回归；本仓加密配置不采用该助手。"
+    },
+    {
       "ours": "internal/filelock/filelock.go",
       "upstream": "internal/filelock/filelock.go",
-      "sha256": "bbe40d4117ad84bcdbc205ab92c070d39bc080be14b2007ee9c684714253bf37"
+      "sha256": "5542f699bd13e3478487e6dd7b315a1939274700c840e9d2b808c2e484e6d76d"
     },
     {
       "ours": "internal/filelock/lock_unix.go",
@@ -59,7 +65,7 @@
     {
       "ours": "internal/filelock/filelock_test.go",
       "upstream": "internal/filelock/filelock_test.go",
-      "sha256": "7787bb1d602bb8b4f1199f9e78f4cca0f623c2c7ae9d4c061854a8707de9d4a4"
+      "sha256": "73d5ba1500d7a577e637d798fd903cdd6c5ba315db19aeb36edd437a27443888"
     }
   ],
   "verbatim_manual": [
@@ -85,83 +91,206 @@
   "adapted": [
     {
       "ours": "internal/obs/applog.go",
-      "upstream": ["internal/applog/applog.go"],
+      "upstream": [
+        "internal/applog/applog.go"
+      ],
       "note": "保留 scrub 规则表 + 5MiB 双文件轮转；去掉 appdir.Path/Current/Start/Stop，改为 InitAppLog(role, logDir) 且 lite 模式零落盘；logFile 替代 file"
     },
     {
       "ours": "internal/netguard/netguard.go",
-      "upstream": ["internal/netguard/netguard.go", "internal/gateway/image_fetch_guard.go"],
+      "upstream": [
+        "internal/netguard/netguard.go",
+        "internal/gateway/image_fetch_guard.go"
+      ],
       "note": "保留 Public/私有段判定；去掉供应商 Client/Loon/FakeIP 配对逻辑；加入 DNS 解析后 IP Pinning + Happy Eyeballs 拨号（自研）"
     },
     {
       "ours": "internal/router/readonly.go",
-      "upstream": ["internal/gateway/readonly.go"],
+      "upstream": [
+        "internal/gateway/readonly.go"
+      ],
       "note": "保留 routeMux 未登记路由即报错 + 只读守卫；RouteMux 公开化并加 Patterns/Validate，ReadOnlyGuard 取 types.Role"
+    },
+    {
+      "ours": "shared/admin/js/pages/overview.js",
+      "upstream": [
+        "internal/gui/assets/pasteread.js"
+      ],
+      "note": "局部移植 curl 解析；保留 shell 词法与提取请求参数思路，在本仓适配协议、URL、Key 和模型；不覆盖整页、也不跟上游配置文件导入流程。"
     }
   ],
   "semantic": [
     {
+      "ours": "internal/scheduler/session_sticky.go",
+      "upstream": [
+        "internal/gateway/affinity.go",
+        "internal/gateway/session_parent.go"
+      ],
+      "note": "借鉴多 Key 会话／子会话隔离与 prompt 前缀归组；显式 ID 优先，前缀只用于选路。会话状态保留在内存，不导入上游会话文件或凭据格式。"
+    },
+    {
+      "ours": "internal/scheduler/route_policy.go + internal/scheduler/scheduler.go",
+      "upstream": [
+        "internal/gateway/affinity.go",
+        "internal/gateway/session_route.go",
+        "internal/gateway/concurrency.go",
+        "internal/gateway/routing.go"
+      ],
+      "note": "本仓用一致性选路保持首选 Key，已有会话短等忙 Key，失败再换可用源；不跟进计费、套餐、商业额度或订阅型回退。"
+    },
+    {
+      "ours": "internal/scheduler/stream_usage.go + internal/obs/usage.go",
+      "upstream": [
+        "internal/gateway/cache_in_input.go",
+        "internal/gateway/claude_cache.go",
+        "internal/usage/usage.go"
+      ],
+      "note": "分别观察上游的前缀复用与 token 统计。按实际返回的 cached tokens 统计；未知不当零，兼容厂商若输入已含缓存须按适配行为核对，不能按端点猜。"
+    },
+    {
       "ours": "internal/scheduler/lanes.go",
-      "upstream": ["internal/gateway/concurrency.go"],
-      "note": "lane{Busy,Waiting,Limit} 结构与 tryTake/take/await（排队不返失败）语义同源；laneMate/waitMate 等价物已于 2026-11-21 补齐（WaitAcquireChoices 唤醒时重走候选表）；上游的 per-lane FIFO 与 QueueLimit 尚未对齐"
+      "upstream": [
+        "internal/gateway/concurrency.go"
+      ],
+      "note": "节点内有界 FIFO 在兼容候选之间分配空位；上限与超时见本仓路由契约。只对齐公平性、跨 Key 空位与取消语义，不移植上游调度器。"
     },
     {
       "ours": "internal/scheduler/rpm.go",
-      "upstream": ["internal/gateway/rpm.go"],
+      "upstream": [
+        "internal/gateway/rpm.go"
+      ],
       "note": "供应商和 Key 两级滑动窗口。OCR 来源都触及本地 RPM 时，参考上游等待最近额度恢复、超出等待预算返回 Retry-After 的行为，独立实现"
     },
     {
       "ours": "internal/scheduler/errorbody.go",
-      "upstream": ["internal/gateway/routing.go", "internal/gateway/fallback.go"],
+      "upstream": [
+        "internal/gateway/routing.go",
+        "internal/gateway/fallback.go"
+      ],
       "note": "carriedStatus / namedStatus / namedStatusOf：HTTP 200 里裹错误体按错误处理，语义同源，独立实现"
     },
     {
+      "ours": "internal/scheduler/reasoning.go",
+      "upstream": [
+        "internal/gateway/decide.go",
+        "internal/gateway/classify.go"
+      ],
+      "note": "独立实现按模型能力和 API 方言应用思考档位；不引入上游分类器和同模型自动重试。"
+    },
+    {
       "ours": "internal/scheduler/cooldown.go",
-      "upstream": ["internal/gateway/routing.go"],
+      "upstream": [
+        "internal/gateway/routing.go"
+      ],
       "note": "仅吸收 forbiddenAlike（两把 key 同一客户端错误不误封）思想，约 30 行"
     },
     {
       "ours": "internal/scheduler/peek.go",
-      "upstream": ["internal/gateway/sse.go", "internal/gateway/fallback.go"],
-      "note": "SSE 首包 Peek、裸 JSON 错误行识别、keepalive。stream_completion.go 参考 eventEmptyEnd 与 eventError，独立识别输出前空流和错误，及输出后的错误和断流"
+      "upstream": [
+        "internal/gateway/sse.go",
+        "internal/gateway/fallback.go"
+      ],
+      "note": "SSE 首包预读和跨尝试保活；stream_completion.go、stream_reply.go 独立处理输出前失败切换、输出后错误与断流。"
     },
     {
       "ours": "internal/obs/trace.go",
-      "upstream": ["internal/gateway/trace.go"],
+      "upstream": [
+        "internal/gateway/trace.go"
+      ],
       "note": "仅取最近 60 条 Tries 环形回放的思想（上游 1206 行，我们 72 行）"
     },
     {
       "ours": "internal/obs/usage.go",
-      "upstream": ["internal/usage/usage.go"],
+      "upstream": [
+        "internal/usage/usage.go"
+      ],
       "note": "usage.jsonl 单句柄追加账本 + today/7d/30d 聚合的思想同源；实现独立（上游 1322 行，我们 1245 行）"
     },
     {
       "ours": "internal/crypto/crypto.go",
-      "upstream": ["internal/backup/backup.go", "internal/backup/data.go"],
+      "upstream": [
+        "internal/backup/backup.go",
+        "internal/backup/data.go"
+      ],
       "note": "PBKDF2-SHA256 + AES-256-GCM 信封算法同构，但格式串不同（llmproxy-encrypted vs magpie-data/magpie-backup），互不兼容，无跟随义务；额外含 1 代 Fernet 兼容"
     },
     {
       "ours": "internal/upstream/transport.go",
-      "upstream": ["internal/netproxy"],
+      "upstream": [
+        "internal/netproxy"
+      ],
       "note": "反向：上游 netproxy 明确拒绝搬运，用 Go 标准库 net.Dialer{FallbackDelay} + netguard Pinning 替代"
+    },
+    {
+      "ours": "shared/admin/js/pages/models.js",
+      "upstream": [
+        "internal/provider/list_change.go",
+        "internal/gui/providers.go"
+      ],
+      "note": "Hub 与 Full 重新拉取时比较同一供应商本次与上次成功的模型列表；只提示变化，不修改配置或已选模型。Hub 不执行推理测试。"
+    },
+    {
+      "ours": "internal/adapters/gemini.go",
+      "upstream": [
+        "internal/gateway/gemini_schema.go"
+      ],
+      "note": "参考 Schema 清洗方向，保持本项目配置控制；不引入 Magpie 的双向 tool-call 参数编解码。"
+    },
+    {
+      "ours": "internal/admin/auth_web.go + internal/auth/auth.go",
+      "upstream": [
+        "internal/gui/web.go"
+      ],
+      "note": "Full 登录借鉴 Cookie 与 Bearer 两种入口的设计；会话和角色鉴权独立实现。"
     }
   ],
-  "watch": [
-    "internal/steady",
-    "internal/lastgood",
-    "internal/filelock",
-    "internal/netguard",
-    "internal/applog",
-    "internal/gateway/readonly.go",
-    "internal/gateway/sse.go",
-    "internal/gateway/concurrency.go",
-    "internal/gateway/rpm.go",
-    "internal/gateway/routing.go",
-    "internal/gateway/fallback.go",
-    "internal/gateway/trace.go",
-    "internal/gateway/image_fetch_guard.go",
-    "internal/usage",
-    "internal/backup",
-    "internal/netproxy"
-  ]
+  "references": [
+    {
+      "ours": "shared/admin/css/app.css",
+      "upstream": [
+        "internal/gui/assets/app.css"
+      ],
+      "note": "字体、密度、视觉取值对齐参考；不导入桌面端样式或更改已确认的浏览器字体规范。"
+    },
+    {
+      "ours": "internal/provider/presets.go + scripts/magpie-presets.mjs",
+      "upstream": [
+        "internal/provider/presets.go"
+      ],
+      "note": "本仓预设含手工适配的模型清单／区域数据（如 Ark、Alibaba、Qianfan）；转换器按品牌导入，不覆盖已有协议、凭据或适配规则。"
+    }
+  ],
+  "go_review": {
+    "reviewed_through": "71f98b5815e12ae4aec03bebd38c636b7d240690",
+    "release": "v0.1.6084",
+    "groups": {
+      "routing": [
+        "internal/gateway/concurrency*.go",
+        "internal/gateway/lane*.go",
+        "internal/gateway/routing*.go",
+        "internal/gateway/fallback*.go",
+        "internal/gateway/rpm*.go",
+        "internal/gateway/sse*.go"
+      ],
+      "multi-key": [
+        "internal/gateway/*affinity*.go",
+        "internal/gateway/session_route*.go",
+        "internal/gateway/session_parent*.go",
+        "internal/gateway/session_spread*.go",
+        "internal/gateway/key_models*.go",
+        "internal/gateway/prev_response*.go"
+      ],
+      "prompt-cache": [
+        "internal/gateway/*cache*.go",
+        "internal/usage",
+        "internal/gateway/usage_ingest*.go"
+      ]
+    },
+    "pending": [
+      {
+        "sha": "4c044e498ea245fc0c6f0490700a847d22f275c1",
+        "reason": "兼容 Messages 的 input 是否已含缓存须有对应适配配置和供应商用量样本；未验证的供应商不套用规则。"
+      }
+    ]
+  }
 }

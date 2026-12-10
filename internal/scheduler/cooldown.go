@@ -95,6 +95,8 @@ func (m *CooldownManager) loadBansLocked() error {
 	if m.banFile == "" {
 		return nil
 	}
+	// Reads may use the last complete snapshot even when the advisory lock
+	// times out: writers replace the file by atomic rename, never in place.
 	unlock, _ := filelock.Lock(m.banFile+".lock", filelock.Wait)
 	defer unlock()
 
@@ -143,8 +145,13 @@ func (m *CooldownManager) saveBansLocked() error {
 		_ = os.MkdirAll(dir, 0o700)
 	}
 
-	unlock, _ := filelock.Lock(m.banFile+".lock", filelock.Wait)
+	unlock, held := filelock.Lock(m.banFile+".lock", filelock.Wait)
 	defer unlock()
+	if !held {
+		// A contended lock now times out sooner after the first wait. Never
+		// replace another writer's snapshot merely because that wait expired.
+		return errors.New("cooldown state file lock unavailable: bans retained in memory, not saved")
+	}
 
 	now := time.Now()
 	bans := make(map[string]PersistedBan)

@@ -11,11 +11,11 @@
 
 | 项目 | 仓库地址 | 许可证 | 本项目复用范围与说明 |
 |---|---|---|---|
-| **yetone/magpie** | https://github.com/yetone/magpie | **MIT License**<br>`Copyright (c) 2026 yetone` | **冻结级底层标准库微模块复用源（经 734 版本 0 缺陷审计）**：<br>1. 原封不动静态搬运（共约 1,880 行）：`internal/netguard` + `image_fetch_guard.go` (SSRF + DNS Pinning)、`internal/steady`、`internal/lastgood`、`internal/filelock`、`internal/filememo`、`internal/backup/crypto.go` (PBKDF2+AES-GCM)、`internal/gateway/{readonly,sse}.go`、`internal/applog/applog.go` (20行 `scrub` 脱敏 + 5MB 双文件轮转)；<br>2. 核心结构/算法借鉴：`internal/gateway/gemini_schema.go` (Schema递归清洗)、`internal/gateway/trace.go` (`traceKeep=60` 故障转移轨迹回放)、`internal/usage` (`usage.jsonl` 追加账本与按时区聚合)、`internal/access` (SHA-256 常量时间比对)、`forbiddenAlike` 同错免误封思想。<br>详见 [`docs/MAGPIE_REUSE_MATRIX.md`](file:///Users/xk/Documents/llmproxy2/docs/MAGPIE_REUSE_MATRIX.md)。 |
+| **yetone/magpie** | https://github.com/yetone/magpie | **MIT License** | 源码、数据与设计的复用边界见 [Magpie 同步手册](MAGPIE_UPSTREAM_SYNC.md)。 |
 | **khc8655/ocrproxy (1 代)** | 本地 `/Users/xk/Documents/ocrprox` | 内部自有项目 | **核心业务模型与契约源（80% 业务主体）**：<br>EdgeOne Vault Hub 密钥隔离模型、`shared/admin` 单一前端源码、`shared/presets/*.json` 16 家厂商声明式适配规则、`gemini_compat.py` (374行)、`scheduler.py` (300s 预算 + 三级冷却 + 流式首包 Peek)、`shared/config/settings.schema.json`、Agent/KB 双模与时段自动切换器、20MB 预读信号量零拷贝流式 OCR 队列、MiniMax Code Plan OAuth Device Flow。 |
 | **New API (主从节点概念参考)** | https://docs.newapi.pro/zh/docs/installation/deployment-methods/cluster-deployment | 文档参考 | 仅参考其“中心管配置、边缘节点只读转发”的拓扑理念，并将传统轮询改造为适合 Serverless 计费的 `Lazy-Once + Lease + 304` 零轮询模型。 |
 
-### `yetone/magpie` MIT 许可证原文（随二进制 `//go:embed` 分发）
+### `yetone/magpie` MIT 许可证原文（节点 `--licenses` 和管理端分发物）
 
 ```text
 MIT License

@@ -53,10 +53,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -
 | 门禁编号 | 门禁名称 | 自动化检查内容 |
 |---|---|---|
 | **G1** | **版本与许可证一致性** | 校验 `version.json` 字段、Go 版本字面量、CHANGELOG 版本条目和 Magpie MIT 许可证声明。 |
-| **G2** | **确定性构建与零漂移** | 构建控制台并核对生成物。完整门禁另生成预设目录并检查 Go 静态编译。 |
-| **G3** | **前后端与节点契约守卫** | 执行 T1 契约守卫：`T1.admin_ui_contract`、`T1.readonly_route_guard`（Magpie `routeMux` 只读路由守卫）、`T1.ui_layout_and_zero_inline_style`（极简 UI 体积与样式守卫）与 `T1.hub_export_guard`（EdgeOne 纯 Web Standard 与 AST 显式 `export function onRequest*` 守卫）。 |
-| **G4** | **Profile 与 Schema 双向对齐** | 执行 `T1.settings_contract` 与 `T1.presets_integrity`，确保 `settings.schema.json`、`runtime-profiles.json`、Go 结构体与前端表单 100% 同步且无已废弃字段。 |
-| **G5** | **全量测试与 Race 检测** | 1. 执行 `npm run test:hub`（EdgeOne 中枢单测）；<br>2. 执行 `go test -race ./...`（Go 全模块并发数据竞争检测）；<br>3. 执行 `npm run test:t3`（本地多进程黑盒 E2E 测试，含 **Lite 节点中枢调用次数严格为 1** 与 **全盘零落盘扫描**）。 |
+| **G2** | **确定性构建与零漂移** | 构建控制台，检查发布包体上限（384 KiB）并核对生成物。完整门禁另生成预设目录并检查 Go 静态编译。 |
+| **G3** | **前后端契约与行为回归** | `admin`、`full` 范围与 G4 合并调用一次完整的 `npm run test:t1`，包括控制台行为、路由和角色边界检查，不维护第二份用例名单。 |
+| **G4** | **Profile 与 Schema 对齐** | 同一次 T1 检查角色默认值、Schema、Go 设置结构及预设和模型目录；`ui` 范围跳过 G3/G4。 |
+| **G5** | **单测、Race 与本地黑盒** | 仅 `full` 范围执行 Hub 单测、`go test -race ./...` 和 [T3 本地黑盒](TESTING_SPEC.md)。T3 不包含 VM 压测或线上点验。 |
 | **G6** | **工作区洁净度与敏感信息扫描** | 1. 报告 Git 工作区状态，CI 核对跟踪的构建产物无漂移；<br>2. 扫描工作区严禁残留任何线上测试快照或报告文件（`before_config.json`, `after_config.json`, `before_nodes.json`, `after_nodes.json`, `matrix_results.json`, `live_hub_test_report.md`）；<br>3. 扫描全仓代码确保无硬编码真实 `sk-*`、未脱敏私钥文件或真实节点令牌（`stk_node_*`）。 |
 
 ---
@@ -75,7 +75,7 @@ EdgeOne Makers 从 `main` 构建和部署 Hub。Hub 可单独更新静态控制�
 | 差异范围 | 节点候选检查 |
 |---|---|
 | CSS、静态页面及对应生成物 | G1、G2 的前端构建和无漂移检查、G6。受影响的交互按 UI 规范点验 |
-| 控制台页面 JS | 再跑 G3–G4 契约检查 |
+| 控制台页面 JS | 再跑 G3–G4 的完整 T1（含页面行为回归） |
 | Go 逻辑、Hub API、控制台共用鉴权与传输代码、预设、共享配置和契约、构建发布脚本及未知文件 | 全量 G1–G6 |
 
 版本声明、生成的 Hub 版本元数据和 Go 版本字面量随候选提交更新。它们的常规变更不提高级别。基线需要处于候选的历史中，确保完整 diff 可核对。用 `node scripts/release-plan.mjs <上一正式标签> <候选提交>` 预览判定结果。
