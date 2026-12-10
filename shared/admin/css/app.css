@@ -74,7 +74,6 @@
   --overview-heat-3: color-mix(in srgb, var(--accent) 67%, var(--surface-2));
   --overview-log-min: 640px;
   --overview-traffic-min: 56rem;
-  --sources-table-min: 46rem;
   --table-metric-w: 6rem;
   --table-key-w: 8rem;
   --table-action-w: 3.5rem;
@@ -1040,7 +1039,34 @@ button.row {
 .overview-traffic th.overview-speed { width: var(--overview-speed-w); }
 .overview-traffic .overview-error-button:hover { text-decoration: underline; }
 .overview-traffic .dot { flex: none; }
-.sources-table { min-width: var(--sources-table-min); }
+.model-candidates-wrap { container-type: inline-size; }
+.sources-table { width: 100%; min-width: 24.5rem; }
+.sources-table.sources-table--with-limit { min-width: 29rem; }
+.data-table--compact.sources-table :is(th, td) {
+  padding-inline: clamp(0.375rem, 1.25cqi, 0.875rem);
+}
+.data-table--compact.sources-table th.route-order-head { width: clamp(3.25rem, 9cqi, 5.5rem); }
+.data-table--compact.sources-table th.cell-key { width: clamp(4.5rem, 21cqi, 15rem); }
+.data-table--compact.sources-table th.model-limit-head { width: clamp(4.25rem, 12cqi, 8rem); }
+.data-table--compact.sources-table th.model-status-head { width: clamp(4.25rem, 17cqi, 11rem); }
+.data-table--compact.sources-table th.model-key-actions-head { width: clamp(6.5rem, 14cqi, 8.5rem); }
+.sources-table .model-key-actions .btn { padding-inline: clamp(0.375rem, 0.9cqi, 0.75rem); }
+.sources-table .route-order [data-route-order] { width: clamp(1.6rem, 3.5cqi, 2.75rem); }
+.sources-table .pillsel { max-inline-size: 100%; }
+.sources-table .dot { flex: none; }
+.model-keys-table { min-width: min(100%, 18rem); }
+.model-keys-table th:nth-child(2) { width: clamp(5rem, 23%, 8rem); }
+.data-table--compact th.model-key-actions-head { width: 7.75rem; text-align: right; }
+.model-key-actions { display: flex; justify-content: flex-end; align-items: center; gap: 0.375rem; }
+.sources-table .model-key-actions-head,
+.sources-table .model-action-cell {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+  background-color: var(--surface);
+}
+.sources-table .model-action-cell:has(.menu-pop:not([hidden])) { z-index: 2; }
+.model-key-actions .menu-pop { left: auto; right: anchor(right); }
 .reqlog-row { cursor: pointer; }
 .overview-errors { min-width: var(--overview-log-min); table-layout: fixed; }
 .overview-errors th,
@@ -1300,10 +1326,17 @@ button.row {
   overflow-wrap: anywhere;
 }
 
-.route-order {
-  cursor: grab;
-  white-space: nowrap;
+.route-order { display: flex; align-items: center; gap: var(--gap-1); }
+.route-order [data-route-drag] { cursor: grab; user-select: none; }
+.route-order [data-route-order] {
+  appearance: textfield;
+  width: 2.75rem;
+  min-width: 0;
+  padding-inline: var(--gap-1);
+  text-align: center;
 }
+.route-order [data-route-order]::-webkit-inner-spin-button,
+.route-order [data-route-order]::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
 .fields.protocol-pills {
   gap: var(--gap-1);
@@ -2875,6 +2908,18 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   width: 100%;
 }
 
+.pillsel-check {
+  width: 1em;
+  flex: none;
+  text-align: center;
+}
+
+.pillsel-opt:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  background: transparent;
+}
+
 .pillsel-opt:hover {
   background-color: var(--hover);
 }
@@ -3055,15 +3100,16 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 .klist {
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
-  overflow: hidden;
+  overflow-x: auto;
   background-color: var(--surface);
 }
 
 .krow {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) fit-content(var(--row-extra-w)) max-content;
+  grid-template-columns: max-content minmax(0, 1fr) fit-content(11rem) max-content;
   gap: var(--gap-2);
   align-items: center;
+  min-inline-size: 24rem;
   padding: var(--gap-1) var(--gap-3);
   border-top: 1px solid var(--line-2);
 }
@@ -3072,55 +3118,39 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   border-top: 0;
 }
 
-.krow-n {
-  min-width: 0;
-  font-size: var(--fs-body);
-  font-weight: 500;
+.krow-info,
+.krow-n,
+.krow-s,
+.krow-st {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--gap-1);
+  min-width: 0;
   white-space: nowrap;
 }
 
-.krow-info { min-width: 0; }
+.krow-info { gap: var(--gap-3); }
+.krow-n { font-weight: 500; gap: var(--gap-1); }
+.krow-n .pill { flex: none; }
+.krow-s { font-size: var(--fs-note); color: var(--muted); gap: var(--gap-1); }
 .krow-info .key-cell { min-width: 0; flex-wrap: nowrap; }
 .krow-info .key-cell .btn { flex-shrink: 0; }
+.krow-st { font-size: var(--fs-note); gap: var(--gap-1); }
+.krow-st > :is(.dot, button) { flex-shrink: 0; }
 
-.krow-s {
-  font-size: var(--fs-note);
-  color: var(--muted);
-  margin-top: var(--gap-1);
-  display: flex;
-  align-items: center;
-  gap: var(--gap-1);
-  min-width: 0;
-  white-space: nowrap;
-}
-
-.krow-st {
-  font-size: var(--fs-note);
-  white-space: nowrap;
-}
-
-/* Hub 端不做 Key 探测，Key 行没有状态列和「测试」按钮，列数收成三列。 */
 .krow--plain {
   grid-template-columns: max-content minmax(0, 1fr) max-content;
+  min-inline-size: 19rem;
 }
-
-.krow--plain .krow-info {
-  display: flex;
-  align-items: center;
-  gap: var(--gap-1) var(--gap-3);
-  white-space: nowrap;
-}
-
-.krow--plain .krow-s { margin-top: 0; }
 
 .krow-a {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: 2px;
+  position: sticky;
+  inset-inline-end: 0;
+  background-color: var(--surface);
 }
 
 .kedit {
@@ -3273,16 +3303,6 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .krow {
-    grid-template-columns: max-content minmax(0, 1fr) max-content;
-  }
-  .krow-st {
-    grid-column: 2;
-  }
-  .krow-a {
-    grid-column: 3;
-    grid-row: 1;
-  }
   .kadd {
     flex-wrap: wrap;
   }
@@ -3310,7 +3330,6 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
     text-align: start;
   }
   .dialog-fields .segp { flex-wrap: wrap; }
-  .krow-st > .fields { justify-content: flex-start; margin-top: 0; }
   .overview-summary { grid-template-columns: minmax(0, 1fr); }
   .overview-period { grid-area: auto / 1; display: flex; justify-content: flex-end; padding: var(--gap-2); }
   .overview-metrics { grid-area: auto / 1; border-top: 1px solid var(--line-2); }

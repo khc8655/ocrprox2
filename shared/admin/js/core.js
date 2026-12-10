@@ -346,14 +346,14 @@
   function renderKeyCell(k, vaultKey, idx) {
     const raw = String(k.key || '');
     if (vaultKey) {
-      return `<span class="tabular text-muted" title="中枢下发的 Key，仅显示首尾">${eh(maskKeyForDisplay(raw))}</span>`;
+      return `<span class="tabular text-muted clip-text" title="${eh(maskKeyForDisplay(raw))} · 中枢下发，仅显示首尾">${eh(maskKeyForDisplay(raw))}</span>`;
     }
     const cellId = `k_val_${idx}_${Math.random().toString(36).slice(2, 8)}`;
     const masked = maskKeyForDisplay(raw);
     const safeFull = eh(raw);
     const safeMask = eh(masked);
     return `<span class="key-cell">`
-      + `<code class="tabular clip-text" id="${cellId}" data-full="${safeFull}" data-mask="${safeMask}" data-masked="1">${safeMask}</code>`
+      + `<code class="tabular clip-text" id="${cellId}" data-full="${safeFull}" data-mask="${safeMask}" data-masked="1" title="${safeMask}">${safeMask}</code>`
       + `<button class="btn btn--sm btn--ghost btn_reveal_key" type="button" data-target="${cellId}" aria-label="显示完整密钥" aria-pressed="false">显示</button>`
       + `</span>`;
   }
@@ -1069,6 +1069,7 @@
   function closePillPop(pop) {
     if (!pop) return;
     pop.hidden = true;
+    pop.previousElementSibling?.setAttribute('aria-expanded', 'false');
     pop.classList.add('hidden');
     const idx = openPillSelects.indexOf(pop);
     if (idx >= 0) openPillSelects.splice(idx, 1);
@@ -1090,6 +1091,8 @@
       disabled = false,
       ariaLabel = '',
       searchable = false,
+      multiple = false,
+      emptySearch = '没有匹配的预设',
       searchPlaceholder = '搜索预设',
       onChange = null,
     } = opts;
@@ -1105,6 +1108,7 @@
     btn.type = 'button';
     btn.className = `pillsel${sm ? ' pillsel--sm' : ''}`;
     btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
     if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
     if (disabled) btn.disabled = true;
 
@@ -1119,6 +1123,8 @@
     const pop = ce('div');
     pop.className = 'pillsel-pop hidden';
     pop.setAttribute('role', 'listbox');
+    if (ariaLabel) pop.setAttribute('aria-label', ariaLabel);
+    if (multiple) pop.setAttribute('aria-multiselectable', 'true');
     pop.hidden = true;
     const query = searchable ? ce('input') : null;
     if (query) {
@@ -1135,10 +1141,19 @@
     let list = Array.isArray(options) ? options.slice() : [];
     let curVal = value !== undefined && value !== null ? String(value) : '';
     let isDisabled = Boolean(disabled);
-    hiddenIn.value = curVal;
+    const picked = new Set(multiple && Array.isArray(value) ? value.map(String) : []);
+    const selected = (v) => multiple ? picked.has(v) : v === curVal;
+    hiddenIn.value = multiple ? JSON.stringify([...picked]) : curVal;
 
     function renderOptionInner(target, opt) {
       target.innerHTML = '';
+      if (multiple) {
+        const check = ce('span');
+        check.className = 'pillsel-check';
+        check.textContent = selected(String(opt.value)) ? '✓' : '';
+        check.setAttribute('aria-hidden', 'true');
+        target.appendChild(check);
+      }
       if (opt.avatar && window.renderBrandIcon) {
         const tmp = ce('span');
         const avName = typeof opt.avatar === 'object' ? (opt.avatar.name || opt.label) : String(opt.avatar);
@@ -1160,7 +1175,10 @@
 
     function paintValue() {
       const opt = list.find((o) => String(o.value) === curVal) || null;
-      if (opt) {
+      if (multiple && picked.size) {
+        valSpan.textContent = '已选 ' + picked.size + ' 把 Key';
+        btn.title = [...picked].join('、');
+      } else if (!multiple && opt) {
         renderOptionInner(valSpan, opt);
         btn.title = String(opt.label ?? opt.value ?? '');
       } else {
@@ -1172,7 +1190,10 @@
         valSpan.appendChild(ph);
       }
       pop.querySelectorAll('.pillsel-opt').forEach((item) => {
-        item.classList.toggle('on', item.dataset.optVal === curVal);
+        const on = selected(item.dataset.optVal);
+        item.classList.toggle('on', on);
+        item.setAttribute('aria-selected', String(on));
+        if (multiple) item.querySelector('.pillsel-check').textContent = on ? '✓' : '';
       });
     }
 
@@ -1194,15 +1215,24 @@
         renderOptionInner(item, opt);
         clk(item, (ev) => {
           ev.stopPropagation();
-          closePillPop(pop);
-          setValue(String(opt.value), true);
+          if (multiple) {
+            const v = String(opt.value);
+            if (picked.has(v)) picked.delete(v);
+            else picked.add(v);
+            hiddenIn.value = JSON.stringify([...picked]);
+            paintValue();
+            if (typeof onChange === 'function') onChange([...picked], opt, true);
+          } else {
+            closePillPop(pop);
+            setValue(String(opt.value), true);
+          }
         });
         pop.appendChild(item);
       }
       if (!matches && term) {
         const empty = ce('div');
         empty.className = 'pillsel-empty text-xs text-muted';
-        empty.textContent = '没有匹配的预设';
+        empty.textContent = emptySearch;
         pop.appendChild(empty);
       }
       paintValue();
@@ -1223,8 +1253,16 @@
 
     function setOptions(nextOpts, nextVal) {
       list = Array.isArray(nextOpts) ? nextOpts.slice() : [];
-      if (nextVal !== undefined) curVal = String(nextVal);
-      hiddenIn.value = curVal;
+      if (multiple) {
+        const valid = new Set(list.filter((o) => !o.disabled).map((o) => String(o.value)));
+        const next = (Array.isArray(nextVal) ? nextVal : [...picked]).map(String).filter((v) => valid.has(v));
+        picked.clear();
+        next.forEach((v) => picked.add(v));
+        hiddenIn.value = JSON.stringify([...picked]);
+      } else {
+        if (nextVal !== undefined) curVal = String(nextVal);
+        hiddenIn.value = curVal;
+      }
       buildMenuItems();
     }
 
@@ -1243,6 +1281,7 @@
       if (wasOpen) return;
       pop.hidden = false;
       pop.classList.remove('hidden');
+      btn.setAttribute('aria-expanded', 'true');
       if (query) {
         query.value = '';
         buildMenuItems();

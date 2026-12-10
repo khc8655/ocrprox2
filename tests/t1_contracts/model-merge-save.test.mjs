@@ -107,3 +107,150 @@ test('bare acknowledgement needs a versioned readback; stale readback is not pre
   assert.equal(f.closed.length,0);
   assert.match(f.notes.at(-1),/未确认/);
 });
+
+test('ordinary model binds keys to one upstream; differing providers or targets remain route sources', () => {
+  const config = {providers:{p:{api_keys:[
+    {label:'primary'},{label:'backup-a'},{label:'backup-b'},{label:'expired',enabled:false},
+  ]}}};
+  const ctx = vm.createContext({window:{addEventListener(){}},state:{config}});
+  vm.runInContext(src,ctx);
+  const result = JSON.parse(vm.runInContext(`JSON.stringify((() => {
+    const primary = {provider:'p', target_model:'', key_label:'primary', max_concurrency:7};
+    edDlg = { orig:'models/demo', singleSource:primary, draft:{candidates:[primary]} };
+    const source = edOrdinarySource();
+    const fresh = newEdKeyCandidates(source, new Set(['primary','backup-a','backup-b','expired']));
+    edDlg.draft.candidates.push(...fresh);
+    const duplicate = newEdKeyCandidates(source, new Set(['backup-a','backup-b']));
+    const count = modelSourceGroups(edDlg.draft.candidates, edDlg.orig).length;
+    const unchangedPrimary = primary.max_concurrency === 7;
+    const differentTarget = [...edDlg.draft.candidates, {provider:'p', target_model:'models/other', key_label:'backup-a'}];
+    const sameProviderRoute = modelSourceSummary(differentTarget, edDlg.orig);
+    edDlg.draft.candidates = differentTarget;
+    const routeSource = edOrdinarySource();
+    edDlg.draft.candidates = [primary, {provider:'q', key_label:'backup-a'}];
+    const multiProviderRoute = modelSourceSummary(edDlg.draft.candidates, edDlg.orig);
+    edDlg.draft.candidates = [];
+    const canReplaceLastKey = edOrdinarySource() === primary;
+    edDlg.creating = true;
+    const createRoute = edOrdinarySource();
+    return { fresh, duplicate, count, unchangedPrimary, sameProviderRoute, routeSource, multiProviderRoute, canReplaceLastKey, createRoute };
+  })())`,ctx));
+  assert.deepEqual(result.fresh.map(source => [source.provider,source.target_model,source.key_label]),
+    [['p','models/demo','backup-a'],['p','models/demo','backup-b']]);
+  assert.deepEqual(result.duplicate,[]);
+  assert.equal(result.count,1);
+  assert.equal(result.unchangedPrimary,true);
+  assert.equal(result.sameProviderRoute,'2 个上游模型');
+  assert.equal(result.routeSource,null);
+  assert.equal(result.multiProviderRoute,'2 家供应商');
+  assert.equal(result.canReplaceLastKey,true);
+  assert.equal(result.createRoute,null);
+});
+
+test('ordinary model rotation is opt-in and keeps unrelated config and Key limits', () => {
+  const ctx = vm.createContext({window:{addEventListener(){}},state:{config:{settings:{agent_routing_strategy:'sticky_failover'}}}});
+  vm.runInContext(src,ctx);
+  const result = JSON.parse(vm.runInContext(`JSON.stringify((() => {
+    const defaults = [{}, {routing_strategy:'round_robin'}, {routing_strategy:'round_robin',routing_options:{}}].map(ordinaryRotationEnabled);
+    const existing = {active_key:'primary',force_non_stream:true,candidates:[{key_label:'primary',max_concurrency:4}],
+      routing_strategy:'round_robin',routing_options:{affinity:'session',disable_failover:true,first_byte_timeout_sec:18}};
+    const before = JSON.stringify(existing);
+    const draft = {...existing};
+    enableOrdinaryRotation(draft);
+    return {defaults,configured:ordinaryRotationEnabled(draft),draft,originalPreserved:before === JSON.stringify(existing)};
+  })())`,ctx));
+  assert.deepEqual(result.defaults,[false,true,false]);
+  assert.equal(result.configured,true);
+  assert.equal(result.originalPreserved,true);
+  assert.equal(result.draft.active_key,undefined);
+  assert.equal(result.draft.force_non_stream,true);
+  assert.equal(result.draft.candidates[0].max_concurrency,4);
+  assert.deepEqual(result.draft.routing_options,{affinity:'off',first_byte_timeout_sec:18});
+});
+
+test('ordinary Key status uses local Key/target scopes and does not imply live health on Hub', () => {
+  const state = {config:{providers:{p:{api_keys:[{label:'one'},{label:'two',enabled:false}]}}},cooldownsAll:[]};
+  const ctx = vm.createContext({window:{addEventListener(){}},state,eh:String,formatCooldown:sec=>sec+'s',keyHealthFlag:()=>undefined});
+  vm.runInContext(src,ctx);
+  vm.runInContext("edDlg={orig:'up'}",ctx);
+  const c = {provider:'p',key_label:'one'}, status = (live) => ctx.ordinaryKeyStatus(c,live);
+  state.cooldownsAll = [{target:'p:p:k:one:m:other',remaining_sec:150}];
+  assert.match(status(true),/未测试/);
+  state.cooldownsAll.push({target:'p:p:k:one:m:up',remaining_sec:13});
+  assert.match(status(true),/冷却 13s/);
+  assert.match(status(false),/已绑定/);
+  state.cooldownsAll.push({target:'p:p:k:one',remaining_sec:-1,permanent:true});
+  assert.match(status(true),/已封禁/);
+  assert.match(ctx.ordinaryKeyStatus({provider:'p',key_label:'two'},false),/停用/);
+  assert.match(ctx.ordinaryKeyStatus({provider:'p',key_label:'missing'},true),/Key 不存在/);
+});
+
+test('source columns follow route strategy and existing explicit limits', () => {
+  const ctx = vm.createContext({window:{addEventListener(){}}});
+  vm.runInContext(src,ctx);
+  const result = JSON.parse(vm.runInContext(`JSON.stringify([
+    sourceTableColumns('sticky_failover', [{}, {}], false),
+    sourceTableColumns('fast', [{}, {}], false),
+    sourceTableColumns('batch', [{}, {}], false),
+    sourceTableColumns('ordered', [{max_concurrency:4}, {}], false),
+    sourceTableColumns('ordered', [{max_concurrency:4}, {}], true),
+  ])`,ctx));
+  assert.deepEqual(result,[
+    {showOrder:true,showConcurrency:false},
+    {showOrder:false,showConcurrency:false},
+    {showOrder:true,showConcurrency:true},
+    {showOrder:true,showConcurrency:true},
+    {showOrder:false,showConcurrency:false},
+  ]);
+});
+
+test('route reorder moves the exact source without losing Key bindings', () => {
+  const ctx = vm.createContext({window:{addEventListener(){}}});
+  vm.runInContext(src,ctx);
+  const sources = [{provider:'a', key_label:'one'}, {provider:'b', key_label:'two'}, {provider:'c', key_label:'three'}];
+  const before = sources.slice();
+  assert.equal(ctx.moveRouteSource(sources,0,2),true);
+  for (const wrong of [-1,3,1.5,NaN]) assert.equal(ctx.moveRouteSource(sources,1,wrong),false);
+  assert.deepEqual(sources,[before[1],before[2],before[0]]);
+  assert.equal(ctx.moveRouteSource(sources,2,0),true);
+  assert.deepEqual(sources,before);
+});
+
+test('route Key multiselect labels existing associations and adds only missing pairs', () => {
+  const state = {config:{providers:{p:{api_keys:[
+    {label:'main'},{label:'backup'},{label:'fresh'},{label:'off',enabled:false},
+  ]}, q:{api_keys:[{label:'backup'}]}}}};
+  const ctx = vm.createContext({window:{addEventListener(){}},state});
+  vm.runInContext(src,ctx);
+  const result = JSON.parse(vm.runInContext([
+    'JSON.stringify((() => {',
+    'const candidates = [',
+    " {provider:'p',key_label:'main',target_model:''},",
+    " {provider:'p',key_label:'main',target_model:'other',enabled:false},",
+    " {provider:'p',key_label:'backup',target_model:'route'},",
+    " {provider:'q',key_label:'fresh',target_model:'other'},",
+    "]; const keys = new Set(['main','backup','fresh','off','unknown']);",
+    "const single = routeKeyPlan('p',['route'],keys,candidates,'route');",
+    "const multi = routeKeyPlan('p',['route','other',' other '],keys,candidates,'route');",
+    "const after = routeKeyPlan('p',['route','other'],keys,candidates.concat(multi.fresh),'route');",
+    "edDlg = {orig:'route',draft:{candidates}};",
+    "const replacement = replacementRouteKeyOptions(candidates[0]);",
+    'return {single,multi,after,replacement}; })())',
+  ].join('\n'),ctx));
+  assert.deepEqual(result.single.options.map(({value,disabled,meta}) => [value,disabled,meta]),
+    [['main',true,'已添加'],['backup',true,'已添加'],['fresh',false,'']]);
+  assert.deepEqual(result.multi.options.map(({value,disabled,meta}) => [value,disabled,meta]),
+    [['main',true,'已添加'],['backup',false,'1 个模型已添加'],['fresh',false,'']]);
+  assert.deepEqual(result.multi.fresh.map(({provider,target_model,key_label}) => [provider,target_model,key_label]),
+    [['p','other','backup'],['p','route','fresh'],['p','other','fresh']]);
+  assert.deepEqual(result.after.fresh,[]);
+  assert.deepEqual(result.replacement.map(({value,disabled,meta}) => [value,disabled,meta]),
+    [['main',true,'当前 Key'],['backup',true,'已添加'],['fresh',false,'']]);
+});
+
+test('route source identity does not collide when IDs contain the old delimiter', () => {
+  const ctx = vm.createContext({window:{addEventListener(){}}});
+  vm.runInContext(src,ctx);
+  assert.notEqual(ctx.candKeyOf({provider:'p‡x',target_model:'m',key_label:'k'},'route'),
+    ctx.candKeyOf({provider:'p',target_model:'x‡m',key_label:'k'},'route'));
+});

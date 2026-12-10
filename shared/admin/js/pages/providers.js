@@ -473,7 +473,7 @@
   }
 
   // Key 行（.krow）：启用开关 / 标签+掩码+被引用数（无权重框，v2.1 §1.8）/
-  // 状态+最近测试时间（冷却中在状态下方给「立即解除」）/ 测试 +「⋯」菜单。
+  // 状态+最近测试时间（冷却中在状态旁给「立即解除」）/ 校验 +「⋯」菜单。
   function buildProviderKeyRow(pId, p, k, idx, isVaultProv) {
     const row = ce('div');
     // Hub 端不做任何 Key 探测：很多供应商从边缘网络连不过去，探活/测试结论没有
@@ -501,7 +501,7 @@
         </div>
         <div class="krow-s">
           ${renderKeyCell(k, vaultKey, idx)}
-          ${refs.length ? `<span>· 用于 ${refs.length} 个模型</span>` : ''}
+          ${refs.length ? lineText('· 用于 ' + refs.length + ' 个模型') : ''}
           ${lastUsed ? lineText(lastUsed) : ''}
         </div>
       </div>
@@ -729,19 +729,15 @@
     });
   }
 
-  // 一把 Key 的状态列 HTML。冷却中的 Key 在时间旁给「立即解除」链接；有最近测试结论时给一行相对时间。
+  // 状态、校验时间和冷却解除都同行；截断时悬停可读详情。
   function keyStatusCellHtml(k, cooldownSec, cdTarget) {
     const st = keyStatusView(k, cooldownSec);
-    let html = `<span class="fields" title="${eh(st.title)}"><span class="dot ${st.dot}"></span><span class="text-xs">${eh(st.word)}</span></span>`;
-    if (cooldownSec > 0) {
-      html += `<div class="krow-s"><span>${eh(formatCooldown(cooldownSec))}后恢复 · </span><button class="text-link btn_clear_k_cd_inline" data-cd-target="${eh(cdTarget || '')}" type="button" title="到期前手动恢复调度">立即解除</button></div>`;
-    } else {
-      const testedAt = k?.last_test?.verdict && k.last_test.at ? fmtTime(k.last_test.at) : '';
-      if (testedAt) {
-        html += `<div class="krow-s">${eh(testedAt)}校验</div>`;
-      }
-    }
-    return html;
+    const testedAt = k?.last_test?.verdict && k.last_test.at ? fmtTime(k.last_test.at) : '';
+    const extra = cooldownSec > 0 ? formatCooldown(cooldownSec) + '后恢复' : testedAt ? testedAt + '校验' : '';
+    const detail = [st.title, extra].filter(Boolean).join(' · ');
+    return `<span class="dot ${st.dot}" aria-hidden="true"></span>
+      <span class="clip-text" title="${eh(detail)}">${eh(st.word)}${extra ? `<span class="text-muted"> · ${eh(extra)}</span>` : ''}</span>
+      ${cooldownSec > 0 ? `<button class="text-link btn_clear_k_cd_inline" data-cd-target="${eh(cdTarget || '')}" type="button" title="到期前手动恢复调度">立即解除</button>` : ''}`;
   }
 
   const REASON_HUMAN = {

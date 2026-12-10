@@ -85,15 +85,27 @@
     return new Set(candidates.map((source) => source?.provider).filter(Boolean)).size;
   }
 
-  function modelSourceSummary(candidates, count = providerCount(candidates)) {
-    if (count > 1) return `${count} 家供应商`;
+  function upstreamOf(source, name) {
+    return String(source?.target_model || '').trim() || name;
+  }
+
+  function modelSourceGroups(candidates, name) {
+    return [...new Map(candidates.filter(source => source?.provider)
+      .map(source => [JSON.stringify([source.provider, upstreamOf(source, name)]), source])).values()];
+  }
+
+  function modelSourceSummary(candidates, name) {
+    const providers = providerCount(candidates);
+    if (providers > 1) return `${providers} 家供应商`;
+    const sources = modelSourceGroups(candidates, name).length;
+    if (sources > 1) return `${sources} 个上游模型`;
     const keys = candidates.map((source) => source?.key_label);
     return `${new Set(keys.filter(Boolean)).size} 把 Key`;
   }
 
   const MODEL_ROUTE_PURPOSES = [
-    { value: 'ordered', label: '会话', detail: '按顺序、轮流或速度使用多个来源', keyDetail: '按顺序、轮流或速度切换 Key' },
-    { value: 'batch', label: '高并发', detail: '不同上游模型轮流接单，适合 OCR 等批量请求', keyDetail: '按 Key 的负载与限额分配请求' },
+    { value: 'ordered', label: '会话', detail: '按顺序、轮流或速度使用多个来源' },
+    { value: 'batch', label: '高并发', detail: '不同上游模型轮流接单，适合 OCR 等批量请求' },
   ];
 
   function routePurpose(strategy) {
@@ -109,7 +121,7 @@
 
   // 状态格统一画法：.dot + 一个词（列表、候选表、弹框头共用）。
   function dotWord(dot, word, title) {
-    return `<span class="fields"${title ? ` title="${eh(title)}"` : ''}><span class="dot dot--${dot}"></span><span class="text-xs text-muted">${eh(word)}</span></span>`;
+    return `<span class="fields" title="${eh(title ? word + '：' + title : word)}"><span class="dot dot--${dot}"></span><span class="text-xs text-muted clip-text">${eh(word)}</span></span>`;
   }
 
   // 推理结果只属于编辑器里测试的供应商、上游模型和 Key 绑定。
@@ -136,6 +148,48 @@
     return dotWord('warn', '未测试');
   }
 
+  function ordinaryKeyStatus(candidate, live) {
+    if (candidate.enabled === false) return dotWord('off', '已停用');
+    const provider = state.config?.providers?.[candidate.provider];
+    if (!provider) return dotWord('err', '供应商不存在');
+    if (provider.enabled === false) return dotWord('off', '供应商已停用');
+    const key = candidate.key_label && provider.api_keys?.find((entry) => entry?.label === candidate.key_label);
+    if (!key) return dotWord('err', 'Key 不存在');
+    if (key.enabled === false) return dotWord('off', 'Key 已在供应商停用');
+    if (!live) return dotWord('off', '已绑定');
+
+    const model = edUpstreamOf(candidate);
+    const base = 'p:' + candidate.provider;
+    const keyTarget = base + ':k:' + key.label;
+    const modelTarget = base + ':m:' + model;
+    let seconds = 0;
+    for (const cd of state.cooldownsAll || []) {
+      if (cd.target !== keyTarget && cd.target !== keyTarget + ':m:' + model && cd.target !== modelTarget) continue;
+      if (cd.permanent) return dotWord('err', '已封禁');
+      seconds = Math.max(seconds, Number(cd.remaining_sec) || 0);
+    }
+    if (seconds > 0) return dotWord('warn', '冷却 ' + formatCooldown(seconds));
+    if (keyHealthFlag(key) === false) return dotWord('err', 'Key 无效');
+    const test = candidateTests.get(candidate);
+    if (test?.provider === candidate.provider && test.keyLabel === key.label && test.model === model) {
+      return candStatusHtml(candidate);
+    }
+    return keyHealthFlag(key) === true ? dotWord('ok', 'Key 已验证') : dotWord('off', '未测试');
+  }
+
+  function ordinaryRotationEnabled(draft) {
+    const options = draft.routing_options;
+    return routeStrategy(draft) === 'round_robin' && !options?.disable_failover &&
+      (!options || options.affinity === 'off');
+  }
+
+  function enableOrdinaryRotation(draft) {
+    draft.routing_strategy = 'round_robin';
+    draft.routing_options = { ...draft.routing_options, affinity: 'off' };
+    delete draft.routing_options.disable_failover;
+    delete draft.active_key;
+  }
+
   function sourceKeyOptions(provider, current = '') {
     const keys = state.config?.providers?.[provider]?.api_keys || [];
     const options = keys.filter((key) => key?.label && (key.enabled !== false || key.label === current))
@@ -160,9 +214,9 @@
     slot.replaceChildren(control.el);
   }
 
-  // 候选去重键：供应商 ‡ 上游模型（空 = 路由名，调度器同序回退）‡ Key 标签。
+  // 候选去重键：供应商 + 上游模型（空 = 路由名）+ Key 标签。
   function candKeyOf(c, routeName) {
-    return `${c.provider}‡${String(c.target_model || '').trim() || routeName}‡${c.key_label || ''}`;
+    return JSON.stringify([c.provider, String(c.target_model || '').trim() || routeName, c.key_label || '']);
   }
 
   // 落盘前把每个候选补齐后端契约缺省：enabled 缺省 true、weight ≥1、
@@ -683,10 +737,10 @@
     container.innerHTML = '';
 
     const models = state.config?.agent_models || {};
-    const providerCounts = new Map(Object.entries(models).map(([name, model]) => [name, providerCount(model?.candidates || [])]));
+    const sourceCounts = new Map(Object.entries(models).map(([name, model]) => [name, modelSourceGroups(model?.candidates || [], name).length]));
     const countEl = $('modelsCount');
-    const routeCount = [...providerCounts.values()].filter((count) => count > 1).length;
-    if (countEl) countEl.textContent = `${providerCounts.size - routeCount} 个普通模型 · ${routeCount} 条路由`;
+    const routeCount = [...sourceCounts.values()].filter((count) => count > 1).length;
+    if (countEl) countEl.textContent = `${sourceCounts.size - routeCount} 个普通模型 · ${routeCount} 条路由`;
 
     const q = state.modelQuery || '';
     const orderedKeys = Object.keys(models).sort().filter((mName) => {
@@ -720,7 +774,7 @@
     }
 
     for (const multi of [false, true]) {
-      const names = orderedKeys.filter((name) => (providerCounts.get(name) > 1) === multi);
+      const names = orderedKeys.filter((name) => (sourceCounts.get(name) > 1) === multi);
       if (!names.length) continue;
       const title = ce('h2');
       title.className = 'glabel';
@@ -757,7 +811,7 @@
           sub: eh(meta.filter(Boolean).join(' · ')) +
             (isHubMode() ? '' : `<span data-model-activity="${eh(mName)}"></span>`),
           status: { dot: st.dot, label: st.word },
-          count: modelSourceSummary(cands, providerCounts.get(mName)),
+          count: modelSourceSummary(cands, mName),
           trailing: control,
           chevron: false,
           onOpen: () => openModelEditDialog(mName),
@@ -842,7 +896,8 @@
   }
 
   function updateAddNameHint() {
-    const names = [...amState.pickedModels].map(addNameOf);
+    const models = [...amState.pickedModels];
+    const names = models.map(addNameOf);
     const existing = state.config?.agent_models || {};
     const hints = $('am_name_box')?.querySelectorAll('[data-am-hint]') || [];
     hints.forEach((hint, i) => {
@@ -850,8 +905,8 @@
       const route = Object.hasOwn(existing, name) && existing[name];
       toggle(hint, Boolean(route));
       if (!route) return;
-      const crossProvider = route.candidates?.some((source) => source?.provider && source.provider !== amState.provId);
-      hint.title = hint.textContent = `并入「${name}」${crossProvider ? ' · 跨供应商路由' : ''} · 沿用${strategyLabel(routeStrategy(route))}`;
+      const crossSource = route.candidates?.some((source) => source?.provider && (source.provider !== amState.provId || upstreamOf(source, name) !== models[i]));
+      hint.title = hint.textContent = `并入「${name}」${crossSource ? ' · 多来源路由' : ''} · 沿用${strategyLabel(routeStrategy(route))}`;
     });
     const button = $('btnSaveAddModel');
     if (button) button.textContent = names.length && names.every((name) => Object.hasOwn(existing, name))
@@ -911,27 +966,9 @@
       <label>Key</label><div id="am_key_slot"></div>
       ${pickerTpl('am')}
       <label>对外模型名</label><div id="am_name_box"></div>
-      <details class="adv-details">
-        <summary>高级</summary>
-        <div class="form-2col adv-body">
-          ${modelSwitchRow('am_noreas', '剥离思考', '移除请求里的思考参数')}
-          ${modelSwitchRow('am_nonstream', '强制非流式', '以非流式模式请求上游')}
-          <label>并发上限</label><div id="am_maxc_slot"></div>
-        </div>
-      </details>
     `;
 
     mountUsableProviderPill($('am_prov_slot'), 'am_prov', amState.provId, (val) => onAddProvChange(String(val || '')));
-    $('am_maxc_slot').appendChild(makeSegPicker({
-      id: 'am_maxc', value: '0', min: 0,
-      presets: [0, 2, 4, 8].map((n) => ({ value: n, label: n ? String(n) : '不限' })),
-    }).el);
-    for (const [id, label] of [
-      ['am_noreas', '剥离思考'], ['am_nonstream', '强制非流式'],
-    ]) {
-      mountFormSwitch(id, id === 'am_noreas' && routePurpose(routeStrategy({})) === 'batch',
-        label);
-    }
     toggle('am_test', !isHubMode());
     wirePicker('am', amState, amPickerHooks());
     drawAddKeySection();
@@ -946,20 +983,15 @@
     amState.names = Object.create(null);
     resetTestOut('am_test_out');
     buildAddForm();
-    amState.initialOptions = addModelOptions();
     openDialog('addModelDialog', { focus: amState.provId ? 'am_filter' : 'am_prov' });
     if (amState.provId && !Object.hasOwn(state.probedModelsByProvider, amState.provId)) {
       probePicker(amState, drawAddModels);
     }
   }
 
-  function addModelOptions() {
-    return JSON.stringify(['am_noreas', 'am_nonstream', 'am_maxc'].map((id) => $(id)?.value));
-  }
-
   async function requestCloseAddDialog() {
     if (amState.testing || amState.saving) return;
-    if (amState.pickedModels.size > 0 || $('am_manual_text')?.value.trim() || addModelOptions() !== amState.initialOptions) {
+    if (amState.pickedModels.size > 0 || $('am_manual_text')?.value.trim()) {
       const ok = await confirmDialog({
         title: '放弃添加模型？',
         message: '已选的供应商、Key 与上游模型不会被保存。',
@@ -1008,10 +1040,9 @@
     const routeFlags = {
       enabled: true,
       active_key: '',
-      no_reasoning: Boolean($('am_noreas')?.value),
-      force_non_stream: Boolean($('am_nonstream')?.value),
+      no_reasoning: routePurpose(routeStrategy({})) === 'batch',
+      force_non_stream: false,
     };
-    const maxConcurrency = Math.max(0, Math.floor(Number($('am_maxc')?.value) || 0));
 
     state.config = state.config || { providers: {}, agent_models: {} };
     state.config.agent_models = state.config.agent_models || {};
@@ -1026,7 +1057,7 @@
         key_label: amState.keyLabel,
         enabled: true,
         weight: 1,
-        max_concurrency: maxConcurrency,
+        max_concurrency: 0,
       };
 
       const configs = state.config.agent_models;
@@ -1075,7 +1106,7 @@
   // 「添加来源」内嵌面板的会话状态（复用添加模型的来源与模型控件）。
   const edAdd = {
     provId: '',
-    keyLabel: '',
+    keyLabels: new Set(),
     pickedModels: new Set(),
     manualOpen: false,
     probingFor: '',
@@ -1090,7 +1121,7 @@
   }
 
   function edUpstreamOf(c) {
-    return String(c.target_model || '').trim() || String(edDlg.orig || '');
+    return upstreamOf(c, edDlg.orig || '');
   }
 
   function isEdDirty() {
@@ -1098,7 +1129,7 @@
     const nameVal = String($('ed_m_name')?.value ?? '').trim();
     const pendingSources = $('me_add_box')?.hidden === false &&
       (edAdd.pickedModels.size > 0 || $('me_ac_manual_text')?.value.trim());
-    return Boolean(pendingSources) || routeEditorSnapshot(nameVal, edDlg.draft) !== edDlg.snapshot;
+    return Boolean(pendingSources || edDlg.keyDraft?.picked.size) || routeEditorSnapshot(nameVal, edDlg.draft) !== edDlg.snapshot;
   }
 
   function routeEditorSnapshot(name, draft) {
@@ -1144,29 +1175,40 @@
     }
     $('me_protocols').innerHTML = isHubMode() ? '' : modelProtocolStatus(modelProtocols(edDlg.draft));
     const draft = edDlg.draft;
-    const count = providerCount(draft.candidates);
+    const count = modelSourceGroups(draft.candidates, edDlg.orig).length;
     const multi = count > 1;
+    const source = edOrdinarySource();
     const origin = isHubMode() ? '中枢配置' : '本地配置';
-    $('me_route_meta').textContent = count ? `${multi ? '路由' : '普通模型'} · ${modelSourceSummary(draft.candidates, count)} · ${origin}` : '';
+    $('me_route_meta').textContent = count ? `${multi ? '路由' : '普通模型'} · ${modelSourceSummary(draft.candidates, edDlg.orig)} · ${origin}` : '';
     $('btnDelModel').textContent = multi ? '删除路由' : '删除模型';
     toggle('btnDelModel', !edDlg.creating);
     $('btnSaveEditModel').textContent = edDlg.creating ? '创建路由' : '保存';
     syncRouteSave();
-    const canChoose = hasDispatchChoice(draft);
+    const canChoose = !source && hasDispatchChoice(draft);
     const routeMode = multi || edDlg.creating;
-    $('ed_route_label').textContent = routeMode ? '路由策略' : 'Key 调度';
-    $('me_source_title').textContent = routeMode ? '来源' : '供应商与 Key';
-    for (const { value, detail, keyDetail } of MODEL_ROUTE_PURPOSES) {
-      $(`ed_purpose_${value}`).textContent = routeMode ? detail : keyDetail;
-    }
+    $('me_source_title').textContent = routeMode ? '来源' : 'Key';
+    const summary = $('me_single_source');
+    summary.textContent = source ? `供应商：${providerNameOf(source.provider)} · 上游模型：${edUpstreamOf(source)}` : '';
+    toggle(summary, Boolean(source));
+    toggle('me_add_key', Boolean(source));
+    toggle('me_add_src', !source);
+    toggle('me_route_advanced', !source);
     toggle('ed_route_label', canChoose);
     toggle('ed_route_strategies', canChoose);
     toggle('ed_route_options', canChoose && Boolean(routePurpose(routeStrategy(draft))));
+    const multipleKeys = Boolean(source && draft.candidates.length > 1);
+    toggle('me_key_dispatch', multipleKeys);
+    const rotates = ordinaryRotationEnabled(draft);
+    const undo = edDlg.undoKeyRotation;
+    $('me_key_dispatch_text').textContent = rotates ? '轮换可用 Key · 遇到限流或额度耗尽时切换'
+      : '当前：' + strategyLabel(routeStrategy(draft)) + (draft.routing_options?.disable_failover ? ' · 未开启故障切换' : '');
+    $('me_key_rotation').textContent = undo ? '撤销' : '启用自动轮换';
+    toggle('me_key_rotation', multipleKeys && (!rotates || Boolean(undo)));
   }
 
   function syncRouteSave() {
-    $('btnSaveEditModel').disabled = Boolean(edDlg.testing || edDlg.saving ||
-      (edDlg.creating && (providerCount(edDlg.draft.candidates.filter((source) => source.enabled !== false)) < 2 || !$('ed_m_name').value.trim())));
+    $('btnSaveEditModel').disabled = Boolean(edDlg.testing || edDlg.saving || edDlg.keyDraft?.picked.size || edAdd.keyLabels.size ||
+      (edDlg.creating && (modelSourceGroups(edDlg.draft.candidates.filter((source) => source.enabled !== false), edDlg.orig).length < 2 || !$('ed_m_name').value.trim())));
   }
 
   function syncRouteConcurrency() {
@@ -1174,19 +1216,19 @@
     if (!note) return;
     const draft = edDlg.draft;
     const enabled = draft.candidates.filter((candidate) => candidate.enabled !== false);
-    if (edDlg.creating && providerCount(enabled) < 2) {
-      note.textContent = '至少添加两家不同的供应商，各有一个启用的来源';
+    if (edDlg.creating && modelSourceGroups(enabled, edDlg.orig).length < 2) {
+      note.textContent = '至少添加两个启用的来源，供应商或上游模型必须不同';
       return;
     }
     const strategy = routeStrategy(draft);
-    if (!hasDispatchChoice(draft) || !routePurpose(strategy)) {
+    if (edOrdinarySource() || !hasDispatchChoice(draft) || !routePurpose(strategy)) {
       note.textContent = '';
       return;
     }
     if (routePurpose(strategy) === 'ordered') {
       note.textContent = strategy === 'fast' ? '优先近期响应较快的来源，未测来源先采样'
         : strategy === 'sticky_failover' ? '开启粘性时按会话分配。无会话标识时使用配置顺序或最近成功的来源。'
-          : draft.candidates.length === 1 ? '顺序以供应商的 Key 池为准' : '拖动调整顺序';
+          : sourceTableColumns(strategy, draft.candidates, false).showOrder ? '拖拽或输入序号调整顺序' : '';
       return;
     }
     const total = enabled.reduce((sum, candidate) => sum + (Number(candidate.max_concurrency) || 0), 0);
@@ -1307,75 +1349,79 @@
     renderEditRouteStrategy();
   }
 
+  function sourceTableColumns(strategy, candidates, ordinary) {
+    return {
+      showOrder: !ordinary && candidates.length > 1 && ['ordered', 'sticky_failover', 'round_robin', 'batch'].includes(strategy),
+      showConcurrency: !ordinary && (routePurpose(strategy) === 'batch' || candidates.some((candidate) => Number(candidate.max_concurrency) > 0)),
+    };
+  }
+
   function drawEdCands() {
     const body = $('me_cand_body');
     if (!body) return;
     const draft = edDlg.draft;
     const cands = draft.candidates;
     const strategy = routeStrategy(draft);
-    const ordered = cands.length > 1 && Boolean(routePurpose(strategy));
-    const sequential = strategy === 'ordered';
-    const concurrent = cands.length > 1 && routePurpose(strategy) === 'batch';
-    const showConcurrency = concurrent || cands.length < 2;
+    const ordinary = Boolean(edOrdinarySource());
+    const { showOrder, showConcurrency } = sourceTableColumns(strategy, cands, ordinary);
+    const concurrent = !ordinary && cands.length > 1 && routePurpose(strategy) === 'batch';
     const full = !isHubMode();
     toggle('ed_concurrent_label', concurrent);
     toggle('ed_concurrent_slot', concurrent);
     $(concurrent ? 'ed_concurrent_slot' : 'ed_m_noreas_slot').appendChild(edDlg.reasoningControl);
     toggle('ed_m_noreas_label', !concurrent);
     toggle('ed_m_noreas_slot', !concurrent);
-    const leading = ordered ? '<th>顺序</th>' : '';
-    $('me_cand_head').innerHTML = `<tr>${leading}<th class="cell-action">启用</th><th class="cell-flex">供应商</th><th class="cell-flex">上游模型</th><th class="cell-key">Key</th>${showConcurrency ? '<th>并发上限</th>' : ''}${full ? '<th>状态</th>' : ''}<th class="cell-action"></th></tr>`;
+    const leading = showOrder ? '<th scope="col" class="route-order-head">顺序</th>' : '';
+    const table = body.closest('table');
+    table.classList.toggle('sources-table', !ordinary);
+    table.classList.toggle('sources-table--with-limit', showConcurrency);
+    table.classList.toggle('model-keys-table', ordinary);
+    $('me_cand_head').innerHTML = ordinary
+      ? '<tr><th class="cell-flex" scope="col">Key</th><th scope="col">状态</th><th class="model-key-actions-head" scope="col">操作</th></tr>'
+      : `<tr>${leading}<th class="cell-flex" scope="col">来源</th><th class="cell-key" scope="col">Key</th>${showConcurrency ? '<th class="model-limit-head" scope="col">并发上限</th>' : ''}<th class="model-status-head" scope="col">状态</th><th class="model-key-actions-head" scope="col">操作</th></tr>`;
     syncRouteConcurrency();
     if (cands.length === 0) {
-      body.innerHTML = `<tr><td colspan="${6 + (full ? 1 : 0)}" class="text-muted">还没有来源</td></tr>`;
+      body.innerHTML = `<tr><td colspan="${ordinary ? 3 : 4 + Number(showOrder) + Number(showConcurrency)}" class="text-muted">${ordinary ? '还没有绑定 Key' : '还没有来源'}</td></tr>`;
       return;
     }
     body.innerHTML = cands.map((candidate, i) => {
-      const sortCell = ordered ? `<td class="route-order"><span aria-hidden="true">⋮⋮</span> ${sequential ? i ? `备用 ${i}` : '首选' : i + 1}</td>` : '';
-      const provider = state.config?.providers?.[candidate.provider];
-      const key = provider?.api_keys?.find((entry) => entry?.label === candidate.key_label);
-      const keyOrigin = full && provider && (key ? key.origin === 'vault' ? '中枢 Key' : '本地 Key'
-        : provider.origin === 'vault' ? '中枢托管' : '本地供应商');
-      const source = [providerNameOf(candidate.provider), ...(full ? providerProtocols(provider).map((p) => PROTOCOL_LABELS[p]) : []), keyOrigin].filter(Boolean).join(' · ');
-      return `<tr data-i="${i}"${ordered ? ' draggable="true"' : ''}>
+      if (ordinary) return `<tr data-i="${i}">
+        <td>${lineText(candidate.key_label || '未绑定')}</td>
+        <td id="me_cand_st_${i}">${ordinaryKeyStatus(candidate, full)}</td>
+        <td class="model-action-cell"><div class="model-key-actions" id="me_cand_actions_${i}"></div></td>
+      </tr>`;
+      const name = providerNameOf(candidate.provider);
+      const sortCell = showOrder ? `<td><div class="route-order">
+        <span data-route-drag draggable="true" aria-hidden="true" title="拖拽调整顺序">⋮⋮</span>
+        <input class="input input--compact tabular" type="number" min="1" max="${cands.length}" step="1" value="${i + 1}"
+          aria-label="${eh(name)} / ${eh(edUpstreamOf(candidate))}：来源 ${i + 1} 的顺序" data-route-order>
+      </div></td>` : '';
+      return `<tr data-i="${i}">
         ${sortCell}
-        <td id="me_cand_enabled_${i}"></td>
-        <td>${lineText(source)}</td>
-        <td>${lineText(edUpstreamOf(candidate))}</td>
-        <td id="me_cand_key_${i}"></td>
+        <td>${lineText([name, edUpstreamOf(candidate)].filter(Boolean).join(' · '))}</td>
+        <td>${lineText(candidate.key_label || '未绑定')}</td>
         ${showConcurrency ? `<td id="me_cand_conc_${i}"></td>` : ''}
-        ${full ? `<td id="me_cand_st_${i}">${candStatusHtml(candidate)}</td>` : ''}
-        <td id="me_cand_menu_${i}"></td>
+        <td id="me_cand_st_${i}">${full ? candStatusHtml(candidate) : ordinaryKeyStatus(candidate, false)}</td>
+        <td class="model-action-cell"><div class="model-key-actions" id="me_cand_actions_${i}"></div></td>
       </tr>`;
     }).join('');
     cands.forEach((candidate, i) => {
-      const enabled = makeSwitch({
-        on: candidate.enabled !== false, label: `启用来源 ${i + 1}`,
-        onChange: (next) => {
-          candidate.enabled = next;
-          drawEdHeader();
-          drawEdCands();
-          $(`me_cand_enabled_${i}`)?.querySelector('button')?.focus();
-        },
-      });
-      $(`me_cand_enabled_${i}`).appendChild(enabled);
-      $(`me_cand_key_${i}`).appendChild(makePillSelect({
-        sm: true, options: sourceKeyOptions(candidate.provider, candidate.key_label), value: candidate.key_label,
-        ariaLabel: '这个来源用哪把 Key', placeholder: '选择一把 Key',
-        onChange: (value, option, changed) => {
-          if (!changed) return;
-          const next = { ...candidate, key_label: value };
-          if (cands.some((other) => other !== candidate && candKeyOf(other, edDlg.orig) === candKeyOf(next, edDlg.orig))) {
-            toast('这个供应商、模型和 Key 的组合已存在', 'warn');
-            drawEdCands();
-            return;
-          }
-          candidate.key_label = value;
-          drawEdHeader();
-          drawEdCands();
-          $(`me_cand_key_${i}`)?.querySelector('button')?.focus();
-        },
-      }).el);
+      const actions = $(`me_cand_actions_${i}`);
+      if (full) {
+        const test = ce('button');
+        test.type = 'button';
+        test.className = 'btn btn--sm btn--ghost';
+        test.textContent = '测试';
+        test.setAttribute('aria-label', ordinary ? `测试 Key ${candidate.key_label || i + 1}` : `测试来源 ${i + 1}`);
+        test.disabled = !candidate.provider || !candidate.key_label;
+        clk(test, () => testEdCandidate(i, test));
+        actions.appendChild(test);
+      }
+      actions.appendChild(buildMenu([
+        !ordinary && { label: '更换 Key', onClick: () => openEdReplaceKey(candidate) },
+        { label: ordinary ? '移除 Key' : '移除来源', danger: true, onClick: () => removeEdCand(i) },
+      ], { label: ordinary ? `Key ${candidate.key_label} 的更多操作` : `来源 ${i + 1} 的更多操作` }));
+      if (ordinary) return;
       if (showConcurrency) {
         const current = Number(candidate.max_concurrency) || 0;
         const limits = [...new Set([0, 2, 4, 8, 16, current])];
@@ -1407,58 +1453,80 @@
           },
         }).el);
       }
-      $(`me_cand_menu_${i}`).appendChild(buildMenu([
-        full ? { label: '测试', onClick: () => testEdCandidate(i) } : null,
-        ordered && i > 0 ? { label: '上移', onClick: () => moveEdCand(i, -1) } : null,
-        ordered && i < cands.length - 1 ? { label: '下移', onClick: () => moveEdCand(i, 1) } : null,
-        { label: '移除来源', danger: true, onClick: () => removeEdCand(i) },
-      ], { label: `来源 ${i + 1} 的更多操作` }));
+
     });
   }
 
-  function moveEdCand(i, dir) {
-    const cands = edDlg.draft.candidates;
-    const j = i + dir;
-    if (j < 0 || j >= cands.length) return;
-    const [moved] = cands.splice(i, 1);
-    cands.splice(j, 0, moved);
+  function moveRouteSource(candidates, from, to) {
+    const valid = (i) => Number.isInteger(i) && i >= 0 && i < candidates.length;
+    if (!valid(from) || !valid(to) || from === to) return false;
+    const [source] = candidates.splice(from, 1);
+    candidates.splice(to, 0, source);
+    return true;
+  }
+
+  function applySourceOrder(input, restoreFocus) {
+    const row = input.closest('tr[data-i]');
+    if (!row) return;
+    const from = Number(row.dataset.i);
+    const to = input.valueAsNumber - 1;
+    if (!moveRouteSource(edDlg.draft.candidates, from, to)) {
+      input.value = String(from + 1);
+      return;
+    }
     drawEdCands();
+    if (restoreFocus) $('me_cand_body').querySelector(`tr[data-i="${to}"] [data-route-order]`)?.focus();
   }
 
   function removeEdCand(i) {
     edDlg.draft.candidates.splice(i, 1);
     drawEdHeader();
     drawEdCands();
+    drawEdAddKeys();
   }
 
   function wireEdCandBody(body) {
+    body.addEventListener('change', (event) => {
+      if (event.target.matches('[data-route-order]')) applySourceOrder(event.target, false);
+    });
+    body.addEventListener('keydown', (event) => {
+      const input = event.target;
+      if (!input.matches('[data-route-order]') || event.key !== 'Enter') return;
+      event.preventDefault();
+      applySourceOrder(input, true);
+    });
     body.addEventListener('dragstart', (event) => {
-      const row = event.target.closest('tr[draggable]');
+      const row = event.target.closest('[data-route-drag]')?.closest('tr[data-i]');
       edDragIdx = row ? Number(row.dataset.i) : -1;
-      if (row && event.dataTransfer) event.dataTransfer.setData('text/plain', String(edDragIdx));
+      if (!row || !event.dataTransfer) return;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', String(edDragIdx));
     });
     body.addEventListener('dragover', (event) => {
-      if (edDragIdx >= 0) event.preventDefault();
+      if (edDragIdx < 0 || !event.target.closest('tr[data-i]')) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     });
     body.addEventListener('drop', (event) => {
       if (edDragIdx < 0) return;
       event.preventDefault();
-      const row = event.target.closest('tr[draggable]');
-      if (row) moveEdCand(edDragIdx, Number(row.dataset.i) - edDragIdx);
+      const row = event.target.closest('tr[data-i]');
+      const from = edDragIdx;
       edDragIdx = -1;
+      if (row && moveRouteSource(edDlg.draft.candidates, from, Number(row.dataset.i))) drawEdCands();
     });
     body.addEventListener('dragend', () => { edDragIdx = -1; });
-
   }
 
   // 单个来源测试（来源行上的「测试」）：用候选自己的 Key 绑定真实发「你好」。
-  async function testEdCandidate(i) {
+  async function testEdCandidate(i, btn) {
     const c = edDlg.draft.candidates[i];
     if (!c?.provider || !c.key_label) return;
     if (edDlg.testing || edDlg.saving) return;
     edDlg.testing = true;
     try {
       const res = await testWithUi({
+        btn,
         saveBtnId: 'btnSaveEditModel',
         outId: 'me_test_out',
         provider: c.provider,
@@ -1468,7 +1536,7 @@
       });
       if (res) {
         const cell = $(`me_cand_st_${i}`);
-        if (cell && edDlg.draft.candidates[i] === c) cell.innerHTML = candStatusHtml(c);
+        if (cell && edDlg.draft.candidates[i] === c) cell.innerHTML = edOrdinarySource() ? ordinaryKeyStatus(c, true) : candStatusHtml(c);
         drawEdHeader();
       }
     } finally {
@@ -1483,12 +1551,13 @@
     const out = $('me_test_out');
     const saveBtn = $('btnSaveEditModel');
     if (!btn || btn.disabled || edDlg.testing || edDlg.saving) return;
+    const ordinary = Boolean(edOrdinarySource());
     const cands = edDlg.draft.candidates.filter((c) => c?.provider && c.key_label);
     if (cands.length === 0) {
       if (out) {
         out.hidden = false;
         out.className = 'm-test-out m-test-out--err';
-        out.textContent = '先在来源列表里加一个来源，再测试。';
+        out.textContent = ordinary ? '先绑定一把 Key，再测试。' : '先在来源列表里加一个来源，再测试。';
       }
       return;
     }
@@ -1510,12 +1579,12 @@
           toast(`来源 ${c.provider} 测试异常: ${scrubUiText(err?.message || String(err))}`, 'err');
         }
         const cell = $(`me_cand_st_${i}`);
-        if (cell && edDlg.draft.candidates[i] === c) cell.innerHTML = candStatusHtml(c);
+        if (cell && edDlg.draft.candidates[i] === c) cell.innerHTML = edOrdinarySource() ? ordinaryKeyStatus(c, true) : candStatusHtml(c);
       }
       if (out && out.isConnected) {
         out.hidden = false;
         out.className = `m-test-out${okCount === cands.length ? ' m-test-out--ok' : ' m-test-out--err'}`;
-        out.innerHTML = `<div class="gw-test-meta">全部来源测试完成：${okCount}/${cands.length} 可用</div>`;
+        out.innerHTML = `<div class="gw-test-meta">${ordinary ? 'Key' : '来源'}测试完成：${okCount}/${cands.length} 可用</div>`;
       }
       drawEdHeader();
     } finally {
@@ -1535,27 +1604,33 @@
       <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="${edDlg.creating ? '填写对外模型名' : '留空则用第一个来源的上游模型 ID'}"></div>
       <div class="dlg-secline"><span id="me_source_title">来源</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button>'}</div>
       <div class="col-full">
-        <div class="table-wrap"><table class="data-table data-table--compact sources-table">
+        <p id="me_single_source" class="text-sm text-muted" hidden></p>
+        <div class="table-wrap model-candidates-wrap"><table class="data-table data-table--compact sources-table">
           <thead id="me_cand_head"></thead>
           <tbody id="me_cand_body"></tbody>
         </table></div>
         <div class="fields mt-2">
+          <button class="btn btn--sm" id="me_add_key" type="button" hidden>＋ 添加 Key</button>
           <button class="btn btn--sm" id="me_add_src" type="button">＋ 添加来源</button>
           <span id="me_route_hint" class="text-xs text-muted"></span>
         </div>
         <div class="mt-2" id="me_add_box" hidden></div>
+        <div class="fields mt-2" id="me_key_dispatch" hidden>
+          <span id="me_key_dispatch_text" class="text-sm text-muted"></span>
+          <button type="button" class="text-link" id="me_key_rotation">启用自动轮换</button>
+        </div>
       </div>
       <label id="ed_route_label" hidden>路由策略</label>
       <div id="ed_route_strategies" hidden>
         <div class="route-strategies" role="group" aria-labelledby="ed_route_label">
-          ${MODEL_ROUTE_PURPOSES.map(({ value, label }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span id="ed_purpose_${value}"></span></button>`).join('')}
+          ${MODEL_ROUTE_PURPOSES.map(({ value, label, detail }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span>${detail}</span></button>`).join('')}
         </div>
         <div id="ed_route_legacy" class="text-xs text-muted mt-2" hidden><span id="ed_route_legacy_text"></span><p>选择上面的用途可迁移配置。</p></div>
         <div class="fields mt-2"><span class="text-xs text-muted" id="ed_route_global"></span><button id="ed_route_reset" class="text-link" type="button">恢复跟随全局</button></div>
       </div>
       <div class="col-full" id="ed_route_options" hidden></div>
       <label id="ed_concurrent_label" hidden>关闭思考</label><div id="ed_concurrent_slot" hidden></div>
-      <details class="adv-details"${draft.active_key || draft.no_reasoning || draft.force_non_stream ? ' open' : ''}>
+      <details class="adv-details" id="me_route_advanced"${draft.active_key || draft.no_reasoning || draft.force_non_stream ? ' open' : ''}>
         <summary>高级</summary>
         <div class="form-2col adv-body">
           <label id="ed_m_noreas_label">剥离思考${fieldHint('移除请求里的思考参数', '剥离思考')}</label>
@@ -1589,17 +1664,35 @@
       syncRouteConcurrency();
       syncRouteSave();
     });
-    clk($('me_add_src'), () => openEdAddSourcePanel());
+    clk($('me_key_rotation'), () => {
+      if (!edOrdinarySource() || edDlg.draft.candidates.length < 2) return;
+      const keys = ['routing_strategy', 'routing_options', 'active_key'];
+      if (edDlg.undoKeyRotation) {
+        for (const key of keys) delete draft[key];
+        Object.assign(draft, edDlg.undoKeyRotation);
+        delete edDlg.undoKeyRotation;
+      } else {
+        edDlg.undoKeyRotation = Object.fromEntries(keys.filter((key) => Object.hasOwn(draft, key)).map((key) => [key, draft[key]]));
+        enableOrdinaryRotation(draft);
+      }
+      drawEdHeader();
+    });
+    clk($('me_add_key'), openEdAddKeyPanel);
+    clk($('me_add_src'), openEdAddSourcePanel);
     clk($('me_test_all'), () => testAllEdCandidates());
   }
 
   function openModelEditDialog(mName, creating = false) {
     const m = creating ? { enabled: true, origin: isHubMode() ? 'vault' : 'local', candidates: [] } : state.config?.agent_models?.[mName];
     if (!m) return;
+    resetPickerState(edAdd);
+    edAdd.keyLabels.clear();
     // 草稿是深拷贝：取消 / 放弃不碰 state.config，保存时才整体落回去。
     const clone = JSON.parse(JSON.stringify(m));
     clone.candidates = Array.isArray(clone.candidates) ? clone.candidates : [];
+    const sourceGroups = modelSourceGroups(clone.candidates, mName);
     edDlg = { orig: mName, draft: clone, snapshot: '', startedWithOptions: Boolean(clone.routing_options), creating,
+      singleSource: sourceGroups.length === 1 ? sourceGroups[0] : null,
       mergeSourceStamp: creating ? null : mergeSourceStamp(m) };
     $('modelEditDialog').inert = false;
     resetTestOut('me_test_out');
@@ -1609,24 +1702,162 @@
     openDialog('modelEditDialog', { focus: 'ed_m_name' });
   }
 
+  // 普通模型加 Key：复用已绑定的供应商和上游模型，不拉取模型、不转换成路由。
+  function edOrdinarySource() {
+    if (edDlg.creating) return null;
+    const sources = modelSourceGroups(edDlg.draft.candidates, edDlg.orig);
+    return sources.length <= 1 ? sources[0] || edDlg.singleSource || null : null;
+  }
+
+  function newEdKeyCandidates(source, labels) {
+    if (!source) return [];
+    const model = edUpstreamOf(source);
+    const used = new Set(edDlg.draft.candidates.filter((candidate) =>
+      candidate.provider === source.provider && edUpstreamOf(candidate) === model).map((candidate) => candidate.key_label));
+    return sourceKeyOptions(source.provider).filter(({ value }) => labels.has(value) && !used.has(value))
+      .map(({ value }) => ({ provider: source.provider, target_model: model, key_label: value,
+        enabled: true, weight: 1, max_concurrency: 0 }));
+  }
+
+  function openEdAddKeyPanel() {
+    const source = edOrdinarySource();
+    if (!source) return;
+    closeEdAddSourcePanel();
+    const box = $('me_add_box');
+    toggle(box, true);
+    box.innerHTML = `
+      <div class="gcard gcard--padded">
+        <div class="mt-2" id="me_key_choices" role="group" aria-label="可添加的 Key"></div>
+        <div class="fields mt-3">
+          <button class="btn btn--ghost" id="me_key_cancel" type="button">取消</button>
+          <button class="btn btn--primary" id="me_key_confirm" type="button" disabled>添加</button>
+        </div>
+      </div>`;
+    const pending = { picked: new Set() };
+    edDlg.keyDraft = pending;
+    const confirm = $('me_key_confirm');
+    const sync = () => {
+      confirm.disabled = pending.picked.size === 0;
+      confirm.textContent = pending.picked.size ? `添加 ${pending.picked.size} 把 Key` : '添加';
+      syncRouteSave();
+    };
+    const draw = () => {
+      const all = new Set(sourceKeyOptions(source.provider).map(({ value }) => value));
+      const picks = newEdKeyCandidates(source, all);
+      const choices = $('me_key_choices');
+      choices.replaceChildren();
+      if (!picks.length) choices.textContent = '没有可添加的 Key；请在供应商页添加或启用 Key。';
+      for (const { key_label: key } of picks) {
+        const label = ce('label');
+        label.className = 'fields';
+        const control = ce('input');
+        control.type = 'checkbox';
+        control.addEventListener('change', () => {
+          if (control.checked) pending.picked.add(key);
+          else pending.picked.delete(key);
+          sync();
+        });
+        label.append(control, document.createTextNode(key));
+        choices.append(label);
+      }
+      sync();
+    };
+    clk($('me_key_cancel'), () => { closeEdAddSourcePanel(); $('me_add_key').focus(); });
+    clk(confirm, () => {
+      const current = edOrdinarySource();
+      if (!current || current.provider !== source.provider || edUpstreamOf(current) !== edUpstreamOf(source)) {
+        closeEdAddSourcePanel();
+        return toast('模型来源已变化，请重新打开 Key 选择', 'warn');
+      }
+      const fresh = newEdKeyCandidates(source, pending.picked);
+      if (!fresh.length || fresh.length !== pending.picked.size) {
+        pending.picked.clear();
+        draw();
+        return toast('可用 Key 已变化，请重新选择', 'warn');
+      }
+      edDlg.draft.candidates.push(...fresh);
+      closeEdAddSourcePanel();
+      drawEdHeader();
+      drawEdCands();
+      $('me_add_key').focus();
+    });
+    draw();
+    ($('me_key_choices').querySelector('input') || $('me_key_cancel')).focus();
+  }
+
   // ----「添加来源」内嵌面板（复用添加模型的来源与模型控件）----
 
+  // Key 是否已添加取决于选中的模型，不按供应商全局禁用。
+  function routeKeyPlan(provId, models, labels, candidates, routeName) {
+    const provider = state.config?.providers?.[provId];
+    if (!provider || provider.enabled === false) return { options: [], fresh: [] };
+    const targets = [...new Set([...models].map((m) => String(m).trim()).filter(Boolean))];
+    const used = new Set(candidates.map((c) => candKeyOf(c, routeName)));
+    const fresh = [];
+    const options = sourceKeyOptions(provId).map((option) => {
+      let existing = 0;
+      for (const model of targets) {
+        const candidate = {
+          provider: provId, target_model: model, key_label: option.value,
+          enabled: true, weight: 1, max_concurrency: 0,
+        };
+        if (used.has(candKeyOf(candidate, routeName))) existing++;
+        else if (labels.has(option.value)) fresh.push(candidate);
+      }
+      return {
+        ...option,
+        disabled: existing === targets.length,
+        meta: existing ? (existing === targets.length ? '已添加' : existing + ' 个模型已添加') : '',
+      };
+    });
+    return { options, fresh };
+  }
+
+  function edRouteKeyPlan() {
+    return routeKeyPlan(edAdd.provId, edAdd.pickedModels, edAdd.keyLabels, edDlg.draft.candidates, edDlg.orig);
+  }
+
   function drawEdAddKeys() {
-    mountSourceKeyPicker($('me_ac_key_slot'), edAdd, syncEdAddButton);
+    const slot = $('me_ac_key_slot');
+    if (!slot) return;
+    const { options } = edRouteKeyPlan();
+    const allowed = new Set(options.filter((option) => !option.disabled).map((option) => option.value));
+    edAdd.keyLabels = new Set([...edAdd.keyLabels].filter((key) => allowed.has(key)));
+    if (!edAdd.provId || !edAdd.pickedModels.size || !options.length) {
+      const hint = ce('span');
+      hint.className = 'text-muted clip-text';
+      hint.textContent = !edAdd.provId ? '请先选择供应商' : !edAdd.pickedModels.size ? '请先勾选上游模型' : '没有启用的 Key';
+      hint.title = hint.textContent;
+      slot.replaceChildren(hint);
+      slot._pillSelect = null;
+    } else if (slot._pillSelect) {
+      slot._pillSelect.setOptions(options, [...edAdd.keyLabels]);
+    } else {
+      slot._pillSelect = makePillSelect({
+        options, value: [...edAdd.keyLabels], multiple: true, ariaLabel: '选择 Key（可多选）',
+        placeholder: '选择 Key（可多选）', searchable: true, searchPlaceholder: '搜索 Key', emptySearch: '没有匹配的 Key',
+        onChange(values) {
+          edAdd.keyLabels = new Set(values);
+          syncEdAddButton();
+        },
+      });
+      slot.replaceChildren(slot._pillSelect.el);
+    }
     syncEdAddButton();
   }
 
   function syncEdAddButton() {
     const button = $('me_ac_ok');
     if (!button) return;
-    const count = edAdd.pickedModels.size;
-    button.disabled = !edAdd.keyLabel || !count;
-    button.textContent = count ? `添加 ${count} 个来源` : '添加来源';
+    const count = edRouteKeyPlan().fresh.length;
+    button.disabled = count === 0;
+    button.textContent = count ? '添加 ' + count + ' 个来源' : '添加来源';
+    syncRouteSave();
   }
 
   function drawEdAddModels() {
     drawPickerModels('me_ac', edAdd, edPickerHooks());
-    syncEdAddButton();
+    drawEdAddKeys();
   }
 
   function onEdAddProvChange(nextId) {
@@ -1636,7 +1867,7 @@
       draw: drawEdAddModels,
       afterChange: () => {
         $('me_ac_manual_text').value = '';
-        drawEdAddKeys();
+        edAdd.keyLabels.clear();
       },
     });
   }
@@ -1650,8 +1881,8 @@
           <div class="dlg-secline">来源</div>
           <label>供应商</label>
           <div id="me_ac_prov_slot"></div>
-          <label>Key</label><div id="me_ac_key_slot"></div>
           ${pickerTpl('me_ac')}
+          <label>Key</label><div id="me_ac_key_slot"></div>
         </div>
         <div class="fields mt-3">
           <button class="btn btn--ghost" id="me_ac_cancel" type="button">取消</button>
@@ -1663,50 +1894,100 @@
     wirePicker('me_ac', edAdd, edPickerHooks());
     clk($('me_ac_cancel'), closeEdAddSourcePanel);
     clk($('me_ac_ok'), confirmEdAddSource);
-    drawEdAddKeys();
     drawEdAddModels();
   }
 
   function openEdAddSourcePanel() {
-    resetPickerState(edAdd);
+    closeEdAddSourcePanel();
     const boxEl = $('me_add_box');
     if (boxEl) {
       boxEl.hidden = false;
       boxEl.classList.remove('hidden');
     }
     buildEdAddSourcePanel();
+    $('me_ac_prov_slot')?.querySelector('button')?.focus();
   }
 
   function closeEdAddSourcePanel() {
+    closeAllPillSelects();
     resetPickerState(edAdd);
+    edAdd.keyLabels.clear();
+    delete edDlg.keyDraft;
     const boxEl = $('me_add_box');
     if (boxEl) {
       boxEl.hidden = true;
       boxEl.classList.add('hidden');
       boxEl.innerHTML = '';
+      syncRouteSave();
     }
   }
 
   function confirmEdAddSource() {
     if (!edAdd.provId) return toast('请选择供应商', 'warn');
     if (!state.config?.providers?.[edAdd.provId]) return toast('供应商不存在，请先在供应商页创建', 'warn');
-    if (!edAdd.keyLabel) return toast('请选择一把 Key', 'warn');
-    const models = [...edAdd.pickedModels];
-    if (models.length === 0) return toast('请勾选或手动填写上游模型', 'warn');
-    const fresh = models.map((model) => ({
-      provider: edAdd.provId,
-      target_model: model,
-      key_label: edAdd.keyLabel,
-      enabled: true,
-      weight: 1,
-      max_concurrency: 0,
-    })).filter((source) => !edDlg.draft.candidates.some((existing) =>
-      candKeyOf(existing, edDlg.orig) === candKeyOf(source, edDlg.orig)));
-    if (fresh.length === 0) return toast('这些来源已经存在', 'warn');
+    const { fresh } = edRouteKeyPlan();
+    if (!fresh.length) {
+      drawEdAddKeys();
+      return toast('没有可添加的来源，请重新选择 Key', 'warn');
+    }
     edDlg.draft.candidates.push(...fresh);
     closeEdAddSourcePanel();
     drawEdHeader();
     drawEdCands();
+  }
+
+  function replacementRouteKeyOptions(candidate) {
+    const { options } = routeKeyPlan(candidate.provider, [edUpstreamOf(candidate)], new Set(),
+      edDlg.draft.candidates.filter((other) => other !== candidate), edDlg.orig);
+    const current = candidate.key_label;
+    return sourceKeyOptions(candidate.provider, current).map((option) => {
+      if (option.value === current) return { ...option, disabled: true, meta: '当前 Key' };
+      return options.find((existing) => existing.value === option.value) || { ...option, disabled: true };
+    });
+  }
+
+  function openEdReplaceKey(candidate) {
+    if (edAdd.pickedModels.size || edAdd.keyLabels.size || $('me_ac_manual_text')?.value.trim()) {
+      return toast('请先完成或取消正在添加的来源', 'warn');
+    }
+    closeEdAddSourcePanel();
+    const box = $('me_add_box');
+    toggle(box, true);
+    box.innerHTML = '<div class="gcard gcard--padded"><div class="clip-text" id="me_replace_title"></div>'
+      + '<div class="fields mt-2" id="me_replace_slot"></div>'
+      + '<div class="fields mt-3"><button class="btn btn--ghost" type="button" id="me_replace_cancel">取消</button>'
+      + '<button class="btn btn--primary" type="button" id="me_replace_ok" disabled>更换 Key</button></div></div>';
+    const title = $('me_replace_title');
+    title.title = title.textContent = '更换 Key：' + providerNameOf(candidate.provider) + ' / ' + edUpstreamOf(candidate);
+    const cancel = $('me_replace_cancel');
+    const confirm = $('me_replace_ok');
+    const options = replacementRouteKeyOptions(candidate);
+    const picker = makePillSelect({
+      options, value: '', placeholder: '选择新的 Key', ariaLabel: '选择新的 Key',
+      searchable: true, searchPlaceholder: '搜索 Key', emptySearch: '没有匹配的 Key',
+      disabled: !options.length,
+      onChange: (value) => { confirm.disabled = !value; },
+    });
+    $('me_replace_slot').appendChild(picker.el);
+    function closeAndFocus() {
+      closeEdAddSourcePanel();
+      const i = edDlg.draft.candidates.indexOf(candidate);
+      if (i >= 0) $('me_cand_actions_' + i)?.querySelector('.menu-btn')?.focus();
+    }
+    clk(cancel, closeAndFocus);
+    clk(confirm, () => {
+      const value = picker.getValue();
+      if (!edDlg.draft.candidates.includes(candidate) ||
+          !replacementRouteKeyOptions(candidate).some((option) => option.value === value && !option.disabled)) {
+        return toast('可用 Key 已变化，请重新选择', 'warn');
+      }
+      candidate.key_label = value;
+      candidateTests.delete(candidate);
+      drawEdHeader();
+      drawEdCands();
+      closeAndFocus();
+    });
+    (picker.btn.disabled ? cancel : picker.btn).focus();
   }
 
   // ---- 编辑弹框的保存 / 删除 ----
@@ -1804,15 +2085,15 @@
   async function saveEditModel() {
     const draft = edDlg.draft;
     const orig = edDlg.orig;
-    if (!draft || edDlg.testing || edDlg.saving) return;
+    if (!draft || edDlg.testing || edDlg.saving || edDlg.keyDraft?.picked.size || edAdd.keyLabels.size) return;
     const typedName = String($('ed_m_name')?.value ?? '').trim();
     const fallbackName = String(draft.candidates[0]?.target_model || '').trim();
     const finalName = typedName || fallbackName;
     if (!finalName) return toast('请填写对外模型名，或先添加一个来源', 'warn');
-    if (draft.candidates.length === 0) return toast('请至少添加一个来源', 'warn');
+    if (draft.candidates.length === 0) return toast(edOrdinarySource() ? '请至少绑定一把 Key' : '请至少添加一个来源', 'warn');
     if (draft.candidates.some((source) => !source.key_label)) return toast('请为每个来源选择一把 Key', 'warn');
     const timeout = $('ed_route_timeout');
-    if (timeout && !timeout.checkValidity()) {
+    if (!edOrdinarySource() && timeout && !timeout.checkValidity()) {
       timeout.reportValidity();
       return;
     }
@@ -1977,8 +2258,8 @@
         }
         const caption = ce('p');
         caption.className = 'text-xs text-muted';
-        const count = providerCount(route.candidates);
-        caption.textContent = `${count > 1 ? '路由' : '普通模型'} · ${count} 家供应商 · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
+        const count = modelSourceGroups(route.candidates, name).length;
+        caption.textContent = `${count > 1 ? '路由' : '普通模型'} · ${modelSourceSummary(route.candidates, name)} · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
         preview.replaceChildren(caption, sources);
         syncHubRouteSave();
         if (routeNameTaken(name)) { $('hubRouteName').focus(); $('hubRouteName').select(); }
