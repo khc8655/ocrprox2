@@ -9,19 +9,18 @@
  --r-ctl:6px;--r-box:8px;--ctl-h:32px;--ctl-h-sm:28px;
  --page-max:1120px;--gap-2:8px;--gap-3:12px;--gap-4:16px;--gap-6:24px;
  --fs-metric:20px;--fs-body:13px;--fs-note:11.5px;--lh-metric:1.2;--lh-heading:1.35;--lh-note:1.5;
- --mono:var(--font);
   /* 全站排版基线对齐 Magpie。 */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-model-id: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
   --inventory-sub-offset: 1px;
-  --inventory-id-size: 12px;
+  --inventory-name-size: 14px;
   --inventory-name-tracking: -.005em;
   --lh-ui: 1.4;
  --pop-shadow:0 12px 32px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.08);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 body{font:400 var(--fs-body)/var(--lh-ui) var(--font);color:var(--fg);background:var(--bg);-webkit-font-smoothing:antialiased}
-.mono{font-family:var(--mono);font-size:var(--fs-note)}
+:where(button,input,select,textarea,option,optgroup,code,pre,kbd,samp),input::file-selector-button{font-family:inherit}
+.mono{font-family:var(--font);font-size:var(--fs-note)}
 .muted{color:var(--muted)} .fg2{color:var(--fg-2)}
 /* top bar */
 .top{height:52px;background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
@@ -51,7 +50,7 @@ body{font:400 var(--fs-body)/var(--lh-ui) var(--font);color:var(--fg);background
 .btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8}
 /* inputs */
 .in,.sel{height:var(--ctl-h);border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--surface);padding:0 10px;font:var(--fs-body) var(--font);color:var(--fg);width:100%}
-.in.mono{font-family:var(--mono);font-size:var(--fs-note)}
+.in.mono{font-family:var(--font);font-size:var(--fs-note)}
 .sel{appearance:none;padding-right:28px;background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238a8a93' fill='none' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;display:flex;align-items:center}
 .ph-t{color:var(--faint)}
 .search{position:relative;width:280px}.search .in{padding-left:30px}
@@ -66,7 +65,7 @@ body{font:400 var(--fs-body)/var(--lh-ui) var(--font);color:var(--fg);background
 .row{display:grid;grid-template-columns:minmax(0,1fr) 104px 96px 20px;align-items:center;gap:16px;padding:12px 20px;min-height:56px;border-top:1px solid var(--line-2)}
 .row:first-child{border-top:0}
 .row .nm{font-weight:500;font-size:var(--fs-body);display:flex;align-items:center;gap:8px}
-.row .sub{font-family:var(--mono);font-size:var(--fs-note);color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .sub{font-family:var(--font);font-size:var(--fs-note);color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .cnt{font-size:var(--fs-note);color:var(--fg-2);text-align:right;font-variant-numeric:tabular-nums}
 .row .chev{width:12px;height:12px;stroke:var(--faint);fill:none;stroke-width:2}
 .row.open{background:var(--surface-2)}
@@ -99,7 +98,7 @@ details.adv summary{font-size:13px;color:var(--fg-2);list-style:none;display:fle
 .tbl .r{text-align:right}.tbl .num{font-variant-numeric:tabular-nums}
 .tbl td .in,.tbl td .sel{height:28px;font-size:12px}
 .tag{font-size:var(--fs-note);color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:6px}
-.secret{font-family:var(--mono);font-size:12px;letter-spacing:.02em}
+.secret{font-family:var(--font);font-size:12px;letter-spacing:.02em}
 .more{color:var(--muted);font-weight:600;letter-spacing:1px}
 .bar{height:6px;background:var(--line-2);border-radius:3px;overflow:hidden;width:120px;display:inline-block;vertical-align:middle}
 .bar i{display:block;height:100%;background:var(--fg)}
@@ -123,7 +122,7 @@ details.adv summary{font-size:13px;color:var(--fg-2);list-style:none;display:fle
 .savebar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fg);color:#fff;border-radius:10px;padding:8px 8px 8px 16px;display:flex;gap:12px;align-items:center;font-size:13px;box-shadow:var(--pop-shadow)}
 .savebar .btn{height:28px;border-color:#3f3f46;background:transparent;color:#e4e4e7}
 .savebar .btn.pri{background:#fff;color:var(--fg);border-color:#fff}
-.code{font-family:var(--mono);font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px;color:var(--fg);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.code{font-family:var(--font);font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px;color:var(--fg);display:flex;justify-content:space-between;align-items:center;gap:12px}
 .note{font-size:var(--fs-note);color:var(--muted)}
 .seg2{display:inline-flex;background:#ececee;padding:2px;border-radius:6px}
 .seg2 span{font-size:12px;padding:3px 10px;border-radius:5px;color:var(--fg-2)}
@@ -334,6 +333,5 @@ details.fold .fb>label{font-size:12px;color:var(--fg-2);text-align:right;white-s
 .list{border-radius:12px}
 
 /* 01 / 04：列表在全站字样上的差异。 */
-.pv2 .nm,.model-list-example .row.click .nm{letter-spacing:var(--inventory-name-tracking)}
+.pv2 .nm,.model-list-example .row.click .nm{font:500 var(--inventory-name-size)/var(--lh-ui) var(--font);letter-spacing:var(--inventory-name-tracking)}
 .pv2 .sub,.model-list-example .row.click .sub{font:400 var(--fs-note)/var(--lh-ui) var(--font);margin-top:var(--inventory-sub-offset)}
-.model-list-example .row.click .nm{font:400 var(--inventory-id-size)/normal var(--font-model-id)}

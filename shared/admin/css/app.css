@@ -97,11 +97,13 @@
   --fs-metric: 20px;
   --fs-body: 13px;
   --fs-note: 11.5px;
-  /* 全站排版基线对齐 Magpie；仅模型标识使用系统等宽字。 */
+  /* 全站排版基线对齐 Magpie；列表显示名使用同一套系统字体。 */
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-model-id: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
   --inventory-sub-offset: 1px;
-  --inventory-id-size: 12px;
+  --inventory-name-size: 14px;
+  --inventory-status-w: 124px;
+  --inventory-count-w: 96px;
+  --inventory-narrow-share: 35%;
   --inventory-name-tracking: -.005em;
   --lh-ui: 1.4;
   --lh-metric: 1.2;
@@ -225,9 +227,13 @@ html, body {
   overflow-x: hidden;
 }
 
-/* 原生控件及正文中的技术字段也继承界面字体，不走浏览器默认字。 */
+/* 原生控件及正文中的技术字段继承同一字体，不走浏览器默认字。 */
 :where(button, input, select, textarea, code, pre, kbd, samp) {
   font: inherit;
+}
+
+:where(option, optgroup), input::file-selector-button {
+  font-family: inherit;
 }
 
 [hidden], .hidden {
@@ -2646,8 +2652,7 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   min-width: 0;
 }
 
-/* Provider, model and access lists share one compact name/summary rhythm.
-   Explicit tracks also override the generic mobile row's optional third line. */
+/* Keep the explicit name/summary rows; only the two inventory lists get aligned side tracks. */
 .provider-list .provider-row, #modelsList .model-list-row, .access-model-entry {
   row-gap: 0;
   padding: var(--gap-2) var(--gap-4);
@@ -2658,27 +2663,28 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   column-gap: var(--gap-2);
   align-items: center;
 }
-.provider-list .provider-row { grid-template-columns: auto minmax(0, 1fr) fit-content(35%) auto; }
+/* Columns resolve from the list width, never from individual labels. */
+.provider-list .provider-row { grid-template-columns: auto minmax(0, 1fr) var(--inventory-status-w) var(--inventory-count-w) auto; }
 .provider-list .provider-row > :is(.av, .avatar-initial) { grid-area: 1 / 1 / 3 / 2; }
 .provider-list .provider-row > .who, #modelsList .model-list-row > .who { display: contents; }
 .provider-list .provider-row > .who > .name { grid-area: 1 / 2; }
 .provider-list .provider-row > .who > .sub { grid-area: 2 / 2; }
-.provider-list .provider-row > .row-status { grid-area: 1 / 3; }
-.provider-list .provider-row > .row-count { grid-area: 2 / 3; }
-.provider-list .provider-row > .row-chev { grid-area: 1 / 4 / 3 / 5; }
-#modelsList .model-list-row { grid-template-columns: minmax(0, 1fr) fit-content(35%) auto; }
+.provider-list .provider-row > .row-status { grid-area: 1 / 3 / 3 / 4; }
+.provider-list .provider-row > .row-count { grid-area: 1 / 4 / 3 / 5; }
+.provider-list .provider-row > .row-chev { grid-area: 1 / 5 / 3 / 6; justify-self: end; display: block; }
+#modelsList .model-list-row { grid-template-columns: minmax(0, 1fr) var(--inventory-status-w) var(--inventory-count-w) auto; }
 #modelsList .model-list-row > .who > .name { grid-area: 1 / 1; }
 #modelsList .model-list-row > .who > .sub { grid-area: 2 / 1; }
-#modelsList .model-list-row > .row-status { grid-area: 1 / 2; }
-#modelsList .model-list-row > .row-count { grid-area: 2 / 2; }
-#modelsList .model-list-row > .model-row-switch { grid-area: 1 / 3 / 3 / 4; }
-#modelsList .model-row-open { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; font: 400 var(--inventory-id-size)/normal var(--font-model-id); letter-spacing: inherit; color: var(--fg); vertical-align: top; }
-.provider-list .provider-row > .row-chev { display: block; justify-self: end; }
-.provider-list .provider-row > :is(.row-status, .row-count), #modelsList .model-list-row > :is(.row-status, .row-count) { min-width: 0; max-width: 100%; justify-self: end; }
+#modelsList .model-list-row > .row-status { grid-area: 1 / 2 / 3 / 3; }
+#modelsList .model-list-row > .row-count { grid-area: 1 / 3 / 3 / 4; }
+#modelsList .model-list-row > .model-row-switch { grid-area: 1 / 4 / 3 / 5; justify-self: end; }
+#modelsList .model-row-open { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; font: inherit; letter-spacing: inherit; color: var(--fg); vertical-align: top; }
+.provider-list .provider-row > :is(.row-status, .row-count), #modelsList .model-list-row > :is(.row-status, .row-count) { min-width: 0; justify-self: stretch; }
+.provider-list .provider-row > .row-count, #modelsList .model-list-row > .row-count { display: block; overflow: hidden; text-overflow: ellipsis; text-align: end; }
 .provider-list .row-status > :last-child, #modelsList .model-list-row .row-status > :last-child { overflow: hidden; text-overflow: ellipsis; }
 .provider-list .row-status .dot, #modelsList .model-list-row .row-status .dot { flex: none; }
 .provider-list .sub, #modelsList .model-list-row .sub, .access-model-summary { margin: 0; }
-.provider-list .provider-row > .who > .name, #modelsList .model-list-row > .who > .name { letter-spacing: var(--inventory-name-tracking); }
+.provider-list .provider-row > .who > .name, #modelsList .model-list-row > .who > .name { font-size: var(--inventory-name-size); letter-spacing: var(--inventory-name-tracking); }
 .provider-list .provider-row .sub, #modelsList .model-list-row .sub { margin-block-start: var(--inventory-sub-offset); }
 .provider-disabled { margin-block-start: var(--gap-4); }
 .provider-disabled > summary {
@@ -2692,6 +2698,19 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 @media (max-width: 768px) {
   #viewProviders .view-actions { width: 100%; }
   #viewProviders .view-actions > .btn { flex: none; }
+}
+
+@media (max-width: 640px) {
+  /* Stack two distinct fields on narrow screens, without wrapping either. */
+  .provider-list .provider-row { grid-template-columns: auto minmax(0, 1fr) min(var(--inventory-status-w), var(--inventory-narrow-share)) auto; }
+  .provider-list .provider-row > .row-status { grid-area: 1 / 3; }
+  .provider-list .provider-row > .row-count { grid-area: 2 / 3; }
+  .provider-list .provider-row > .row-chev { grid-area: 1 / 4 / 3 / 5; }
+  #modelsList .model-list-row { grid-template-columns: minmax(0, 1fr) min(var(--inventory-status-w), var(--inventory-narrow-share)) auto; }
+  #modelsList .model-list-row > .row-status { grid-area: 1 / 2; }
+  #modelsList .model-list-row > .row-count { grid-area: 2 / 2; }
+  #modelsList .model-list-row > .model-row-switch { grid-area: 1 / 3 / 3 / 4; }
+  .provider-list .provider-row > .row-count, #modelsList .model-list-row > .row-count { text-align: start; padding-inline-start: calc(var(--gap-2) + var(--gap-2)); }
 }
 
 /* Key 健康条（14x6 圆角横条，颜色同状态色） */

@@ -816,6 +816,7 @@
           chevron: false,
           onOpen: () => openModelEditDialog(mName),
         });
+        for (const field of row.querySelectorAll('.row-status, .row-count')) field.title = field.textContent;
         clk(row.querySelector('.model-row-open'), () => openModelEditDialog(mName));
         group.appendChild(row);
       }
