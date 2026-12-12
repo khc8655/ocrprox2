@@ -704,9 +704,6 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					releaseProviderRPM()
 				}
 			}()
-			queuedStart := time.Now()
-			cancelWait := s.lanes.StartWaiting(cand.laneTag())
-			defer cancelWait()
 			tryStart := time.Now()
 
 			refresher := s.getOAuthRefresher()
@@ -771,8 +768,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			}
 			applyUpstreamHeaders(upReq, r, spec.Endpoint, cand.Provider, rawKey, extraHeaders)
 
-			queuedMillis := (time.Since(queuedStart) + openingQueued + rpmQueued).Milliseconds()
-			cancelWait()
+			queuedMillis := (openingQueued + rpmQueued).Milliseconds()
 
 			sendStart := time.Now()
 			onWire = true

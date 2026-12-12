@@ -959,10 +959,7 @@ func (s *Scheduler) Dispatch(
 				}
 			}()
 
-			// 3. Concurrency tracking: start waiting (guaranteed cleanup via defer)
-			queuedStart := time.Now()
-			cancelWait := s.lanes.StartWaiting(cand.laneTag())
-			defer cancelWait()
+			// Admission already accounted for queue time. Preparing the request is not a second wait.
 
 			tryStart := time.Now()
 
@@ -1045,8 +1042,7 @@ func (s *Scheduler) Dispatch(
 			applyUpstreamHeaders(upReq, r, endpoint, cand.Provider, rawKey, extraHeaders)
 
 			// Concurrency tracking: acquire busy slot with MaxConc (guaranteed release via defer)
-			queuedMillis := (time.Since(queuedStart) + openingQueued).Milliseconds()
-			cancelWait()
+			queuedMillis := openingQueued.Milliseconds()
 
 			var releaseBusy func()
 			if claimRelease != nil && cand.laneTag() == order.Claim {
