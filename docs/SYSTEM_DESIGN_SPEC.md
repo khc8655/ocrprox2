@@ -117,6 +117,7 @@ flowchart TB
 - **核心保留与升级**：
   1. **Vault K 维护**：保留供应商、API Key（区分 `origin: "vault"` 可下发与 `origin: "local"` 仅中枢自留）、`agent_models` 绑定、预设库 `lib/presets/*` 与 `api/config` 乐观锁（`_version` CAS）读写。
   2. **VM 节点签发与注销管理（新增 `/api/admin/nodes`）**：
+     - **节点存储**：签发和权限记录保存在 `relay_nodes`，访问时间、版本及同步统计按节点单独存入 `relay_seen:<id>`，只合并白名单字段。Lite 在宽限期内续租失败后，普通请求在 30 秒内复用快照，宽限截止后立即停止复用。
      - **签发（Issue）**：管理员在 EdgeOne 控制台点击「添加节点」，指定节点名称和角色（`lite` / `full`）。租约（`lease_ttl`，默认 24 小时）、宽限（`grace_ttl`，默认 1 小时）及**权限范围（`scope`）**仅对 Lite 生效：
        - `scope.models`：允许该节点服务的模型白名单（如 `["*"]` 或 `["claude-sonnet-4-20250514", "deepseek-chat"]`）；
        - `scope.providers`：允许该节点使用的供应商白名单（实现不同 NAT 节点分配不同 Key 池，防单台不可信小鸡拿到全量家底）。

@@ -36,7 +36,7 @@ export async function handleHeartbeatRequest(request, env, kv) {
     );
   }
 
-  const node = await findNodeByToken(match[1], kv);
+  const node = await findNodeByToken(match[1], kv, true);
   // Revoked/disabled nodes (and unknown tokens) get the same 401 as other node endpoints.
   if (!node || node.enabled === false) {
     return new Response(

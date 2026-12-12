@@ -5,6 +5,10 @@ hashToken,
 constantTimeCompare,
 } from './crypto.js';
 export const NODES_KV_KEY = 'relay_nodes';
+export function normalizeLeaseTtl(value) {
+const seconds = typeof value === 'string' ? Number(value) : value;
+return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 2147483647 ? seconds : 86400;
+}
 export function normalizeGraceTtl(value) {
 const seconds = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
 return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : 3600;
@@ -76,7 +80,40 @@ args.push(`--admin-password="${cleanAdmin}"`);
 args.push('-p 8787', '-y');
 return `curl -fsSL ${cleanHub}/install.sh | sudo bash -s -- ${args.join(' ')}`;
 }
+const telemetryFields = ['last_seen', 'last_config_at', 'last_ip', 'last_config_version',
+'last_binary_version', 'sync_count', 'hit_304_count', 'usage', 'provider_use'];
+const seenKey = id => 'relay_seen:' + id;
+async function withTelemetry(node, kv) {
+if (!node) return node;
+const key = seenKey(node.id);
+const raw = kv.get ? await kv.get(key) : await kv.getItem(key);
+if (!raw) return node;
+let data;
+try { data = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return node; }
+for (const field of telemetryFields) {
+if (Object.hasOwn(data || {}, field)) node[field] = data[field];
+}
+return node;
+}
+async function saveTelemetry(node, kv) {
+const raw = JSON.stringify(Object.fromEntries(telemetryFields.map(k => [k, node[k]])));
+const key = seenKey(node.id);
+if (kv.put) await kv.put(key, raw);
+else await kv.setItem(key, raw);
+}
+let pending = Promise.resolve();
+function serializeMutation(fn) {
+return (...args) => {
+const write = pending.then(() => fn(...args));
+pending = write.then(() => {}, () => {});
+return write;
+};
+}
 export async function loadNodes(kv) {
+const nodes = await registry(kv);
+return Promise.all(nodes.map(node => withTelemetry(node, kv)));
+}
+async function registry(kv) {
 let raw = null;
 if (kv) {
 if (typeof kv.get === 'function') {
@@ -108,8 +145,8 @@ export async function listNodes(kv) {
 const nodes = await loadNodes(kv);
 return nodes.map(sanitizeNode);
 }
-export async function issueNode(params, kv, hubUrl = 'https://hub.example.com', clientKey = '') {
-const nodes = await loadNodes(kv);
+export const issueNode = serializeMutation(async function(params, kv, hubUrl = 'https://hub.example.com', clientKey = '') {
+const nodes = await registry(kv);
 const rawToken = generateNodeToken();
 const tokenSha = hashToken(rawToken);
 const tokenPrefix = rawToken.slice(0, 17) + '...';
@@ -123,7 +160,7 @@ enabled: true,
 token_prefix: tokenPrefix,
 token_sha256: tokenSha,
 node_token_plaintext: rawToken,
-lease_ttl: Number(params.lease_ttl) || 86400,
+lease_ttl: normalizeLeaseTtl(params.lease_ttl),
 grace_ttl: normalizeGraceTtl(params.grace_ttl),
 ...(params.role !== 'full' ? { scope: normalizeLiteScope(params.scope) } : {}),
 created_at: nowIso,
@@ -152,9 +189,9 @@ admin_password: adminPassword || undefined,
 bootstrap_env: bootstrapEnv,
 install_command: installCommand,
 };
-}
-export async function patchNode(nodeId, patch, kv) {
-const nodes = await loadNodes(kv);
+});
+export const patchNode = serializeMutation(async function(nodeId, patch, kv) {
+const nodes = await registry(kv);
 const idx = nodes.findIndex((n) => n.id === nodeId);
 if (idx === -1) return null;
 const node = nodes[idx];
@@ -173,7 +210,7 @@ node.role = patch.role;
 if (patch.enabled !== undefined) {
 node.enabled = Boolean(patch.enabled);
 }
-if (patch.lease_ttl !== undefined) node.lease_ttl = Number(patch.lease_ttl);
+if (patch.lease_ttl !== undefined) node.lease_ttl = normalizeLeaseTtl(patch.lease_ttl);
 if (patch.grace_ttl !== undefined) node.grace_ttl = normalizeGraceTtl(patch.grace_ttl);
 if (node.role === 'full') delete node.scope;
 else node.scope = normalizeLiteScope(patch.scope, node.scope);
@@ -181,16 +218,16 @@ node.last_seen = prevLastSeen;
 node.last_config_version = prevConfigVer;
 nodes[idx] = node;
 await saveNodes(nodes, kv);
-return sanitizeNode(node);
-}
+return sanitizeNode(await withTelemetry(node, kv));
+});
 export async function rotateNodeToken(nodeId, kv, hubUrl = 'https://hub.example.com', clientKey = '') {
 const res = await reissueNodeToken(nodeId, kv, hubUrl, clientKey);
 if (!res) return null;
 const { node_token, client_key, admin_password, bootstrap_env, install_command } = res;
 return { node_token, client_key, admin_password, bootstrap_env, install_command };
 }
-export async function reissueNodeToken(nodeId, kv, hubUrl = 'https://hub.example.com', clientKey = '') {
-const nodes = await loadNodes(kv);
+export const reissueNodeToken = serializeMutation(async function(nodeId, kv, hubUrl = 'https://hub.example.com', clientKey = '') {
+const nodes = await registry(kv);
 const idx = nodes.findIndex((n) => n.id === nodeId);
 if (idx === -1) return null;
 const node = nodes[idx];
@@ -221,21 +258,23 @@ admin_password: adminPassword || undefined,
 bootstrap_env: bootstrapEnv,
 install_command: installCommand,
 };
-}
-export async function deleteNode(nodeId, kv) {
-const nodes = await loadNodes(kv);
+});
+export const deleteNode = serializeMutation(async function(nodeId, kv) {
+const nodes = await registry(kv);
 const filtered = nodes.filter((n) => n.id !== nodeId);
 if (filtered.length === nodes.length) return false;
 await saveNodes(filtered, kv);
+if (kv.delete) await kv.delete(seenKey(nodeId));
+else if (kv.removeItem) await kv.removeItem(seenKey(nodeId));
 return true;
-}
-export async function findNodeByToken(rawToken, kv) {
+});
+export async function findNodeByToken(rawToken, kv, includeTelemetry = false) {
 if (!rawToken) return null;
 const hash = hashToken(rawToken);
-const nodes = await loadNodes(kv);
+const nodes = await registry(kv);
 for (const n of nodes) {
 if (constantTimeCompare(n.token_sha256, hash)) {
-return n;
+return includeTelemetry ? withTelemetry(n, kv) : n;
 }
 }
 return null;
@@ -254,8 +293,8 @@ return t.toISOString().slice(0, 10) === v ? v : '';
 export async function touchNodeLastSeen(nodeId, kv, configVerOrMeta = 0, maybeMeta = {}) {
 const configVer = typeof configVerOrMeta === 'number' ? configVerOrMeta : 0;
 const meta = configVerOrMeta && typeof configVerOrMeta === 'object' ? configVerOrMeta : (maybeMeta || {});
-const nodes = await loadNodes(kv);
-const node = nodes.find((n) => n.id === nodeId);
+const nodes = await registry(kv);
+const node = await withTelemetry(nodes.find((n) => n.id === nodeId), kv);
 if (!node) return;
 const now = Date.now();
 const lastTime = node.last_seen ? new Date(node.last_seen).getTime() : 0;
@@ -340,7 +379,7 @@ if (lastTime > 0 && meta?.is304 && !hasUsage && !hasBinVerChange && now - lastTi
 node.last_seen = nowIso;
 node.last_config_at = nowIso;
 if (configVer) node.last_config_version = configVer;
-await saveNodes(nodes, kv);
+await saveTelemetry(node, kv);
 }
 export async function touchNodeHeartbeat(node, kv, meta = {}) {
 if (!node) return { written: false, debounced: false };
@@ -351,12 +390,12 @@ return { written: false, debounced: true };
 }
 const cleanBinVer = cleanBinaryVersion(meta && meta.binaryVersion);
 const cleanIp = meta && meta.ip ? String(meta.ip) : '';
-const nodes = await loadNodes(kv);
-const target = nodes.find((n) => n.id === node.id);
+const nodes = await registry(kv);
+const target = await withTelemetry(nodes.find((n) => n.id === node.id), kv);
 if (!target) return { written: false, debounced: false };
 target.last_seen = new Date(now).toISOString();
 if (cleanIp) target.last_ip = cleanIp;
 if (cleanBinVer) target.last_binary_version = cleanBinVer;
-await saveNodes(nodes, kv);
+await saveTelemetry(target, kv);
 return { written: true, debounced: false };
 }

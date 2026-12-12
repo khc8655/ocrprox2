@@ -125,7 +125,7 @@
       "request": {
         "name": "string",
         "role": "string (lite | full)",
-        "lease_ttl": "integer",
+        "lease_ttl": "integer seconds from 1 to 2147483647 (Lite only, invalid or omitted defaults to 86400)",
         "grace_ttl": "optional non-negative integer seconds (0 disables grace; omitted defaults to 3600)",
         "scope": {
           "models": "array of strings (Lite only)",

@@ -38,6 +38,7 @@ const (
 
 	DefaultLeaseDuration = 24 * time.Hour
 	DefaultGraceDuration = 1 * time.Hour
+	graceRetryDelay      = 30 * time.Second
 	MinRefreshDebounce   = 5 * time.Minute
 	MaxHubPayloadBytes   = 10 << 20 // 10 MiB
 )
@@ -232,6 +233,13 @@ func (s *HubSource) TriggerAllKeysFailed(ctx context.Context) {
 func (s *HubSource) syncWithHub(_ context.Context, currentSnap *types.RuntimeSnapshot, forceRefresh bool) (retSnap *types.RuntimeSnapshot, retErr error) {
 	s.mu.Lock()
 
+	// Only debounce after a failed renewal. Never extend grace or suppress a forced check.
+	if !forceRefresh && s.state.Load() == StateStale && time.Since(s.lastRefresh) < graceRetryDelay {
+		if cached := s.snapshot.Load(); cached != nil && time.Now().Before(cached.GraceUntil) {
+			s.mu.Unlock()
+			return cached, nil
+		}
+	}
 	// Singleflight pattern: join in-flight refresh generation
 	if s.refreshing {
 		waitGen := s.refreshGen

@@ -212,6 +212,16 @@ func TestConcurrencyQueueRejectsLocally(t *testing.T) {
 		}()
 	}
 	waitForWaiters(t, sched.Lanes(), maxLaneQueueDepth)
+	other := sched.Lanes().Acquire("zz_other", 1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if release, ok := sched.Lanes().WaitAcquire(ctx, "zz_other", 1, 0); ok {
+			release()
+		}
+	}()
+	waitForWaiters(t, sched.Lanes(), maxLaneQueueDepth+1)
+	other()
 	assertRejected(runAdmissionRequest(context.Background(), sched, false, 0), "queue is full")
 	assertRejected(runAdmissionRequest(context.Background(), sched, true, 0), "queue is full")
 	cancel()

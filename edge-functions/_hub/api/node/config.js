@@ -1,5 +1,5 @@
 import { loadConfig, resolveKvBinding, resolveEnv } from '../../lib/config.js';
-import { findNodeByToken, normalizeGraceTtl, touchNodeLastSeen } from '../../lib/nodes.js';
+import { findNodeByToken, normalizeLeaseTtl, normalizeGraceTtl, touchNodeLastSeen } from '../../lib/nodes.js';
 import { projectConfigForNode } from '../../lib/projection.js';
 import { computeEtag } from '../../lib/crypto.js';
 import { getPresetMap } from '../../lib/presets.js';
@@ -31,7 +31,7 @@ const config = await loadConfig(kv);
 const presetsMap = getPresetMap();
 const payload = projectConfigForNode(node, config, presetsMap);
 const nowSec = Math.floor(Date.now() / 1000);
-const leaseTtl = Number(node.lease_ttl) || 86400;
+const leaseTtl = normalizeLeaseTtl(node.lease_ttl);
 const graceTtl = normalizeGraceTtl(node.grace_ttl);
 const leaseUntil = nowSec + leaseTtl;
 const graceUntil = leaseUntil + graceTtl;

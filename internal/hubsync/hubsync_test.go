@@ -588,3 +588,28 @@ func TestHubSource_NoGraceOnInitialLeaseAndRenewal(t *testing.T) {
 		t.Fatalf("expired zero-grace lease must not serve stale configuration: %v", err)
 	}
 }
+
+func TestGraceBackoff(t *testing.T) {
+	var calls atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(503) }))
+	defer ts.Close()
+	s := NewHubSource(ts.URL, "zz_test", true)
+	snap := &types.RuntimeSnapshot{Config: &types.ProxyConfig{}, LeaseUntil: time.Now().Add(-time.Second), GraceUntil: time.Now().Add(time.Minute)}
+	s.snapshot.Store(snap)
+	for range 12 {
+		if got, err := s.Current(context.Background(), false); err != nil || got != snap {
+			t.Fatalf("missing grace snapshot: %v", err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("renewals %d", calls.Load())
+	}
+	s.Current(context.Background(), true)
+	if calls.Load() != 2 {
+		t.Fatal("forced refresh suppressed")
+	}
+	s.snapshot.Store(&types.RuntimeSnapshot{Config: &types.ProxyConfig{}})
+	if got, err := s.Current(context.Background(), false); got != nil || err != ErrSourceUnavailable {
+		t.Fatal("expired grace reused")
+	}
+}

@@ -88,6 +88,10 @@ func ClassifyFailure(status int, errBody []byte, kind string) (reason, errType s
 func classifyHTTPStatus(status int, errBody []byte) string {
 	body := strings.ToLower(string(errBody))
 	switch {
+	case status == 529 || ((status == 403 || status == 429 || status >= 500) && containsAny(body, "high demand", "at capacity", "server_is_overloaded", "overloaded_error", "服务器繁忙", "负载过高")):
+		return ReasonRateLimited
+	case status == 403 && containsAny(body, "content safety", "content_filter", "content-filter", "content_policy_violation", "内容安全"):
+		return ReasonUnknown
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return ReasonAuthInvalid
 	case status == http.StatusPaymentRequired:
@@ -105,7 +109,7 @@ func classifyHTTPStatus(status int, errBody []byte) string {
 			"concurrency", "throttl", "capacity", "retry in", "retry after", "限流", "请稍后重试") {
 			return ReasonRateLimited
 		}
-		if containsAny(body, "insufficient_quota", "quota", "balance", "credit", "billing", "余额", "欠费") {
+		if containsAny(body, "astron points exhausted", "insufficient_quota", "quota", "balance", "credit", "billing", "余额", "欠费") {
 			return ReasonQuotaExhausted
 		}
 		return ReasonRateLimited

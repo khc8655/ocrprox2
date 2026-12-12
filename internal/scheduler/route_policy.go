@@ -505,10 +505,10 @@ func (s *Scheduler) rateLimitCooldown(route *types.AgentModelRoute, model string
 		s.mu.Unlock()
 	}
 	if seconds, err := time.ParseDuration(strings.TrimSpace(value) + "s"); err == nil {
-		return max(duration, seconds)
+		return max(duration, min(seconds, 10*time.Minute))
 	}
 	if deadline, err := http.ParseTime(value); err == nil {
-		return max(duration, time.Until(deadline))
+		return max(duration, min(time.Until(deadline), 10*time.Minute))
 	}
 	return duration
 }
@@ -516,8 +516,15 @@ func (s *Scheduler) rateLimitCooldown(route *types.AgentModelRoute, model string
 func (s *Scheduler) applyUpstreamCooldown(route *types.AgentModelRoute, model string, candidate *CandidateKey, keyID string,
 	status int, reason, retryAfter string, rate, server, network, auth time.Duration) int {
 	targetModel := candidate.TargetModel
+	if status == 403 && reason == ReasonUnknown {
+		return 0
+	}
 	switch reason {
 	case ReasonRateLimited:
+		if status != 429 {
+			rate = server
+			status = 429
+		}
 		rate = s.rateLimitCooldown(route, model, candidate, retryAfter, rate)
 	case ReasonQuotaExhausted:
 		if candidate.Provider.QuotaResetAt != "" {

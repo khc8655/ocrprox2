@@ -63,8 +63,10 @@ func inspectStreamEvent(event string, payload []byte, opening *streamOpening) st
 	if event == "" {
 		event = frame.Type
 	}
-	if status, message, found := errInSuccessBody(payload); found {
-		return streamEvent{failure: newStreamFailure(status, message, payload)}
+	if bytes.Contains(payload, []byte(`"error"`)) || bytes.Contains(payload, []byte(`"code"`)) || bytes.Contains(payload, []byte(`"failed"`)) {
+		if status, message, found := errInSuccessBody(payload); found {
+			return streamEvent{failure: newStreamFailure(status, message, payload)}
+		}
 	}
 	if event == "error" || event == "response.failed" {
 		if status, message, found := errInSuccessBody(frame.Response); found {
@@ -248,6 +250,7 @@ func responseHasStreamOutput(raw json.RawMessage) bool {
 // bounded like the usage tracker. A protocol end marker distinguishes a normal
 // close from a 200 stream that simply disappeared.
 type streamCompletion struct {
+	usage       *StreamUsageTracker
 	hourUsage   *StreamUsageTracker // nil unless backup cache evidence is needed without observability
 	tail        []byte
 	discard     bool
@@ -259,7 +262,7 @@ type streamCompletion struct {
 }
 
 func (s *streamCompletion) Write(p []byte) (int, error) {
-	const maxInspectLine = 64 << 10
+	const maxInspectLine = MaxPeekBufferBytes
 	n := len(p)
 	for len(p) > 0 && s.failure == nil {
 		line, rest, newline := bytes.Cut(p, []byte("\n"))
@@ -279,6 +282,12 @@ func (s *streamCompletion) Write(p []byte) (int, error) {
 				line = s.tail
 			}
 			s.inspectLine(line)
+		} else if s.event != "" {
+			// Preserve an explicit terminal/error event even beyond the inspection budget.
+			s.inspectLine([]byte("data: {}"))
+		}
+		if cap(s.tail) > 64<<10 {
+			s.tail = nil
 		}
 		s.tail = s.tail[:0]
 		s.discard = false
@@ -306,6 +315,9 @@ func (s *streamCompletion) inspectLine(line []byte) {
 		}
 	case bytes.HasPrefix(line, []byte("data:")):
 		payload := bytes.TrimSpace(line[len("data:"):])
+		if s.usage != nil {
+			s.usage.observePayload(payload)
+		}
 		if s.hourUsage != nil {
 			s.hourUsage.parseHourUsage(payload)
 		}

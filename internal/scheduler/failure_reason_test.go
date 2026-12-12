@@ -54,7 +54,7 @@ func TestClassifyFailure_Table(t *testing.T) {
 		{"illegal chars sanitized", 500, `{"error":{"type":"Bad Type! <script>"}}`, FailureKindHTTP, ReasonUpstreamError, "badtypescript"},
 		{"long errType truncated at 64", 500, longCode, FailureKindHTTP, ReasonUpstreamError, strings.Repeat("a", 64)},
 		{"numeric code stringified", 400, `{"code":429,"message":"nope"}`, FailureKindHTTP, ReasonUnknown, "429"},
-		{"top-level type fallback", 500, `{"type":"overloaded_error"}`, FailureKindHTTP, ReasonUpstreamError, "overloaded_error"},
+		{"top-level type fallback", 500, `{"type":"overloaded_error"}`, FailureKindHTTP, ReasonRateLimited, "overloaded_error"},
 		{"string error message code", 429, `{"error":"insufficient_quota: check your plan"}`, FailureKindHTTP, ReasonQuotaExhausted, "insufficient_quota"},
 		{"unknown kind falls back to status", 401, `{"error":{"type":"x"}}`, "", ReasonAuthInvalid, "x"},
 	}

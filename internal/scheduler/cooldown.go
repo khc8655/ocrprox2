@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/khc8655/llmproxy2/internal/filelock"
@@ -23,6 +24,7 @@ import (
 
 // CooldownManager tracks temporary, persistent, and permanent cooldowns.
 type CooldownManager struct {
+	saveMu    sync.Mutex
 	mu        sync.RWMutex
 	cooldowns map[string]time.Time // key: "p:{provider}:k:{keyID}" or "p:{provider}:m:{model}" -> expiresAt
 	permanent map[string]bool      // for 410 Gone
@@ -68,6 +70,8 @@ func NewCooldownManager(banFile ...string) *CooldownManager {
 // SetBanFile configures the persistent ban file path and reloads valid bans.
 // If path is empty, persistent disk I/O is disabled.
 func (m *CooldownManager) SetBanFile(path string) error {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.banFile = path
@@ -86,6 +90,8 @@ func (m *CooldownManager) BanFile() string {
 
 // LoadBans reloads unexpired bans from the configured ban file.
 func (m *CooldownManager) LoadBans() error {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.loadBansLocked()
@@ -131,28 +137,15 @@ func (m *CooldownManager) loadBansLocked() error {
 
 // SaveBans persists active bans (>= 300s or permanent) to key_bans.json.
 func (m *CooldownManager) SaveBans() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.saveBansLocked()
-}
-
-func (m *CooldownManager) saveBansLocked() error {
-	if m.banFile == "" {
+	// Serialize before taking a snapshot so an older write cannot win.
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	m.mu.RLock()
+	path := m.banFile
+	if path == "" {
+		m.mu.RUnlock()
 		return nil
 	}
-	dir := filepath.Dir(m.banFile)
-	if dir != "" && dir != "." {
-		_ = os.MkdirAll(dir, 0o700)
-	}
-
-	unlock, held := filelock.Lock(m.banFile+".lock", filelock.Wait)
-	defer unlock()
-	if !held {
-		// A contended lock now times out sooner after the first wait. Never
-		// replace another writer's snapshot merely because that wait expired.
-		return errors.New("cooldown state file lock unavailable: bans retained in memory, not saved")
-	}
-
 	now := time.Now()
 	bans := make(map[string]PersistedBan)
 
@@ -186,6 +179,20 @@ func (m *CooldownManager) saveBansLocked() error {
 		}
 	}
 
+	m.mu.RUnlock()
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		_ = os.MkdirAll(dir, 0o700)
+	}
+
+	unlock, held := filelock.Lock(path+".lock", filelock.Wait)
+	defer unlock()
+	if !held && !unsupportedBanLock(path+".lock") {
+		// A contended lock now times out sooner after the first wait. Never
+		// replace another writer's snapshot merely because that wait expired.
+		return errors.New("cooldown state file lock unavailable: bans retained in memory, not saved")
+	}
+
 	envelope := PersistedBansData{
 		Version: 1,
 		Bans:    bans,
@@ -195,7 +202,7 @@ func (m *CooldownManager) saveBansLocked() error {
 	if err != nil {
 		return err
 	}
-	return steady.WriteFile(m.banFile, b, 0o600)
+	return steady.WriteFile(path, b, 0o600)
 }
 
 // KeyTarget returns key-level target identifier.
@@ -339,6 +346,15 @@ func ParseNextQuotaReset(resetAt string, now time.Time) (time.Time, error) {
 	return target, nil
 }
 
+// Snapshot only after releasing the scheduler lock. Lite never takes the disk path.
+func (m *CooldownManager) unlockAndSave(persist bool) {
+	save := persist && m.banFile != ""
+	m.mu.Unlock()
+	if save {
+		_ = m.SaveBans()
+	}
+}
+
 // ApplyQuotaCooldown applies a cooldown until the next daily quota reset specified by resetAt (e.g. "00:00+08:00").
 func (m *CooldownManager) ApplyQuotaCooldown(provider, model, keyID, resetAt string) (appliedSec int, target string, err error) {
 	now := time.Now()
@@ -348,16 +364,13 @@ func (m *CooldownManager) ApplyQuotaCooldown(provider, model, keyID, resetAt str
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer func() { m.unlockAndSave(appliedSec >= 300) }()
 
 	target = KeyModelTarget(provider, keyID, model)
 	if nextReset.After(m.cooldowns[target]) {
 		m.cooldowns[target] = nextReset
 	}
 	appliedSec = int(nextReset.Sub(now).Seconds())
-	if m.banFile != "" && appliedSec >= 300 {
-		_ = m.saveBansLocked()
-	}
 	return appliedSec, target, nil
 }
 
@@ -368,7 +381,7 @@ func (m *CooldownManager) ApplyCooldown(
 	durRateLimit, durServerError, durNetwork, durAuth time.Duration,
 ) (appliedSec int, target string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer func() { m.unlockAndSave(appliedSec >= 300) }()
 
 	now := time.Now()
 
@@ -376,9 +389,6 @@ func (m *CooldownManager) ApplyCooldown(
 	case status == 410: // Permanent Gone
 		target = KeyTarget(provider, keyID)
 		m.permanent[target] = true
-		if m.banFile != "" {
-			_ = m.saveBansLocked()
-		}
 		return 86400 * 365, target
 
 	case status == 401 || status == 402 || status == 403: // Key-level auth/billing
@@ -389,9 +399,6 @@ func (m *CooldownManager) ApplyCooldown(
 		}
 		sec := int(durAuth.Seconds())
 		m.cooldowns[target] = now.Add(durAuth)
-		if m.banFile != "" && sec >= 300 {
-			_ = m.saveBansLocked()
-		}
 		return sec, target
 
 	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
@@ -405,27 +412,18 @@ func (m *CooldownManager) ApplyCooldown(
 			m.cooldowns[target] = deadline
 		}
 		sec := int(m.cooldowns[target].Sub(now).Seconds())
-		if m.banFile != "" && sec >= 300 {
-			_ = m.saveBansLocked()
-		}
 		return sec, target
 
 	case status >= 500 && status != 504: // Model-level server error
 		target = ModelTarget(provider, model)
 		sec := int(durServerError.Seconds())
 		m.cooldowns[target] = now.Add(durServerError)
-		if m.banFile != "" && sec >= 300 {
-			_ = m.saveBansLocked()
-		}
 		return sec, target
 
 	default: // Network timeout / connection error (e.g. 504)
 		target = ModelTarget(provider, model)
 		sec := int(durNetwork.Seconds())
 		m.cooldowns[target] = now.Add(durNetwork)
-		if m.banFile != "" && sec >= 300 {
-			_ = m.saveBansLocked()
-		}
 		return sec, target
 	}
 }
@@ -433,21 +431,19 @@ func (m *CooldownManager) ApplyCooldown(
 // Clear removes cooldown for a specific target.
 func (m *CooldownManager) Clear(target string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+
 	hadPerm := m.permanent[target]
-	exp, hadExp := m.cooldowns[target]
+	_, hadExp := m.cooldowns[target]
 	delete(m.cooldowns, target)
 	delete(m.permanent, target)
 
-	if m.banFile != "" && (hadPerm || (hadExp && time.Until(exp) >= 300*time.Second)) {
-		_ = m.saveBansLocked()
-	}
+	m.unlockAndSave(hadPerm || hadExp)
 }
 
 // ClearKey removes cooldown for a specific key (including all model variants).
 func (m *CooldownManager) ClearKey(provider, keyID string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+
 	kt := KeyTarget(provider, keyID)
 	hadChanges := false
 	if m.permanent[kt] {
@@ -469,9 +465,7 @@ func (m *CooldownManager) ClearKey(provider, keyID string) {
 			}
 		}
 	}
-	if m.banFile != "" && hadChanges {
-		_ = m.saveBansLocked()
-	}
+	m.unlockAndSave(hadChanges)
 }
 
 // CooldownEntry represents an active or permanent cooldown status.
@@ -563,6 +557,9 @@ type TryAttempt struct {
 // and similar error snippets, it indicates the client's request payload itself is invalid.
 // Signals the scheduler to stop retrying. Only 403 can have applied a key cooldown.
 func CheckForbiddenAlike(attempts []TryAttempt, curr TryAttempt, cm *CooldownManager) bool {
+	if curr.Status == 403 && classifyHTTPStatus(curr.Status, []byte(curr.ErrorSnippet)) != ReasonAuthInvalid {
+		return false
+	}
 	if curr.Status != 400 && curr.Status != 403 && curr.Status != 422 {
 		return false
 	}
@@ -603,4 +600,19 @@ func cleanWords(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// The frozen filelock helper returns false for both contention and unsupported
+// filesystems. Only degrade to atomic replacement for explicit lack of support.
+func unsupportedBanLock(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	held, err := filelock.TryLock(f)
+	if held {
+		filelock.Unlock(f)
+	}
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.ENOLCK)
 }

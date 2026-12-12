@@ -78,9 +78,25 @@ func SanitizeGeminiSchema(schema any) any {
 			if k == "$schema" || k == "additionalProperties" || k == "$defs" || k == "$ref" || k == "title" || k == "default" {
 				continue
 			}
+			if props, ok := val.(map[string]any); k == "properties" && ok {
+				fields := make(map[string]any, len(props))
+				for name, field := range props {
+					fields[name] = SanitizeGeminiSchema(field)
+				}
+				clean[k] = fields
+				continue
+			}
 			clean[k] = SanitizeGeminiSchema(val)
 		}
 
+		if types, ok := v["type"].([]any); ok && len(types) == 2 {
+			for i, item := range types {
+				if name, ok := item.(string); ok && name != "" && name != "null" && types[1-i] == "null" {
+					clean["type"] = name
+					clean["nullable"] = true
+				}
+			}
+		}
 		// Clean required list: keep only keys present in properties
 		if props, ok := clean["properties"].(map[string]any); ok {
 			if reqList, ok := clean["required"].([]any); ok {

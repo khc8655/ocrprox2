@@ -77,8 +77,15 @@ func successBodyFailure(body []byte, chat bool) (status int, snippet, kind strin
 		return 0, "", ""
 	}
 
+	if status == 0 {
+		status = namedStatusOf(b)
+	}
 	if status < 400 || status > 599 {
 		status = 502
+	}
+	// Keep a top-level symbolic code available to the reason classifier.
+	if symbolicStatus(jsonString(v.Code)) != 0 && !carriesError(v.Error) {
+		msg = string(b)
 	}
 	if msg == "" {
 		msg = v.Message
@@ -106,15 +113,14 @@ func carriesError(raw json.RawMessage) bool {
 	return true
 }
 
-// namedStatusOf is the HTTP status an error object names for itself: a numeric
-// 400–599 on its code or status, as Gemini's relays carry it. A string code is
-// an identifier, not a status.
+// namedStatusOf is the HTTP status an error object names for itself: numeric HTTP codes take precedence over known symbolic codes.
 func namedStatusOf(raw json.RawMessage) int {
 	b := bytes.TrimSpace(raw)
 	if len(b) == 0 || b[0] != '{' {
 		return 0
 	}
 	var e struct {
+		Type   string
 		Code   json.RawMessage `json:"code"`
 		Status json.RawMessage `json:"status"`
 	}
@@ -127,16 +133,37 @@ func namedStatusOf(raw json.RawMessage) int {
 			return int(n)
 		}
 	}
+	for _, label := range []string{jsonString(e.Code), jsonString(e.Status), e.Type} {
+		if status := symbolicStatus(label); status != 0 {
+			return status
+		}
+	}
 	return 0
 }
 
-// topLevelStatus reads a numeric HTTP status sitting directly on the object, as
+func symbolicStatus(label string) int {
+	switch strings.ToLower(label) {
+	case "rate_limit_error", "rate_limit_exceeded", "too_many_requests", "resource_exhausted", "insufficient_quota":
+		return 429
+	case "overloaded_error", "server_is_overloaded", "overloaded":
+		return 529
+	case "context_length_exceeded", "invalid_request_error", "invalid_argument":
+		return 400
+	case "authentication_error", "invalid_api_key":
+		return 401
+	case "permission_error", "permission_denied":
+		return 403
+	}
+	return 0
+}
+
+// topLevelStatus reads an HTTP status or known symbolic code sitting directly on the object, as
 // Gemini's relays put it next to the message.
 func topLevelStatus(raw json.RawMessage) int {
 	if n, ok := jsonInt(raw); ok && n >= 400 && n <= 599 {
 		return int(n)
 	}
-	return 0
+	return symbolicStatus(jsonString(raw))
 }
 
 // jsonString reads a JSON string, "" for anything else.

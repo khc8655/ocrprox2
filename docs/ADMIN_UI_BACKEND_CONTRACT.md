@@ -84,7 +84,7 @@ Hub 与 Full 的静态管理页可通过 HTTP 条件请求重新验证。Full �
 ```
 
 ### 2.3 注销/吊销、恢复、轮换与删除节点
-- **吊销/启用**：`PATCH /api/admin/nodes/:id` `{ "enabled": false, "lease_ttl": 3600 }`。Lite 节点可用同一接口更新 `scope`。
+- **吊销/启用**：`PATCH /api/admin/nodes/:id` `{ "enabled": false, "lease_ttl": 3600 }`。Lite 的 `lease_ttl` 只接受 1 至 2147483647 的整数秒，省略时保留原值，非法值或新建时未指定则使用 86400 秒。Lite 节点可用同一接口更新 `scope`。
 - **轮换 Token**：`POST /api/admin/nodes/:id/rotate` → 生成新 `node_token`、`bootstrap_env` 与 `install_command`，旧 Token 立即失效。**后台密码不轮换**：KV 明文存有的 `admin_password` 原样复用（运营者可能已另行保存），仅「未存过密码的历史版本节点」在此刻补生成一次并持久化，保证后续查看稳定；Lite 节点响应不含该字段。
 - **重新获取安装命令**：`GET /api/admin/nodes/:id/install-command` → 返回与签发/轮换同构的部署材料（`node`（已脱敏，Full 节点含 `admin_password`）、`node_token`、`client_key`、`admin_password`、`bootstrap_env`、`install_command`）；因 KV 仅存 `token_sha256`，内部即执行一次轮换，旧 Token 立即失效（响应带 `Cache-Control: no-store`；节点不存在返回 `404 {ok:false, error:"node_not_found"}`）。节点列表页每行的「安装」按钮即此契约：同一会话内复用内存缓存的 Token 免轮换，跨会话（页面刷新后）调用本端点轮换取新。路径匹配为精确三段（`/:id/install-command`），`/:id/rotate/install-command` 等畸形路径不触发轮换。
 - **删除节点**：`DELETE /api/admin/nodes/:id` → 物理移除 KV 中的节点记录。
@@ -279,9 +279,9 @@ Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优�
 
 | reason | 触发条件 | 运营含义 |
 |---|---|---|
-| `auth_invalid` | 401 / 403；OAuth 刷新失败 | Key 失效或无权调用该模型，换 Key / 修权限 |
+| `auth_invalid` | 401 / 403（排除明确过载与内容安全拒绝）；OAuth 刷新失败 | Key 失效或无权调用该模型，换 Key / 修权限 |
 | `quota_exhausted` | 402；或 429 且 body 命中 `insufficient_quota` / `quota` / `balance` / `credit` / `billing` / `余额` / `欠费`（大小写不敏感） | 额度用尽，充值或换账户 |
-| `rate_limited` | 429 且非额度类 | 触发 RPM/突发限流，调低并发或提额 |
+| `rate_limited` | 429 且非额度类、529 或明确过载 | 触发 RPM/突发限流，调低并发或提额 |
 | `model_not_found` | 404 且 body 含 `model` | 上游不存在该模型名，改 `target_model` / 别名 |
 | `context_too_long` | 400 且 body 含 `context_length` / `context length` / `too long` / `max_tokens` / `maximum context` | 上下文超限，裁剪输入 |
 | `upstream_error` | 5xx；200 但 body 自带 `error` 且声明 5xx | 上游故障，等冷却/换供应商 |
@@ -667,9 +667,9 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 按会话哈希的 Chat、Messages 和 Responses 路由会优先保留已有会话的来源。健康来源满载时，新会话立即选择有空位的其他来源。已有会话的新一轮最多等 3 秒，工具调用的同一轮最多等 10 秒。所有来源均无并发空位时使用有界队列。冷却或 RPM 已用尽的首选来源可以直接跳过。改用其他来源并成功后保存临时绑定，闲置 5 分钟后只在新一轮且原首选可用时回归。临时绑定闲置 1 小时过期，保留最多 4096 条。
 
-每个 Key 与上游模型组合通常只尝试一次。按会话哈希的已有会话在首选来源发生瞬时 5xx 或超时且尚未输出上游内容时，可等待后用同一 Key 重试一次。优先遵守最多 3 秒的 `Retry-After`，没有有效提示时等 2 秒。更久的提示、429、配额耗尽、鉴权失败及已关闭故障切换的路由沿用原策略。重试重新检查并发与 RPM，最终失败才施加相应冷却。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。
+每个 Key 与上游模型组合通常只尝试一次。按会话哈希的已有会话在首选来源发生瞬时 5xx 或超时且尚未输出上游内容时，可等待后用同一 Key 重试一次。优先遵守最多 3 秒的 `Retry-After`，没有有效提示时等 2 秒。更久的提示、429、配额耗尽、鉴权失败及已关闭故障切换的路由沿用原策略。重试重新检查并发与 RPM，最终失败才施加相应冷却。同一供应商的同一上游模型拒绝超长上下文后，本次请求跳过该模型的其他 Key。上游限流提示最多延长到 10 分钟，不缩短本地配置的冷却。明确过载时不原地重试。所有可选 Key 均被上游限流或耗尽配额时，返回 `429` 和 `Retry-After`。
 
-供应商并发位的等待队列在单个 Full 或 Lite 节点内共享。空位直接分配给能使用它的最早到达的请求，排队中的请求也可以使用空闲的其他来源。`batch` 和旧 `least_busy` 配置都遵守来源并发上限。允许故障切换时，收到上游 `429` 且未尝试的备用来源暂时满载，可用该入口剩余的排队时间等待空位。队列已满或到达排队时限时，返回 `429` 和 `Retry-After`。只有已经发出的上游尝试才计入供应商和 Key 的失败。等待中的请求可使用冷却或 RPM 窗口结束后恢复的来源。
+供应商并发位的等待队列在单个 Full 或 Lite 节点内共享。每条首选车道可排队 32 个请求，节点合计最多 256 个。空位直接分配给能使用它的最早到达的请求，排队中的请求也可以使用空闲的其他来源。`batch` 和旧 `least_busy` 配置都遵守来源并发上限。允许故障切换时，收到上游 `429` 且未尝试的备用来源暂时满载，可用该入口剩余的排队时间等待空位。队列已满或到达排队时限时，返回 `429` 和 `Retry-After`。只有已经发出的上游尝试才计入供应商和 Key 的失败。等待中的请求可使用冷却或 RPM 窗口结束后恢复的来源。
 
 上游 `400` 和 `422` 记为该请求的失败，后续请求仍可使用同一 Key。鉴权失败、上游限流和服务故障沿用各自的冷却设置。
 

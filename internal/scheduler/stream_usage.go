@@ -31,7 +31,7 @@ type StreamUsageTracker struct {
 	ReasoningTokens     int
 	StopReason          string
 
-	tail            []byte
+	lines           streamCompletion
 	hasRecordedTTFT bool
 	lastOutputTime  time.Time
 	sawReasoning    bool
@@ -71,45 +71,31 @@ func (t *StreamUsageTracker) FeedChunk(chunk []byte) {
 		}
 	}
 
-	buf := append(t.tail, chunk...)
-	cut := bytes.LastIndexByte(buf, '\n')
-	if cut < 0 {
-		if len(buf) <= 64*1024 {
-			t.tail = buf
-		} else {
-			t.tail = nil
-		}
+	t.lines.usage = t
+	_, _ = t.lines.Write(chunk)
+}
+
+// The scheduler shares one bounded line reader with completion tracking.
+// Skip metadata, heartbeats and terminal markers before decoding JSON.
+func (t *StreamUsageTracker) observePayload(payload []byte) {
+	if !bytes.Contains(payload, []byte(`"usage"`)) && !bytes.Contains(payload, []byte(`"choices"`)) &&
+		!bytes.Contains(payload, []byte(`"delta"`)) && !bytes.Contains(payload, []byte(`"content_block"`)) &&
+		!bytes.Contains(payload, []byte(`"item"`)) && !bytes.Contains(payload, []byte(`"response"`)) &&
+		!bytes.Contains(payload, []byte(`"stop_reason"`)) {
 		return
 	}
-
-	complete := buf[:cut]
-	t.tail = make([]byte, len(buf)-(cut+1))
-	copy(t.tail, buf[cut+1:])
-
-	observed := time.Now()
-	lines := bytes.Split(complete, []byte("\n"))
-	for _, ln := range lines {
-		trimmed := bytes.TrimSpace(ln)
-		if !bytes.HasPrefix(trimmed, []byte("data:")) {
-			continue
-		}
-		payload := bytes.TrimSpace(trimmed[5:])
-		if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
-			continue
-		}
-
-		var obj map[string]any
-		if err := json.Unmarshal(payload, &obj); err != nil {
-			continue
-		}
-
-		t.ParseJSON(obj)
-		t.observeOutput(obj, payload, observed)
+	var obj map[string]any
+	if json.Unmarshal(payload, &obj) != nil {
+		return
 	}
+	t.ParseJSON(obj)
+	t.observeOutput(obj, payload, time.Now())
 }
 
 func (t *StreamUsageTracker) observeOutput(obj map[string]any, payload []byte, observed time.Time) {
 	typ, _ := obj["type"].(string)
+	visible := false
+	complex := false
 	switch typ {
 	case "":
 		choices, _ := obj["choices"].([]any)
@@ -121,13 +107,21 @@ func (t *StreamUsageTracker) observeOutput(obj map[string]any, payload []byte, o
 			delta, _ := choice["delta"].(map[string]any)
 			reasoning, _ := delta["reasoning_content"].(string)
 			altReasoning, _ := delta["reasoning"].(string)
-			content, _ := delta["content"].(string)
+			content, isText := delta["content"].(string)
+			// Plain chat deltas are already decoded. Only structured or tagged output
+			// needs the full opening parser.
+			complex = complex || t.opening.thoughtMarker != "" || len(delta) != 1 || !isText
+			visible = visible || strings.TrimSpace(content) != ""
 			t.sawReasoning = t.sawReasoning || reasoning != "" || altReasoning != "" ||
 				(t.opening.thoughtMarker != "" && strings.Contains(content, "<"+t.opening.thoughtMarker))
 		}
 	case "content_block_start", "content_block_delta", "response.output_item.added":
 		for _, field := range []string{"content_block", "delta", "item"} {
 			part, _ := obj[field].(map[string]any)
+			if part["type"] == "text_delta" {
+				text, _ := part["text"].(string)
+				visible = strings.TrimSpace(text) != ""
+			}
 			switch part["type"] {
 			case "thinking", "thinking_delta", "redacted_thinking", "reasoning":
 				t.sawReasoning = true
@@ -136,13 +130,18 @@ func (t *StreamUsageTracker) observeOutput(obj map[string]any, payload []byte, o
 		}
 	case "response.output_text.delta", "response.refusal.delta", "response.function_call_arguments.delta",
 		"response.custom_tool_call_input.delta", "response.output_audio.delta", "response.audio.delta":
+		text, _ := obj["delta"].(string)
+		visible = strings.TrimSpace(text) != ""
 	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
 		t.sawReasoning = true
 		return
 	default:
 		return // Lifecycle events and complete snapshots do not advance the output window.
 	}
-	if !inspectStreamEvent("", payload, &t.opening).content {
+	if complex || (typ != "" && !visible) {
+		visible = inspectStreamEvent("", payload, &t.opening).content
+	}
+	if !visible {
 		return
 	}
 	if t.FirstTextTime.IsZero() {
@@ -318,9 +317,9 @@ func cacheCount(raw any) (int, bool) {
 
 // Finish flushes any trailing buffer and calculates final flow metrics.
 func (t *StreamUsageTracker) Finish() {
-	if len(t.tail) > 0 {
+	if len(t.lines.tail) > 0 {
 		t.FeedChunk([]byte("\n"))
-		t.tail = nil
+		t.lines.tail = nil
 	}
 	if t.TotalTokens == 0 && (t.InTokens > 0 || t.OutTokens > 0) {
 		t.TotalTokens = t.InTokens + t.OutTokens

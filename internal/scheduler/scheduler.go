@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -887,6 +888,13 @@ func (s *Scheduler) Dispatch(
 			keyID = cand.KeyEntry.Label
 		}
 
+		// Switching credentials cannot enlarge the same upstream model's context.
+		if slices.ContainsFunc(tries, func(tr types.Try) bool {
+			return tr.Reason == ReasonContextTooLong && tr.Provider == cand.Provider.ID && tr.Model == cand.TargetModel
+		}) {
+			releaseIfClaimed()
+			continue
+		}
 		// 1. Check cooldown BEFORE acquiring RPM token so cooled-down keys never burn RPM quota
 		if s.cooldowns.IsCooledDown(cand.Provider.ID, cand.TargetModel, keyID) {
 			releaseIfClaimed()
@@ -1290,7 +1298,7 @@ func (s *Scheduler) Dispatch(
 						case beforeOutput && scheduleRetry(lastStatus, reason, kind, resp.Header.Get("Retry-After")):
 						case kind == FailureKindTimeout:
 							entry.CooldownAppliedSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
-						case lastStatus >= 500:
+						case lastStatus >= 500 && reason != ReasonRateLimited:
 							entry.CooldownAppliedSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durServerError)
 						default:
 							entry.CooldownAppliedSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
@@ -1335,11 +1343,8 @@ func (s *Scheduler) Dispatch(
 						if !hasObs {
 							completion.hourUsage = hour
 						}
-						var observer io.Writer = &completion
-						if usageTracker != nil {
-							observer = io.MultiWriter(observer, usageTracker)
-						}
-						aggBytes, aggErr = adapters.AggregateStreamToJSON(io.TeeReader(peekRes.CombinedBody, observer))
+						completion.usage = usageTracker
+						aggBytes, aggErr = adapters.AggregateStreamToJSON(io.TeeReader(peekRes.CombinedBody, &completion))
 						aggErr = completion.result(aggErr)
 					}
 					stopFirstWait()
@@ -1453,16 +1458,23 @@ func (s *Scheduler) Dispatch(
 						if json.Unmarshal(peekRes.FirstChunk, &upstream) == nil {
 							usageTracker.ParseJSON(upstream)
 						}
+						usageTracker.Finish()
 					}
-					if wantsHour && synthWriteErr == nil {
+					if synthWriteErr == nil {
+						if hasObs {
+							tries = append(tries, types.Try{
+								Attempt: attemptNumber, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
+								Model: cand.TargetModel, Status: http.StatusOK,
+								Millis: time.Since(tryStart).Milliseconds(), TTFTMillis: tryTTFT, RespHeaders: tryRespHeaders,
+							})
+						}
+						s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
 						hour := usageTracker
-						if hour == nil {
+						if wantsHour && hour == nil {
 							hour = &StreamUsageTracker{}
 							hour.parseHourUsage(peekRes.FirstChunk)
 						}
-						if hour.hourReadReported || hour.hourWrite > 0 {
-							s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
-						}
+						s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
 					}
 					if usageTracker != nil {
 						s.recordFinalTrace(types.RequestTrace{
@@ -1529,7 +1541,7 @@ func (s *Scheduler) Dispatch(
 				}
 
 				downBytes := releasedBytes
-				var completion streamCompletion
+				completion := streamCompletion{usage: usageTracker}
 				var hour *StreamUsageTracker
 				if wantsHour {
 					hour = usageTracker
@@ -1546,9 +1558,6 @@ func (s *Scheduler) Dispatch(
 					if n > 0 {
 						rawChunk := buf[:n]
 						_, _ = completion.Write(rawChunk)
-						if usageTracker != nil {
-							usageTracker.FeedChunk(rawChunk)
-						}
 
 						writeBytes := rawChunk
 						if streamFilter != nil {
@@ -1906,7 +1915,7 @@ func (s *Scheduler) Dispatch(
 	if len(tries) > 0 {
 		allAuthFailed := true
 		for _, tr := range tries {
-			if tr.Status != http.StatusUnauthorized && tr.Status != http.StatusForbidden && tr.Reason != ReasonAuthInvalid {
+			if tr.Reason != ReasonAuthInvalid {
 				allAuthFailed = false
 				break
 			}

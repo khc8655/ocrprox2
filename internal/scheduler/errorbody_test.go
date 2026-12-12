@@ -164,7 +164,7 @@ func TestErrInSuccessBody(t *testing.T) {
 		wantStatus int
 		wantHit    bool
 	}{
-		{"anthropic error envelope", `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`, 502, true},
+		{"anthropic error envelope", `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`, 429, true},
 		{"openai error object with code", `{"error":{"message":"quota","code":429}}`, 429, true},
 		{"openai error string", `{"error":"upstream overloaded"}`, 502, true},
 		{"gemini top-level code", `{"code":503,"message":"overloaded"}`, 503, true},

@@ -11,6 +11,7 @@ import (
 // Bound requests parked behind upstream slots. Each parked request can retain
 // a parsed body until it is admitted, especially on the inference endpoints.
 const maxLaneQueueDepth = 32
+const maxNodeQueueDepth = 256
 
 var (
 	errLaneQueueFull    = errors.New("local upstream concurrency queue is full")
@@ -236,7 +237,7 @@ func (lt *LaneTracker) waitAcquireChoices(ctx context.Context, choices []LaneCho
 		lt.mu.Unlock()
 		return tag, release, nil
 	}
-	if len(lt.queue) >= maxLaneQueueDepth {
+	if len(lt.queue) >= maxNodeQueueDepth || (lt.lanes[w.pref] != nil && lt.lanes[w.pref].waiting >= maxLaneQueueDepth) {
 		lt.mu.Unlock()
 		return "", nil, errLaneQueueFull
 	}

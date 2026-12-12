@@ -16,7 +16,7 @@ JSON.stringify({ ok: false, error: 'node_revoked_or_invalid' }),
 { status: 401, headers: { 'content-type': 'application/json' } }
 );
 }
-const node = await findNodeByToken(match[1], kv);
+const node = await findNodeByToken(match[1], kv, true);
 if (!node || node.enabled === false) {
 return new Response(
 JSON.stringify({ ok: false, error: 'node_revoked_or_invalid' }),

@@ -186,6 +186,8 @@ func TestStreamFailuresAndDailyReports(t *testing.T) {
 		{"tagged thinking only", tagged + done, http.StatusBadGateway, true, false},
 		{"thinking with blank text", hidden + "data: {\"choices\":[{\"delta\":{\"content\":\" \\n\"}}]}\n\n" + done, http.StatusBadGateway, true, false},
 		{"empty tool placeholder", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\"}}]}}]}\n\n" + done, http.StatusBadGateway, true, false},
+		{"symbolic limit before content", lead + "data: " + `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}` + "\n\n", 429, true, false},
+		{"symbolic limit after content", partial + "data: " + `{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded"}}}` + "\n\n", 429, false, false},
 		{"429 before content", lead + limit, http.StatusTooManyRequests, true, false},
 		{"upstream HTTP 429", "", http.StatusTooManyRequests, true, false},
 		{"error finish reason", lead + "data: {\"choices\":[{\"finish_reason\":\"error\"}]}\n\n", http.StatusBadGateway, true, false},

@@ -2616,10 +2616,8 @@ describe('13. Node heartbeat (low-cost liveness & binary version)', () => {
 
     // Force last_seen back beyond the debounce window so the next beat writes.
     withVersion.last_seen = new Date(Date.now() - 120_000).toISOString();
-    const nodes = await loadNodes(kv);
-    const idx = nodes.findIndex((n) => n.id === issue.node.id);
-    nodes[idx] = withVersion;
-    await saveNodes(nodes, kv);
+    const seenKey = 'relay_seen:' + issue.node.id;
+    await kv.put(seenKey, JSON.stringify({ ...JSON.parse(await kv.get(seenKey)), last_seen: withVersion.last_seen }));
 
     const noHeader = await handleHeartbeatRequest(heartbeatReq(issue.node_token), TEST_ENV, kv);
     assert.equal(noHeader.status, 200);
@@ -2657,7 +2655,7 @@ describe('13. Node heartbeat (low-cost liveness & binary version)', () => {
       'exactly one config read per non-debounced beat (needed for config_version)'
     );
     assert.ok(
-      configReads.every((key) => key === NODES_KV_KEY || key === 'llmproxy_config'),
+      configReads.every((key) => key === NODES_KV_KEY || key === 'relay_seen:' + issue.node.id || key === 'llmproxy_config'),
       'heartbeat reads only the node store and the config version'
     );
 
@@ -3483,4 +3481,25 @@ test('daily usage accepts completed days for both roles, scopes Key metadata, an
       assert.deepEqual(node.usage.keys, [...knownKeys, {provider: 'outside', label: 'zz_named_key', successes: 1, failed: 0, rate_limited: 0}]);
     }
   }
+});
+
+test('node telemetry cannot restore rotated credentials or overwrite concurrent issues', async () => {
+  const { issueNode, patchNode, rotateNodeToken, touchNodeLastSeen, findNodeByToken, normalizeLeaseTtl } = await import('../lib/nodes.js');
+  const kv = new MockKV();
+  for (const invalid of [-1, 0, 'x', true, 1.5, Infinity]) assert.equal(normalizeLeaseTtl(invalid), 86400);
+  const [a, b] = await Promise.all(['zz_a', 'zz_b'].map(name => issueNode({ name, lease_ttl: -2 }, kv)));
+  assert.equal(a.node.lease_ttl, 86400);
+  const id = a.node.id;
+  const [rotated] = await Promise.all([rotateNodeToken(id, kv), touchNodeLastSeen(id, kv, 7),
+    patchNode(b.node.id, { lease_ttl: '3600' }, kv)]);
+  assert.equal(await findNodeByToken(a.node_token, kv), null);
+  assert.ok(await findNodeByToken(rotated.node_token, kv));
+  const nodes = await loadNodes(kv);
+  assert.equal(nodes.length, 2);
+  assert.equal(nodes.find(n => n.id === b.node.id).lease_ttl, 3600);
+  assert.equal(nodes.find(n => n.id === id).last_config_version, 7);
+  const key = 'relay_seen:' + id;
+  assert.ok(!('token_sha256' in JSON.parse(await kv.get(key))));
+  await kv.put(key, JSON.stringify({ enabled: false, role: 'full' }));
+  assert.equal((await findNodeByToken(rotated.node_token, kv)).enabled, true);
 });
