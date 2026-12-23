@@ -1,5 +1,5 @@
 import { checkAdminAuth, resolveKvBinding, resolveEnv } from '../../lib/config.js';
-import { loadCatalog, lookup, lookupByModelID, meta, readCatalogText, saveCatalog, slimModelsDev } from '../../lib/model-catalog.js';
+import { loadCatalog, lookup, lookupByModelID, meta, readCatalogText, saveCatalog, slimModelsDev, unpackCatalog } from '../../lib/model-catalog.js';
 import { OVERRIDES, PROVIDER_MAP } from '../../lib/generated-model-map.js';
 import { authenticateVaultCaller } from '../../lib/vaultauth.js';
 const MODELS_DEV_SOURCES = [
@@ -12,11 +12,7 @@ status,
 headers: { 'content-type': 'application/json', ...extraHeaders },
 });
 }
-function detailOf(err) {
-const msg = String((err && err.message) || err || 'unknown_error').replace(/\s+/g, ' ').trim();
-return msg.slice(0, 200);
-}
-export async function handleModelCatalogRequest(request, env, kv, fetchImpl) {
+export async function handleModelCatalogRequest(request, env, kv, fetchImpl = globalThis.fetch?.bind(globalThis)) {
 const url = new URL(request.url);
 const method = request.method.toUpperCase();
 const parts = url.pathname.split('/').filter(Boolean);
@@ -54,45 +50,48 @@ const fallback = lookupByModelID(catalog, model);
 return jsonResponse({ ok: true, ...(fallback.found ? fallback : exact) }, 200);
 }
 if (method === 'POST' && action === 'update') {
-const fetchFn = typeof fetchImpl === 'function' ? fetchImpl : globalThis.fetch;
-let fetched;
+let catalog;
+const now = new Date().toISOString();
+if (request.body) {
+try {
+catalog = unpackCatalog(await request.json(), now);
+} catch {
+return jsonResponse({ ok: false, error: 'catalog_invalid' }, 400);
+}
+} else {
 const failures = [];
 for (const { url, timeout } of MODELS_DEV_SOURCES) {
 try {
-const res = await fetchFn(url, {
+const res = await fetchImpl(url, {
 headers: { accept: 'application/json', 'accept-encoding': 'gzip' },
-signal: AbortSignal.timeout?.(timeout),
+signal: globalThis.AbortSignal?.timeout?.(timeout),
 });
 if (!res?.ok) {
 failures.push(`http_${res?.status || 'none'}`);
 continue;
 }
-fetched = await res.text();
+const text = await res.text();
+try {
+catalog = slimModelsDev(JSON.parse(text), now);
 break;
 } catch (err) {
-failures.push(err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'timeout' : 'network_error');
+failures.push(err instanceof SyntaxError ? 'models.dev_invalid' : 'catalog_invalid');
 }
-}
-if (fetched === undefined) {
-return jsonResponse({ ok: false, error: 'models.dev_unreachable', detail: failures.join(' / ') }, 502);
-}
-let raw;
-try {
-raw = JSON.parse(fetched);
-} catch (_) {
-return jsonResponse({ ok: false, error: 'models.dev_invalid' }, 502);
-}
-let catalog;
-try {
-catalog = slimModelsDev(raw, new Date().toISOString());
 } catch (err) {
-return jsonResponse({ ok: false, error: 'catalog_invalid', detail: detailOf(err) }, 500);
+failures.push(['TimeoutError', 'AbortError'].includes(err?.name) ? 'timeout' : 'network_error');
+}
+}
+if (!catalog) {
+const error = failures.find(f => f.endsWith('_invalid')) || 'models.dev_unreachable';
+return jsonResponse({ ok: false, error, detail: failures.join(' / ') }, error === 'catalog_invalid' ? 500 : 502);
+}
 }
 let bytes;
 try {
 bytes = await saveCatalog(kv, JSON.stringify(catalog));
 } catch (err) {
-return jsonResponse({ ok: false, error: 'catalog_invalid', detail: detailOf(err) }, 500);
+const error = err.message === 'catalog_write_failed' ? err.message : 'catalog_invalid';
+return jsonResponse({ ok: false, error }, 500);
 }
 return jsonResponse(
 { ok: true, fetched_at: catalog.fetched_at, model_count: catalog.model_count, bytes },
@@ -107,7 +106,7 @@ return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405);
 export async function onRequest(context) {
 const kv = resolveKvBinding(context);
 const env = resolveEnv(context);
-const fetchImpl = context?.fetch || env?.fetchImpl || globalThis.fetch;
+const fetchImpl = context?.fetch?.bind(context) || env?.fetchImpl;
 return handleModelCatalogRequest(context.request, env, kv, fetchImpl);
 }
 export async function onRequestGet(context) {
@@ -129,7 +128,7 @@ export default {
 async fetch(request, env, context) {
 const kv = resolveKvBinding(context || env, env?.KV || env?.EDGE_KV);
 const resolvedEnv = resolveEnv(env || context);
-const fetchImpl = context?.fetch || resolvedEnv?.fetchImpl || globalThis.fetch;
+const fetchImpl = context?.fetch?.bind(context) || resolvedEnv?.fetchImpl;
 return handleModelCatalogRequest(request, resolvedEnv, kv, fetchImpl);
 },
 };

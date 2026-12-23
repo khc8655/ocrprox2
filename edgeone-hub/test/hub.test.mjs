@@ -2882,6 +2882,56 @@ describe('15. Model catalog storage & admin API', () => {
     assert.deepEqual(modelIds, modelIds.slice().sort());
   });
 
+  test('Hub console anonymously downloads, deduplicates and posts only capabilities', async () => {
+    const kv = new MockKV();
+    const window = { __HOST_KIND__: 'hub' };
+    const raw = sampleRaw();
+    const calls = [];
+    const send = async (url, opts) => {
+      calls.push([url, opts]);
+      if (calls.length === 1) return new Response('<html/>');
+      if (calls.length === 2) return Response.json(raw);
+      return handleModelCatalogRequest(new Request(updateReq(), opts), TEST_ENV, kv, async () => {
+        throw new Error('unexpected edge fetch');
+      });
+    };
+    const src = readFileSync(new URL('../../shared/admin/js/host.js', import.meta.url), 'utf8');
+    new Function('window', 'fetch', src)(window, send);
+    window.HOST.getToken = () => TEST_ENV.ADMIN_PASSWORD;
+    const result = await window.HOST.updateModelCatalog();
+    assert.deepEqual(calls.map(([url]) => url), [
+      'https://models.dev/api.json', 'https://models.opencode.ai/api.json', '/api/admin/model-catalog/update',
+    ]);
+    for (const [, opts] of calls.slice(0, 2)) {
+      assert.equal(opts.credentials, 'omit');
+      assert.equal(opts.referrerPolicy, 'no-referrer');
+      assert.equal(opts.headers, undefined);
+    }
+    assert.ok(result.ok);
+    assert.equal(await kv.get(MODEL_CATALOG_KV_KEY), JSON.stringify(slimModelsDev(raw, result.fetched_at)));
+  });
+
+  test('rejects broken compact references and bounds repeated capabilities before KV write', async () => {
+    const kv = new MockKV();
+    await kv.put(MODEL_CATALOG_KV_KEY, oldCatalogText());
+    const dict = [[1, 1, false, 'x'.repeat(50000), null, null]];
+    for (const models of [{ bad: 1 }, Object.fromEntries(Array.from({ length: 100 }, (_, i) => [i, 0]))]) {
+      const body = JSON.stringify({ dict, providers: { test: models } });
+      const res = await handleModelCatalogRequest(new Request(updateReq(), { body }), TEST_ENV, kv);
+      assert.equal(res.status, 400);
+      assert.equal(await kv.get(MODEL_CATALOG_KV_KEY), oldCatalogText());
+    }
+  });
+
+  test('empty HTTP 200 triggers mirror and KV failure is reported separately', async () => {
+    let calls = 0;
+    const kv = { put: async () => { throw new Error('private detail'); } };
+    const res = await handleModelCatalogRequest(updateReq(), TEST_ENV, kv,
+      async () => Response.json(++calls === 1 ? {} : sampleRaw()));
+    assert.equal(calls, 2);
+    assert.deepEqual(await res.json(), { ok: false, error: 'catalog_write_failed' });
+  });
+
   test('falls back to the official OpenCode host when the primary is unavailable', async () => {
     const kv = new MockKV();
     const urls = [];

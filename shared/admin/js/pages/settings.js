@@ -258,7 +258,7 @@
     const catalogRows = $('modelCatalogRows');
     if (catalogRows && !catalogRows.childElementCount) {
       catalogRows.innerHTML = settingRow('models.dev 目录',
-        '从 models.dev 拉取最新能力目录并在中枢侧瘦身后写入 KV；失败不影响现有目录，未更新前节点各自使用内嵌目录。',
+        '浏览器匿名下载 models.dev 目录，无法获取时由中枢拉取。中枢校验后写入 KV；失败不影响现有目录，未更新前节点各自使用内嵌目录。',
         `<span class="text-xs text-muted tabular" id="modelCatalogMeta">尚未更新</span><button class="btn" id="btnUpdateModelCatalog" type="button">立即更新</button>`);
     }
     // 预设与中枢同步（Full only）
@@ -277,7 +277,8 @@
   const MODEL_CATALOG_ERROR_TEXT = {
     'models.dev_unreachable': '两个官方目录地址均未能读取，已保留现有目录',
     'models.dev_invalid': 'models.dev 返回的不是合法 JSON，已保留现有目录',
-    catalog_invalid: '目录校验或写入失败，已保留现有目录',
+    catalog_invalid: '模型目录格式或大小校验失败，已保留现有目录',
+    catalog_write_failed: '目录已下载，但中枢写入 KV 失败，请检查 KV 绑定和容量',
     catalog_not_found: '中枢还没有模型目录',
     method_not_allowed: '当前接口不接受该操作',
   };
@@ -321,8 +322,17 @@
     // The config snapshot may predate a previous update (or a different tab's
     // update), so the authoritative meta is fetched once per page.
     if (refresh || !state.modelCatalogMetaLoaded) {
-      state.modelCatalogMetaLoaded = true;
-      window.HOST.getModelCatalogMeta().then(apply).catch(() => {});
+      const pending = window.HOST.getModelCatalogMeta();
+      state.modelCatalogMetaLoaded = pending;
+      pending.then(m => {
+        if (state.modelCatalogMetaLoaded !== pending) return;
+        if (!m?.ok) throw new Error('meta_unavailable');
+        apply(m);
+      }).catch(() => {
+        if (state.modelCatalogMetaLoaded !== pending) return;
+        state.modelCatalogMetaLoaded = false;
+        if (metaEl) metaEl.title = metaEl.textContent = '目录状态读取失败';
+      });
     }
     if (btn) {
       btn.onclick = async () => {
@@ -333,6 +343,7 @@
         try {
           const res = await window.HOST.updateModelCatalog();
           if (res && res.ok) {
+            state.modelCatalogMetaLoaded = true;
             apply({ present: true, fetched_at: res.fetched_at, model_count: res.model_count });
             // A new catalog can change a model's ladder/toggle answer: drop the
             // session memo so the next dropdown/summary asks again.

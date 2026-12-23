@@ -809,7 +809,7 @@
       "roles": [
         "hub"
       ],
-      "request": "none",
+      "request": "optional {dict: [context,output,reasoning,family,release_date,reasoning_options][], providers: provider ID -> model ID -> zero-based dict index}",
       "response": {
         "ok": true,
         "fetched_at": "string",
@@ -817,12 +817,13 @@
         "bytes": "integer"
       },
       "errors": {
+        "400": "catalog_invalid (invalid compact upload)",
         "401": "admin authentication required",
         "405": "method_not_allowed",
-        "500": "catalog_invalid (slimmed payload empty, or the stored-text validation rejected it)",
+        "500": "catalog_invalid / catalog_write_failed",
         "502": "models.dev_unreachable (network failure/timeout/non-2xx) / models.dev_invalid (upstream body is not JSON)"
       },
-      "semantics": "Explicit operator action only (the console never refreshes in the background). Pulls the official models.dev API, with the OpenCode host of the same catalog as a fallback for network failure. Slims and validates before writing KV. Every failure path returns before kv.put, so the previous catalog stays byte-for-byte intact."
+      "semantics": "Explicit refresh only. Hub console fetches the public catalog anonymously, with OpenCode fallback. A bodyless POST fetches on the server. Hub reconstructs whitelisted fields and validates before writing KV."
     },
     "model_catalog_data": {
       "method": "GET",

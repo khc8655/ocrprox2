@@ -503,7 +503,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 ### 6.10 Hub 目录元信息与更新
 - **`GET /api/admin/model-catalog`**（仅管理员）→ `{ok, present, fetched_at, model_count, bytes}`；无目录 `present:false, fetched_at:'', model_count:0, bytes:0`。
-- **`POST /api/admin/model-catalog/update`**（仅管理员，无请求体）→ 拉 models.dev 官方 API，网络失败时回退到 OpenCode 的同源目录，边缘侧瘦身、校验后写 KV。成功 `{ok:true, fetched_at, model_count, bytes}`；失败 `502 models.dev_unreachable|models.dev_invalid`、`500 catalog_invalid`。**所有失败路径都不触碰 KV**，旧目录保持原样。
+- **`POST /api/admin/model-catalog/update`**（仅管理员）。点击更新时，Hub 控制台匿名获取 models.dev 公开目录，失败或内容无效时尝试 OpenCode 镜像。提交 `{dict,providers}`，其中 dict 为去重的 `[context,output,reasoning,family,release_date,reasoning_options]` 数组，providers 按供应商 ID、模型 ID 映射到从零开始的字典下标。浏览器无法获取或压缩后仍过大时，使用兼容的无请求体模式由 Hub 拉取。Hub 按白名单重建目录、计数并校验后写 KV。成功返回 `{ok:true, fetched_at, model_count, bytes}`。失败返回 `400 catalog_invalid`（上传无效）、`502 models.dev_unreachable|models.dev_invalid`、`500 catalog_invalid|catalog_write_failed`。校验失败不覆盖原目录。
 - **`GET /api/admin/model-catalog/data`**（管理员凭据 **或** 有效启用的 Full 节点 Token；lite → 403）→ body 为目录原文（`content-type: application/json`、`cache-control: no-store`），无目录 404 `catalog_not_found`。
 - **`GET /api/config`** 额外返回 `model_catalog_meta: {present, fetched_at, model_count}`（只有 meta）；该字段是只读投影，`sanitizeStoredConfig` 在任何保存路径把它删掉，控制台回存不会落进 KV。
 

@@ -5,6 +5,44 @@
 (function () {
   const hostKind = window.__HOST_KIND__ || (location.hostname.includes('hub') ? 'hub' : 'full');
 
+  // The public feed is several MB. Deduplicate capabilities in the browser
+  // so the Hub receives one small request and never needs the raw feed.
+  function packCatalog(raw) {
+    const providers = Object.create(null);
+    const index = new Map();
+    for (const [provider, source] of Object.entries(raw)) {
+      if (!source?.models || Array.isArray(source.models)) continue;
+      const ids = Object.create(null);
+      for (const [id, m] of Object.entries(source.models)) {
+        const row = [m.limit?.context, m.limit?.output, m.reasoning, m.family, m.release_date, m.reasoning_options];
+        if (row.every(v => v == null)) throw new Error('invalid_model');
+        const key = JSON.stringify(row);
+        if (!index.has(key)) index.set(key, index.size);
+        ids[id] = index.get(key);
+      }
+      if (Object.keys(ids).length) providers[provider] = ids;
+    }
+    if (!index.size) throw new Error('empty_catalog');
+    return JSON.stringify({ dict: Array.from(index.keys(), key => JSON.parse(key)), providers });
+  }
+
+  async function downloadCatalog() {
+    for (const host of ['models.dev', 'models.opencode.ai']) {
+      try {
+        // Never use HOST.request here: it adds the Hub administrator credential.
+        const response = await fetch(`https://${host}/api.json`, {
+          credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!response.ok) continue;
+        const body = packCatalog(await response.json());
+        if (new TextEncoder().encode(body).length < 1000000) return body;
+        break;
+      } catch { /* try mirror, then let Hub fetch directly */ }
+    }
+    return undefined;
+  }
+
   const capabilities = {
     hub: {
       vaultHub: true,
@@ -650,7 +688,7 @@
     },
 
     async updateModelCatalog() {
-      const res = await HOST.request('/api/admin/model-catalog/update', { method: 'POST' });
+      const res = await HOST.request('/api/admin/model-catalog/update', { method: 'POST', body: await downloadCatalog() });
       try {
         return { status: res.status, ...(await res.json()) };
       } catch (_) {

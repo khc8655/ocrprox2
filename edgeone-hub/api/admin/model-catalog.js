@@ -22,7 +22,7 @@
  */
 
 import { checkAdminAuth, resolveKvBinding, resolveEnv } from '../../lib/config.js';
-import { loadCatalog, lookup, lookupByModelID, meta, readCatalogText, saveCatalog, slimModelsDev } from '../../lib/model-catalog.js';
+import { loadCatalog, lookup, lookupByModelID, meta, readCatalogText, saveCatalog, slimModelsDev, unpackCatalog } from '../../lib/model-catalog.js';
 import { OVERRIDES, PROVIDER_MAP } from '../../lib/generated-model-map.js';
 import { authenticateVaultCaller } from '../../lib/vaultauth.js';
 
@@ -38,13 +38,7 @@ function jsonResponse(payload, status, extraHeaders = {}) {
   });
 }
 
-function detailOf(err) {
-  // Never echo a response body or URL; one bounded line is enough to debug.
-  const msg = String((err && err.message) || err || 'unknown_error').replace(/\s+/g, ' ').trim();
-  return msg.slice(0, 200);
-}
-
-export async function handleModelCatalogRequest(request, env, kv, fetchImpl) {
+export async function handleModelCatalogRequest(request, env, kv, fetchImpl = globalThis.fetch?.bind(globalThis)) {
   // Auth is per-action: GET /data is node-consumable (a Full node syncs its
   // catalog cache with its node token, same rule as /api/vault/*), while meta
   // and update stay admin-only (update writes KV and reaches the internet).
@@ -99,49 +93,48 @@ export async function handleModelCatalogRequest(request, env, kv, fetchImpl) {
 
   // POST /api/admin/model-catalog/update
   if (method === 'POST' && action === 'update') {
-    const fetchFn = typeof fetchImpl === 'function' ? fetchImpl : globalThis.fetch;
-
-    let fetched;
-    const failures = [];
-    for (const { url, timeout } of MODELS_DEV_SOURCES) {
+    let catalog;
+    const now = new Date().toISOString();
+    if (request.body) {
       try {
-        const res = await fetchFn(url, {
-          headers: { accept: 'application/json', 'accept-encoding': 'gzip' },
-          signal: AbortSignal.timeout?.(timeout),
-        });
-        if (!res?.ok) {
-          failures.push(`http_${res?.status || 'none'}`);
-          continue;
+        catalog = unpackCatalog(await request.json(), now);
+      } catch {
+        return jsonResponse({ ok: false, error: 'catalog_invalid' }, 400);
+      }
+    } else {
+      const failures = [];
+      for (const { url, timeout } of MODELS_DEV_SOURCES) {
+        try {
+          const res = await fetchImpl(url, {
+            headers: { accept: 'application/json', 'accept-encoding': 'gzip' },
+            signal: globalThis.AbortSignal?.timeout?.(timeout),
+          });
+          if (!res?.ok) {
+            failures.push(`http_${res?.status || 'none'}`);
+            continue;
+          }
+          const text = await res.text();
+          try {
+            catalog = slimModelsDev(JSON.parse(text), now);
+            break;
+          } catch (err) {
+            failures.push(err instanceof SyntaxError ? 'models.dev_invalid' : 'catalog_invalid');
+          }
+        } catch (err) {
+          failures.push(['TimeoutError', 'AbortError'].includes(err?.name) ? 'timeout' : 'network_error');
         }
-        fetched = await res.text();
-        break;
-      } catch (err) {
-        failures.push(err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'timeout' : 'network_error');
+      }
+      if (!catalog) {
+        const error = failures.find(f => f.endsWith('_invalid')) || 'models.dev_unreachable';
+        return jsonResponse({ ok: false, error, detail: failures.join(' / ') }, error === 'catalog_invalid' ? 500 : 502);
       }
     }
-    if (fetched === undefined) {
-      return jsonResponse({ ok: false, error: 'models.dev_unreachable', detail: failures.join(' / ') }, 502);
-    }
-
-    let raw;
-    try {
-      raw = JSON.parse(fetched);
-    } catch (_) {
-      return jsonResponse({ ok: false, error: 'models.dev_invalid' }, 502);
-    }
-
-    let catalog;
-    try {
-      catalog = slimModelsDev(raw, new Date().toISOString());
-    } catch (err) {
-      return jsonResponse({ ok: false, error: 'catalog_invalid', detail: detailOf(err) }, 500);
-    }
-
     let bytes;
     try {
       bytes = await saveCatalog(kv, JSON.stringify(catalog));
     } catch (err) {
-      return jsonResponse({ ok: false, error: 'catalog_invalid', detail: detailOf(err) }, 500);
+      const error = err.message === 'catalog_write_failed' ? err.message : 'catalog_invalid';
+      return jsonResponse({ ok: false, error }, 500);
     }
 
     return jsonResponse(
@@ -160,7 +153,7 @@ export async function handleModelCatalogRequest(request, env, kv, fetchImpl) {
 export async function onRequest(context) {
   const kv = resolveKvBinding(context);
   const env = resolveEnv(context);
-  const fetchImpl = context?.fetch || env?.fetchImpl || globalThis.fetch;
+  const fetchImpl = context?.fetch?.bind(context) || env?.fetchImpl;
   return handleModelCatalogRequest(context.request, env, kv, fetchImpl);
 }
 
@@ -189,7 +182,7 @@ export default {
   async fetch(request, env, context) {
     const kv = resolveKvBinding(context || env, env?.KV || env?.EDGE_KV);
     const resolvedEnv = resolveEnv(env || context);
-    const fetchImpl = context?.fetch || resolvedEnv?.fetchImpl || globalThis.fetch;
+    const fetchImpl = context?.fetch?.bind(context) || resolvedEnv?.fetchImpl;
     return handleModelCatalogRequest(request, resolvedEnv, kv, fetchImpl);
   },
 };

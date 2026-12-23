@@ -91,7 +91,11 @@ export async function saveCatalog(kv, text) {
   if (bytes > MAX_CATALOG_BYTES) {
     throw new Error(`目录 ${bytes} B 超过 ${MAX_CATALOG_BYTES} B 单次写入上限`);
   }
-  await kvPut(kv, MODEL_CATALOG_KV_KEY, text);
+  try {
+    await kvPut(kv, MODEL_CATALOG_KV_KEY, text);
+  } catch (err) {
+    throw new Error('catalog_write_failed', { cause: err });
+  }
   return bytes;
 }
 
@@ -155,25 +159,50 @@ function slimModel(src) {
   return out;
 }
 
+// Bound repeated dictionary entries before serializing the expanded catalog.
+export function unpackCatalog({ dict, providers }, fetchedAt) {
+  return slimModelsDev(providers, fetchedAt, dict.map(row => {
+    if (!Array.isArray(row) || row.length !== 6) throw new Error('invalid_tuple');
+    const [context, output, reasoning, family, release_date, reasoning_options] = row;
+    const model = slimModel({ limit: { context, output }, reasoning, family, release_date, reasoning_options });
+    if (!Object.keys(model).length) throw new Error('invalid_model');
+    return { model, size: JSON.stringify(model).length };
+  }));
+}
+
 /**
  * models.dev api.json -> the shared/model-catalog/catalog.json shape. Pure; the
  * caller supplies fetched_at. Providers without models are dropped, provider and
  * model ids are sorted, and an all-empty result throws (never store an empty catalog).
  */
-export function slimModelsDev(raw, fetchedAt) {
+export function slimModelsDev(raw, fetchedAt, dict = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('models.dev 数据必须是按 provider id 索引的 JSON 对象');
   }
-  const providers = {};
+  const providers = Object.create(null);
+  let expanded = 0;
   let modelCount = 0;
   for (const providerId of Object.keys(raw).sort()) {
     const source = raw[providerId] && typeof raw[providerId] === 'object' ? raw[providerId] : {};
-    const models = source.models && typeof source.models === 'object' ? source.models : {};
+    const models = dict ? source : source.models;
+    if (!models || typeof models !== 'object' || Array.isArray(models)) {
+      if (dict) throw new Error('invalid_provider');
+      continue;
+    }
     const modelIds = Object.keys(models).sort();
     if (modelIds.length === 0) continue;
-    const outModels = {};
+    const outModels = Object.create(null);
     for (const modelId of modelIds) {
-      outModels[modelId] = slimModel(models[modelId]);
+      const ref = models[modelId];
+      if (dict) {
+        if (!Number.isInteger(ref) || !dict[ref]) throw new Error('invalid_reference');
+        expanded += dict[ref].size;
+        if (expanded > MAX_CATALOG_BYTES) throw new Error('catalog_too_large');
+        outModels[modelId] = dict[ref].model;
+      } else {
+        if (!ref || typeof ref !== 'object' || Array.isArray(ref)) throw new Error('invalid_model');
+        outModels[modelId] = slimModel(ref);
+      }
       modelCount += 1;
     }
     providers[providerId] = outModels;
