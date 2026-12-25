@@ -1267,12 +1267,9 @@
           : sourceTableColumns(strategy, draft.candidates, false).showOrder ? '拖拽或输入序号调整顺序' : '';
       return;
     }
-    const total = enabled.reduce((sum, candidate) => sum + (Number(candidate.max_concurrency) || 0), 0);
-    const hasUnlimited = enabled.some((candidate) => !(Number(candidate.max_concurrency) > 0));
-    const capacity = hasUnlimited ? total ? `${total} + 不限` : '不限' : total;
     const ocrLimit = !isHubMode() && $('ed_m_name')?.value.trim() === 'ocr'
       ? ` · OCR 预读上限 ${state.config?.settings?.ocr_max_inflight || DEFAULT_OCR_INFLIGHT}` : '';
-    note.textContent = `来源并发上限合计 ${capacity}${ocrLimit} · 按供应商总 RPM 与 Key 限额调度`;
+    note.textContent = `按供应商总 RPM 与 Key 限额调度${ocrLimit}`;
   }
 
   function renderEditRouteStrategy() {
@@ -1385,10 +1382,22 @@
     renderEditRouteStrategy();
   }
 
+  // 路由来源的限流只读展示：供应商总 RPM 由供应商「高级」设置，Key 限额在 Key 编辑里设置。
+  // 旧配置留下的来源并发上限仍会生效，所以照实显示，不提供修改。
+  function sourceLimitText(candidate) {
+    const provider = state.config?.providers?.[candidate.provider];
+    const rpm = Number(provider?.rpm_per_key) || 0;
+    const key = (provider?.api_keys || []).find((k) => k && (k.label || k.id) === candidate.key_label);
+    const keyRpm = Number(key?.max_rpm) || 0;
+    const conc = Number(candidate.max_concurrency) || 0;
+    return [rpm ? `${rpm} 次/分` : '不限', keyRpm ? `Key ${keyRpm} 次/分` : '', conc ? `并发 ${conc}` : '']
+      .filter(Boolean).join(' · ');
+  }
+
   function sourceTableColumns(strategy, candidates, ordinary) {
     return {
       showOrder: !ordinary && candidates.length > 1 && ['ordered', 'sticky_failover', 'round_robin', 'batch'].includes(strategy),
-      showConcurrency: !ordinary && (routePurpose(strategy) === 'batch' || candidates.some((candidate) => Number(candidate.max_concurrency) > 0)),
+      showConcurrency: !ordinary,
     };
   }
 
@@ -1414,7 +1423,7 @@
     table.classList.toggle('model-keys-table', ordinary);
     $('me_cand_head').innerHTML = ordinary
       ? '<tr><th class="cell-flex" scope="col">Key</th><th scope="col">状态</th><th class="model-key-actions-head" scope="col">操作</th></tr>'
-      : `<tr>${leading}<th class="cell-flex" scope="col">来源</th><th class="cell-key" scope="col">Key</th>${showConcurrency ? '<th class="model-limit-head" scope="col">并发上限</th>' : ''}<th class="model-status-head" scope="col">状态</th><th class="model-key-actions-head" scope="col">操作</th></tr>`;
+      : `<tr>${leading}<th class="cell-flex" scope="col">来源</th><th class="cell-key" scope="col">Key</th>${showConcurrency ? '<th class="model-limit-head" scope="col">限流</th>' : ''}<th class="model-status-head" scope="col">状态</th><th class="model-key-actions-head" scope="col">操作</th></tr>`;
     syncRouteConcurrency();
     if (cands.length === 0) {
       body.innerHTML = `<tr><td colspan="${ordinary ? 3 : 4 + Number(showOrder) + Number(showConcurrency)}" class="text-muted">${ordinary ? '还没有绑定 Key' : '还没有来源'}</td></tr>`;
@@ -1459,35 +1468,8 @@
       ], { label: ordinary ? `Key ${candidate.key_label} 的更多操作` : `来源 ${i + 1} 的更多操作` }));
       if (ordinary) return;
       if (showConcurrency) {
-        const current = Number(candidate.max_concurrency) || 0;
-        const limits = [...new Set([0, 2, 4, 8, 16, current])];
-        $(`me_cand_conc_${i}`).appendChild(makePillSelect({
-          sm: true, value: current, ariaLabel: '来源并发上限',
-          options: limits.map((value) => ({ value, label: value ? String(value) : '不限' })).concat({ value: 'custom', label: '自定义…' }),
-          onChange: (value, option, changed) => {
-            if (!changed) return;
-            if (value !== 'custom') {
-              candidate.max_concurrency = Number(value);
-              syncRouteConcurrency();
-              return;
-            }
-            const ctrl = $(`me_cand_conc_${i}`);
-            const input = ce('input');
-            input.type = 'number';
-            input.min = '0';
-            input.value = String(candidate.max_concurrency || 0);
-            input.className = 'input input--compact tabular';
-            input.setAttribute('aria-label', '自定义并发上限');
-            ctrl.replaceChildren(input);
-            input.addEventListener('input', () => {
-              candidate.max_concurrency = Math.max(0, Math.floor(Number(input.value) || 0));
-              syncRouteConcurrency();
-            });
-            input.addEventListener('blur', () => drawEdCands(), { once: true });
-            input.focus();
-            input.select();
-          },
-        }).el);
+        const cell = $(`me_cand_conc_${i}`);
+        cell.textContent = cell.title = sourceLimitText(candidate);
       }
 
     });

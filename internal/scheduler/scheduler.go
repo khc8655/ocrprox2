@@ -855,6 +855,7 @@ func (s *Scheduler) Dispatch(
 	options := route.Options()
 	retried := false
 	allCandidates := candidates
+	rejectedProviders := map[string]bool{}
 	for i := 0; i < len(candidates); i++ {
 		cand := candidates[i]
 		claimed := claimRelease != nil && cand.laneTag() == order.Claim
@@ -892,6 +893,12 @@ func (s *Scheduler) Dispatch(
 		if slices.ContainsFunc(tries, func(tr types.Try) bool {
 			return tr.Reason == ReasonContextTooLong && tr.Provider == cand.Provider.ID && tr.Model == cand.TargetModel
 		}) {
+			releaseIfClaimed()
+			continue
+		}
+		// A provider whose keys answered alike client errors is not asked again in
+		// this request; other providers still are (skipAlikeProvider).
+		if rejectedProviders[cand.Provider.ID] {
 			releaseIfClaimed()
 			continue
 		}
@@ -1141,7 +1148,7 @@ func (s *Scheduler) Dispatch(
 				var cooldownSec int
 				if !passesErrors(cand) && !scheduleRetry(resp.StatusCode, reason, FailureKindHTTP, resp.Header.Get("Retry-After")) {
 					cooldownSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
-						resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+						resp.StatusCode, reason, rateLimitHint(resp.Header.Get("Retry-After"), lastErrSnippet), durRateLimit, durServerError, durNetwork, durAuth)
 				}
 
 				requestID := ExtractRequestID(resp.Header)
@@ -1171,8 +1178,14 @@ func (s *Scheduler) Dispatch(
 				})
 
 				// pass_errors hands the error to the client as it came; otherwise
-				// Magpie forbiddenAlike aborts on a client error.
-				if passesErrors(cand) || CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
+				// Magpie forbiddenAlike aborts on a client error, unless another
+				// provider can still answer (the keys may lack access, not the request).
+				alike := !passesErrors(cand) && CheckForbiddenAlike(attempts, currAttempt, s.cooldowns)
+				if alike && skipAlikeProvider(candidates[i+1:], cand.Provider.ID, rejectedProviders) {
+					attempts = append(attempts, currAttempt)
+					return
+				}
+				if passesErrors(cand) || alike {
 					// Immediate abort: it's a client error, don't burn other keys!
 					scrubbedErr := obs.ScrubWithSecrets(errBytes, usedSecrets...)
 					if stream != nil {
@@ -1298,7 +1311,7 @@ func (s *Scheduler) Dispatch(
 							entry.CooldownAppliedSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durServerError)
 						default:
 							entry.CooldownAppliedSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
-								lastStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+								lastStatus, reason, rateLimitHint(resp.Header.Get("Retry-After"), lastErrSnippet), durRateLimit, durServerError, durNetwork, durAuth)
 						}
 					}
 					tries = append(tries, entry)
@@ -1712,7 +1725,7 @@ func (s *Scheduler) Dispatch(
 				var cooldownSec int
 				if kind == FailureKindHTTP && !passesErrors(cand) && !scheduleRetry(errStatus, reason, kind, resp.Header.Get("Retry-After")) {
 					cooldownSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
-						errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+						errStatus, reason, rateLimitHint(resp.Header.Get("Retry-After"), lastErrSnippet), durRateLimit, durServerError, durNetwork, durAuth)
 				}
 				currAttempt := TryAttempt{
 					Provider:     cand.Provider.ID,
@@ -1737,7 +1750,12 @@ func (s *Scheduler) Dispatch(
 					RespHeaders:        tryRespHeaders,
 				})
 
-				if kind == FailureKindHTTP && (passesErrors(cand) || CheckForbiddenAlike(attempts, currAttempt, s.cooldowns)) {
+				alike := kind == FailureKindHTTP && !passesErrors(cand) && CheckForbiddenAlike(attempts, currAttempt, s.cooldowns)
+				if alike && skipAlikeProvider(candidates[i+1:], cand.Provider.ID, rejectedProviders) {
+					attempts = append(attempts, currAttempt)
+					return
+				}
+				if kind == FailureKindHTTP && (passesErrors(cand) || alike) {
 					scrubbedErr := obs.ScrubWithSecrets(respBody, usedSecrets...)
 					w.Header().Set("Content-Type", "application/json")
 					if passesErrors(cand) {

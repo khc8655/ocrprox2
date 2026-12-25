@@ -556,6 +556,22 @@ type TryAttempt struct {
 // If two different keys from the same provider fail with the exact same 400/403/422 status
 // and similar error snippets, it indicates the client's request payload itself is invalid.
 // Signals the scheduler to stop retrying. Only 403 can have applied a key cooldown.
+// skipAlikeProvider decides what an alike client error (CheckForbiddenAlike) means
+// in a route with several providers. Two keys of one provider rejecting a request
+// alike may mean the request is wrong, or only that those keys lack the model or
+// plan. While a later candidate of another provider remains, provider is marked
+// rejected for this request and the walk goes on; otherwise the caller returns
+// the error as before.
+func skipAlikeProvider(rest []*CandidateKey, provider string, rejected map[string]bool) bool {
+	for _, c := range rest {
+		if c != nil && c.Provider != nil && c.Provider.ID != provider && !rejected[c.Provider.ID] {
+			rejected[provider] = true
+			return true
+		}
+	}
+	return false
+}
+
 func CheckForbiddenAlike(attempts []TryAttempt, curr TryAttempt, cm *CooldownManager) bool {
 	if curr.Status == 403 && classifyHTTPStatus(curr.Status, []byte(curr.ErrorSnippet)) != ReasonAuthInvalid {
 		return false

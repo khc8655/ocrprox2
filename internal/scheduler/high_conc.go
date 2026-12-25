@@ -539,6 +539,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 	attemptedUpstream := false
 	allCandidates := candidates
+	rejectedProviders := map[string]bool{}
 	var rpmDeadline, localRPMRetryAt time.Time
 	var rpmQueued time.Duration
 	var rpmDenied, rechecked bool
@@ -604,6 +605,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			continue
 		}
 		cand := candidates[i]
+		if rejectedProviders[cand.Provider.ID] {
+			continue
+		}
 		keyID := cand.KeyEntry.ID
 		if keyID == "" {
 			keyID = cand.KeyEntry.Label
@@ -822,7 +826,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				var cooldownSec int
 				if !passesErrors(cand) {
 					cooldownSec = s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
-						resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+						resp.StatusCode, reason, rateLimitHint(resp.Header.Get("Retry-After"), lastErrSnippet), durRateLimit, durServerError, durNetwork, durAuth)
 				}
 				releaseSlot()
 
@@ -850,7 +854,12 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				})
 				trailParts = append(trailParts, fmt.Sprintf("%s=%d", cand.KeyTag, resp.StatusCode))
 
-				if passesErrors(cand) || CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) || (len(allCandidates) == 1 && resp.StatusCode == http.StatusBadRequest) {
+				alike := !passesErrors(cand) && CheckForbiddenAlike(attempts, currAttempt, s.cooldowns)
+				if alike && skipAlikeProvider(candidates[i+1:], cand.Provider.ID, rejectedProviders) {
+					attempts = append(attempts, currAttempt)
+					return
+				}
+				if passesErrors(cand) || alike || (len(allCandidates) == 1 && resp.StatusCode == http.StatusBadRequest) {
 					passthrough4xx = &struct {
 						status  int
 						body    []byte
@@ -897,7 +906,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				var cooldownSec int
 				if kind == FailureKindHTTP && !passesErrors(cand) {
 					cooldownSec = s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
-						errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+						errStatus, reason, rateLimitHint(resp.Header.Get("Retry-After"), lastErrSnippet), durRateLimit, durServerError, durNetwork, durAuth)
 				}
 				releaseSlot()
 				currAttempt := TryAttempt{
@@ -923,7 +932,12 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					RespHeaders:        tryRespHeaders,
 				})
 				trailParts = append(trailParts, fmt.Sprintf("%s=%d", cand.KeyTag, errStatus))
-				if kind == FailureKindHTTP && (passesErrors(cand) || CheckForbiddenAlike(attempts, currAttempt, s.cooldowns)) {
+				alike := kind == FailureKindHTTP && !passesErrors(cand) && CheckForbiddenAlike(attempts, currAttempt, s.cooldowns)
+				if alike && skipAlikeProvider(candidates[i+1:], cand.Provider.ID, rejectedProviders) {
+					attempts = append(attempts, currAttempt)
+					return
+				}
+				if kind == FailureKindHTTP && (passesErrors(cand) || alike) {
 					passthrough4xx = &struct {
 						status  int
 						body    []byte

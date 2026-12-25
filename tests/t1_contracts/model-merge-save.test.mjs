@@ -185,7 +185,7 @@ test('ordinary Key status uses local Key/target scopes and does not imply live h
   assert.match(ctx.ordinaryKeyStatus({provider:'p',key_label:'missing'},true),/Key 不存在/);
 });
 
-test('source columns follow route strategy and existing explicit limits', () => {
+test('route sources always show a read-only limit column from provider and Key RPM', () => {
   const ctx = vm.createContext({window:{addEventListener(){}}});
   vm.runInContext(src,ctx);
   const result = JSON.parse(vm.runInContext(`JSON.stringify([
@@ -196,12 +196,15 @@ test('source columns follow route strategy and existing explicit limits', () => 
     sourceTableColumns('ordered', [{max_concurrency:4}, {}], true),
   ])`,ctx));
   assert.deepEqual(result,[
-    {showOrder:true,showConcurrency:false},
-    {showOrder:false,showConcurrency:false},
+    {showOrder:true,showConcurrency:true},
+    {showOrder:false,showConcurrency:true},
     {showOrder:true,showConcurrency:true},
     {showOrder:true,showConcurrency:true},
     {showOrder:false,showConcurrency:false},
   ]);
+  const limits = vm.runInContext(`state = {config:{providers:{p:{rpm_per_key:2, api_keys:[{label:'k', max_rpm:5}]}, q:{}}}};
+    JSON.stringify([sourceLimitText({provider:'p', key_label:'k'}), sourceLimitText({provider:'q'}), sourceLimitText({provider:'q', max_concurrency:4})])`, ctx);
+  assert.deepEqual(JSON.parse(limits), ['2 次/分 · Key 5 次/分', '不限', '不限 · 并发 4']);
 });
 
 test('route reorder moves the exact source without losing Key bindings', () => {

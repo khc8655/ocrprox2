@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -495,6 +496,26 @@ func routeCandidateID(candidate *CandidateKey) string {
 	return candidate.KeyTag + "\x00" + candidate.TargetModel
 }
 
+// perSecondHint marks a 429 whose body names a per-second limit and that carries
+// no Retry-After; rateLimitCooldown then rests the key for perSecondCooldown.
+const perSecondHint = "per-second"
+
+const perSecondCooldown = 2 * time.Second
+
+var perSecondLimitPattern = regexp.MustCompile(`(?i)per[ _-]?second|\bqps\b|\brps\b|每秒|秒级`)
+
+// rateLimitHint returns the upstream Retry-After when present. Without one, a
+// body that names a per-second limit yields perSecondHint.
+func rateLimitHint(retryAfter, body string) string {
+	if strings.TrimSpace(retryAfter) != "" {
+		return retryAfter
+	}
+	if perSecondLimitPattern.MatchString(body) {
+		return perSecondHint
+	}
+	return ""
+}
+
 func (s *Scheduler) rateLimitCooldown(route *types.AgentModelRoute, model string, candidate *CandidateKey, value string, duration time.Duration) time.Duration {
 	if route.Options().RateLimitPolicy == "last" {
 		s.mu.Lock()
@@ -503,6 +524,11 @@ func (s *Scheduler) rateLimitCooldown(route *types.AgentModelRoute, model string
 		}
 		s.rateLimited[model][routeCandidateID(candidate)] = time.Now()
 		s.mu.Unlock()
+	}
+	if strings.HasPrefix(value, perSecondHint) {
+		// A per-second limit clears within a second or two; resting the key for the
+		// whole rate-limit cooldown would empty a small pool on a short burst.
+		return perSecondCooldown
 	}
 	if seconds, err := time.ParseDuration(strings.TrimSpace(value) + "s"); err == nil {
 		return max(duration, min(seconds, 10*time.Minute))
