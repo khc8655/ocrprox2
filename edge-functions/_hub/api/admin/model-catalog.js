@@ -103,32 +103,10 @@ return jsonResponse({ ok: false, error: action ? 'not_found' : 'method_not_allow
 }
 return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405);
 }
-export async function onRequest(context) {
+async function onRequest(context) {
 const kv = resolveKvBinding(context);
 const env = resolveEnv(context);
 const fetchImpl = context?.fetch?.bind(context) || env?.fetchImpl;
 return handleModelCatalogRequest(context.request, env, kv, fetchImpl);
 }
-export async function onRequestGet(context) {
-return onRequest(context);
-}
-export async function onRequestPost(context) {
-return onRequest(context);
-}
-export async function onRequestPut(context) {
-return onRequest(context);
-}
-export async function onRequestPatch(context) {
-return onRequest(context);
-}
-export async function onRequestDelete(context) {
-return onRequest(context);
-}
-export default {
-async fetch(request, env, context) {
-const kv = resolveKvBinding(context || env, env?.KV || env?.EDGE_KV);
-const resolvedEnv = resolveEnv(env || context);
-const fetchImpl = context?.fetch?.bind(context) || resolvedEnv?.fetchImpl;
-return handleModelCatalogRequest(request, resolvedEnv, kv, fetchImpl);
-},
-};
+export { onRequest as handleRoute };

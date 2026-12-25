@@ -305,7 +305,13 @@ func (s *HubSource) syncWithHub(_ context.Context, currentSnap *types.RuntimeSna
 		req.Header.Set("If-None-Match", currentSnap.ETag)
 	}
 
-	resp, err := s.client.Do(req)
+	// With a config in hand the lease and grace windows already cover a failed
+	// renewal. Without one the node cannot serve, so retry transient failures.
+	send := s.client.Do
+	if currentSnap == nil {
+		send = func(r *http.Request) (*http.Response, error) { return upstream.DoHub(s.client, r) }
+	}
+	resp, err := send(req)
 	if err != nil {
 		return s.handleSyncError(err, currentSnap)
 	}

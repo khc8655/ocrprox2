@@ -5,6 +5,12 @@ import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, v
 const isMaskedKey = isMaskedSecret;
 const expressModel = 'gemini-3.8-flash';
 
+const PROBE_TIMEOUT_MS = 15000;
+
+function json(payload, init = {}) {
+  return new Response(JSON.stringify(payload), { ...init, headers: { 'content-type': 'application/json' } });
+}
+
 export async function handleProbeModels(request, env, fetchImplOrOpts) {
   const authErr = checkAdminAuth(request, env);
   if (authErr) return authErr;
@@ -93,9 +99,9 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
     if (vertex && account?.type === 'service_account' && account.client_email && account.private_key &&
         (!baseUrl.includes('{project_id}') || /^[a-z0-9][a-z0-9.:-]*$/.test(account.project_id || ''))) {
       const models = getPresetMap().vertex?.models || [];
-      return Response.json({ ok: true, models: baseUrl.replace(/\/+$/, '').endsWith('/endpoints/openapi') ? models : models.map((id) => id.replace(/^google\//, '')) });
+      return json({ ok: true, models: baseUrl.replace(/\/+$/, '').endsWith('/endpoints/openapi') ? models : models.map((id) => id.replace(/^google\//, '')) });
     }
-    return Response.json({ ok: false, error: 'Vertex AI 服务账号 JSON 需要有效的 Google Cloud 项目地址和凭据' }, { status: 400 });
+    return json({ ok: false, error: 'Vertex AI 服务账号 JSON 需要有效的 Google Cloud 项目地址和凭据' }, { status: 400 });
   }
   if (vertex && /[{}]/.test(baseUrl)) {
     return new Response(
@@ -134,6 +140,7 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
     resp = await fetchFn(targetUrl, {
       redirect: 'manual',
       headers,
+      signal: globalThis.AbortSignal?.timeout?.(PROBE_TIMEOUT_MS),
       ...(express ? { method: 'POST', redirect: 'manual', body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hi' }] }] }) } : { method: 'GET' }),
     });
   } catch (err) {
@@ -196,7 +203,7 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
     );
   }
   if (express && !(data?.totalTokens > 0)) {
-    return Response.json({ ok: false, error: 'Vertex AI Express 未返回有效的 Token 计数' }, { status: 502 });
+    return json({ ok: false, error: 'Vertex AI Express 未返回有效的 Token 计数' }, { status: 502 });
   }
   const models = vertex ? vertexGeminiIds(data.publisherModels) : express ? [expressModel] : extractModelIds(data);
   return new Response(

@@ -2,7 +2,7 @@
   "name": "llmproxy2-edgeone-hub",
   "buildCommand": "npm run build:admin",
   "installCommand": "npm ci --include=dev",
-  "outputDirectory": ".",
+  "outputDirectory": "hub-static",
   "nodeVersion": "20.18.0",
   "headers": [
     {

@@ -884,7 +884,7 @@ case "$1" in
                 HAS_CFG=true
             fi
             if [[ "$HAS_CFG" == "true" ]]; then
-                BK=$(umask 077 && mktemp -d /tmp/llmproxy_backup_XXXXXX)
+                BK=$(umask 077; mkdir -p /var/backups 2>/dev/null; mktemp -d /var/backups/llmproxy_backup_XXXXXX 2>/dev/null || mktemp -d /tmp/llmproxy_backup_XXXXXX)
                 chmod 700 "$BK"
                 [[ -d /etc/llmproxy ]] && run_cmd cp -r /etc/llmproxy "$BK/" 2>/dev/null || true
                 [[ -d /opt/llmproxy ]] && run_cmd cp -r /opt/llmproxy "$BK/" 2>/dev/null || true
@@ -1069,7 +1069,7 @@ if [[ "$CLI_ACTION" == "uninstall" ]]; then
             HAS_CFG=true
         fi
         if [[ "$HAS_CFG" == "true" ]]; then
-            BACKUP_EXPORT=$(umask 077 && mktemp -d /tmp/llmproxy_backup_XXXXXX)
+            BACKUP_EXPORT=$(umask 077; mkdir -p /var/backups 2>/dev/null; mktemp -d /var/backups/llmproxy_backup_XXXXXX 2>/dev/null || mktemp -d /tmp/llmproxy_backup_XXXXXX)
             chmod 700 "$BACKUP_EXPORT"
             [[ -d /etc/llmproxy ]] && run_sudo cp -r /etc/llmproxy "$BACKUP_EXPORT/" 2>/dev/null || true
             [[ -d /opt/llmproxy ]] && run_sudo cp -r /opt/llmproxy "$BACKUP_EXPORT/" 2>/dev/null || true

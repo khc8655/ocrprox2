@@ -110,3 +110,44 @@ func TestAlikeClientErrorsMoveToAnotherProvider(t *testing.T) {
 		}
 	}
 }
+
+// An address that refuses connections costs one attempt, not one per key.
+func TestUnreachableProviderIsSkippedWhole(t *testing.T) {
+	for _, path := range []string{"dispatch", "endpoint"} {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}],"data":[{"embedding":[0]}]}`))
+		}))
+		down := httptest.NewServer(http.NotFoundHandler())
+		down.Close()
+
+		route := "chat"
+		if path == "endpoint" {
+			route = "embedding"
+		}
+		cfg := alikeConfig(up.URL, route, true)
+		cfg.Providers["p1"].BaseURL = down.URL
+		sched := NewScheduler(&mockConfigSource{config: cfg}, nil, true)
+		rec := httptest.NewRecorder()
+		var err error
+		if path == "dispatch" {
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			err = sched.Dispatch(context.Background(), "/v1/chat/completions", []byte(`{"model":"chat","messages":[{"role":"user","content":"hi"}]}`), "chat", false, rec, req)
+		} else {
+			req := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
+			err = sched.ExecuteEndpoint(context.Background(), EndpointRequestSpec{Endpoint: "/v1/embeddings", Category: "embedding", ReqModel: "embedding",
+				TraceMode: "kb", RawBody: []byte(`{"model":"embedding","input":"x"}`)}, rec, req)
+		}
+		up.Close()
+		if err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: want the second provider to answer, got %d err=%v body=%s", path, rec.Code, err, rec.Body.String())
+		}
+		// Key b was never dialled, yet it cools with a, so the next request
+		// goes straight to p2.
+		for _, key := range []string{"a", "b"} {
+			if !sched.cooldowns.IsCooledDown("p1", "m1", key) {
+				t.Fatalf("%s: key %s of the unreachable provider is not cooling", path, key)
+			}
+		}
+	}
+}

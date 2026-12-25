@@ -135,10 +135,10 @@
       return;
     }
     host.hidden = false;
-    host.innerHTML = `<div class="form-2col">${[
+    host.innerHTML = `<details class="headers-details"><summary class="form-label">单独的节点 Token 与环境变量（手动部署用）</summary><div class="form-2col mt-2">${[
       token ? `<label>新 NODE_TOKEN</label><div class="input-row"><input class="input input--code" readonly value="${eh(token)}"><button class="btn btn--sm" type="button" data-once-copy="token">复制</button></div>` : '',
       env ? `<label>启动环境变量</label><div class="input-row"><input class="input input--code" readonly value="${eh(env)}"><button class="btn btn--sm" type="button" data-once-copy="env">复制</button></div>` : '',
-    ].filter(Boolean).join('')}</div>`;
+    ].filter(Boolean).join('')}</div></details>`;
     host.querySelectorAll('[data-once-copy]').forEach((btn) => {
       clk(btn, () => copyToClipboard(btn.getAttribute('data-once-copy') === 'token' ? token : env, '已复制'));
     });
@@ -424,20 +424,18 @@
 
     container.innerHTML = `<div class="snippet-box">
       <div class="snippet-header">
-        <span class="form-label">推荐安装命令（一键安装 · systemd）</span>
+        <span class="form-label">一键安装命令 · 复制到目标服务器执行</span>
         <div class="fields">
-          <button class="btn btn--sm" data-cmd-copy type="button">复制命令</button>
+          <button class="btn btn--sm btn--primary" data-cmd-copy type="button">复制命令</button>
         </div>
       </div>
-      ${role === 'full' ? `<div class="notice-strip notice-strip--warn mb-2">
-        <span>Full 节点后台登录密码 (请妥善保存): <strong class="tabular">${eh(adminPass)}</strong></span>
-        <button class="btn btn--sm" data-copy-admin-pass type="button">复制密码</button>
-      </div>` : '<div class="notice-strip mb-2"><span>Lite 从 Hub 拉取已授权的模型和运行设置。安装后可用 <code>/v1/models</code> 查看同步的模型，用 <code>/healthz</code> 检查状态。</span></div>'}
-      <div class="notice-strip mb-2">
-        <span>客户端接入信息 — <strong class="tabular" data-client-base-hint></strong> · API Key: <strong class="tabular">${eh(clientKey || '请以节点安装时使用的密钥为准')}</strong></span>
-        ${clientKey ? '<button class="btn btn--sm" data-copy-client-key type="button">复制 API Key</button>' : ''}
+      <textarea class="textarea input--code" data-cmd-output readonly rows="5"></textarea>
+      <div class="form-2col mt-2">
+        ${role === 'full' ? `<label>后台登录密码</label><div class="input-row"><input class="input input--code" readonly value="${eh(adminPass)}"><button class="btn btn--sm" data-copy-admin-pass type="button">复制</button></div>` : ''}
+        <label>API Key</label><div class="input-row"><input class="input input--code" readonly value="${eh(clientKey || '请以节点安装时使用的密钥为准')}">${clientKey ? '<button class="btn btn--sm" data-copy-client-key type="button">复制</button>' : ''}</div>
+        <label>API Base URL</label><div class="input-row"><span class="tabular" data-client-base-hint></span></div>
       </div>
-      <textarea class="textarea input--code" data-cmd-output readonly rows="3"></textarea>
+      ${role === 'full' ? '' : '<p class="dialog-sub mt-2">Lite 从 Hub 拉取已授权的模型和运行设置。安装后可用 <code>/v1/models</code> 查看同步的模型，用 <code>/healthz</code> 检查状态。</p>'}
       <details class="headers-details mt-2">
         <summary class="form-label">其它安装方式</summary>
         <div class="mt-2">
@@ -518,8 +516,8 @@
         // only from the VM itself, so advertising `<VM_IP>:port` sent operators
         // chasing a connection that could never work.
         baseHintEl.textContent = panelState.bind === 'public'
-          ? `API Base URL: http://<VM_IP>:${port}/v1`
-          : `API Base URL: http://127.0.0.1:${port}/v1（仅本机可达：ssh -L ${port}:127.0.0.1:${port} 或反代）`;
+          ? `http://<VM_IP>:${port}/v1`
+          : `http://127.0.0.1:${port}/v1（仅本机可达，需 ssh -L 或反代）`;
       }
       if (outEl) outEl.value = build('install');
       if (altEl) {

@@ -64,20 +64,36 @@ await kvPut(kv, MODEL_CATALOG_KV_KEY, text);
 } catch (err) {
 throw new Error('catalog_write_failed', { cause: err });
 }
+await saveMeta(kv, parsed, bytes);
 return bytes;
 }
-export async function meta(kv) {
-const text = await readCatalogText(kv);
-if (!text) return { present: false, fetched_at: '', model_count: 0, bytes: 0 };
-const bytes = utf8Bytes(text);
-try {
-const catalog = JSON.parse(text);
-return {
+const MODEL_CATALOG_META_KEY = 'model_catalog_meta';
+async function saveMeta(kv, catalog, bytes) {
+const value = {
 present: true,
 fetched_at: String(catalog.fetched_at || ''),
 model_count: Number(catalog.model_count) || 0,
 bytes,
 };
+try {
+await kvPut(kv, MODEL_CATALOG_META_KEY, JSON.stringify(value));
+} catch (err) {
+console.warn(`[model-catalog] 目录摘要写入失败：${err?.name || 'Error'}`);
+}
+return value;
+}
+export async function meta(kv) {
+try {
+const stored = await kvGet(kv, MODEL_CATALOG_META_KEY);
+const value = typeof stored === 'string' ? JSON.parse(stored) : stored;
+if (value?.present) return value;
+} catch (_) {}
+const text = await readCatalogText(kv);
+if (!text) return { present: false, fetched_at: '', model_count: 0, bytes: 0 };
+const bytes = utf8Bytes(text);
+try {
+const catalog = JSON.parse(text);
+return await saveMeta(kv, catalog, bytes);
 } catch (_) {
 return { present: false, fetched_at: '', model_count: 0, bytes };
 }

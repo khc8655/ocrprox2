@@ -3,6 +3,8 @@
 dist/
 /llmproxy
 bin/
+# Hub static output, assembled by build:admin
+hub-static/
 *.exe
 *.out
 *.test

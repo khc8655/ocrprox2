@@ -1276,6 +1276,11 @@
     drawEdCands();
   }
 
+  // 向量与重排没有思考链，相关开关不显示。
+  function isVectorRoute() {
+    return ['embedding', 'reranker'].includes(edDlg.orig);
+  }
+
   function renderRouteOptions(strategy, purpose) {
     const box = $('ed_route_options');
     const draft = edDlg.draft;
@@ -1299,7 +1304,7 @@
       <label>智能粘性</label>
       <div class="fields"><input type="hidden" id="ed_route_sticky"><div id="ed_route_affinity"></div></div>
       ${modelSwitchRow('ed_route_failover', '故障切换', '来源失败后尝试下一个可用来源')}
-      ${purpose === 'batch' ? modelSwitchRow('ed_route_vision', '最低识图思考', '使用目录已确认支持的最低档位') : ''}
+      ${purpose === 'batch' && !isVectorRoute() ? modelSwitchRow('ed_route_vision', '最低识图思考', '使用目录已确认支持的最低档位') : ''}
       <details class="adv-details">
         <summary>等待与限流</summary>
         <div class="form-2col adv-body">
@@ -1339,7 +1344,7 @@
     mountFormSwitch('ed_route_failover', !options.disable_failover, '故障切换', false, (enabled) => {
       setOption('disable_failover', enabled ? undefined : true);
     });
-    if (purpose === 'batch') {
+    if (purpose === 'batch' && !isVectorRoute()) {
       mountFormSwitch('ed_route_vision', Boolean(options.minimum_vision_effort), '最低识图思考', false,
         (enabled) => setOption('minimum_vision_effort', enabled));
     }
@@ -1396,13 +1401,13 @@
     const strategy = routeStrategy(draft);
     const ordinary = Boolean(edOrdinarySource());
     const { showOrder, showConcurrency } = sourceTableColumns(strategy, cands, ordinary);
-    const concurrent = !ordinary && cands.length > 1 && routePurpose(strategy) === 'batch';
+    const concurrent = !ordinary && !isVectorRoute() && cands.length > 1 && routePurpose(strategy) === 'batch';
     const full = !isHubMode();
     toggle('ed_concurrent_label', concurrent);
     toggle('ed_concurrent_slot', concurrent);
     $(concurrent ? 'ed_concurrent_slot' : 'ed_m_noreas_slot').appendChild(edDlg.reasoningControl);
-    toggle('ed_m_noreas_label', !concurrent);
-    toggle('ed_m_noreas_slot', !concurrent);
+    toggle('ed_m_noreas_label', !concurrent && !isVectorRoute());
+    toggle('ed_m_noreas_slot', !concurrent && !isVectorRoute());
     const leading = showOrder ? '<th scope="col" class="route-order-head">顺序</th>' : '';
     const table = body.closest('table');
     table.classList.toggle('sources-table', !ordinary);
@@ -1661,6 +1666,10 @@
       if (key === 'no_reasoning') edDlg.reasoningSwitch = control;
     }
     edDlg.reasoningControl = $('ed_m_noreas_control');
+    if (isVectorRoute()) {
+      toggle('ed_m_noreas_label', false);
+      toggle('ed_m_noreas_slot', false);
+    }
     renderEditRouteStrategy();
     wireEdCandBody($('me_cand_body'));
     $('ed_m_name').addEventListener('input', () => {
@@ -2157,16 +2166,17 @@
     if (edDlg.testing || edDlg.saving) return;
     const orig = edDlg.orig;
     if (!orig) return;
+    const noun = isRouteModel(state.config.agent_models?.[orig], orig) ? '路由' : '模型';
     const ok = await confirmDialog({
-      title: '删除模型',
-      message: `确定删除模型 ${orig} 吗？它的所有来源都会一起删除。`,
+      title: `删除${noun}`,
+      message: `确定删除${noun} ${orig} 吗？它的所有来源都会一起删除。`,
       confirmText: '删除',
     });
     if (!ok) return;
     delete state.config.agent_models[orig];
     // 同名旧 KB 通道必须一起走：留着它会在下一次配置往返时复活幽灵路由。
     if (state.config.kb_models) delete state.config.kb_models[orig];
-    const saved = await persistConfig('模型已删除');
+    const saved = await persistConfig(`${noun}已删除`);
     if (saved) {
       closeDialog('modelEditDialog');
       renderModelsList();

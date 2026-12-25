@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/khc8655/llmproxy2/internal/adapters"
@@ -1093,6 +1094,8 @@ func (s *Scheduler) Dispatch(
 				}
 			})
 			defer stopFirstWait()
+			var connected atomic.Bool
+			upReq = traceConnected(upReq, &connected)
 			sendStart := time.Now()
 			onWire = true
 			attemptedUpstream = true
@@ -1115,6 +1118,9 @@ func (s *Scheduler) Dispatch(
 					} else if kind != FailureKindClientAbort {
 						cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, 504, durRateLimit, durServerError, durNetwork, durAuth)
 					}
+				}
+				if !connected.Load() && kind != FailureKindClientAbort && ctx.Err() == nil {
+					s.skipUnreachableProvider(candidates[i+1:], cand.Provider.ID, rejectedProviders, durNetwork)
 				}
 				tries = append(tries, types.Try{
 					Attempt:            attemptNumber,

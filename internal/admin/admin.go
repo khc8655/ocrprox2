@@ -2052,7 +2052,7 @@ func (s *Server) handleVaultManifest(w http.ResponseWriter, r *http.Request) {
 
 	client := s.outboundClient(15 * time.Second)
 
-	resp, err := client.Do(upReq)
+	resp, err := upstream.DoHub(client, upReq)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -2277,7 +2277,7 @@ func (s *Server) handleVaultFetch(w http.ResponseWriter, r *http.Request) {
 
 	client := s.outboundClient(15 * time.Second)
 
-	resp, err := client.Do(upReq)
+	resp, err := upstream.DoHub(client, upReq)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})

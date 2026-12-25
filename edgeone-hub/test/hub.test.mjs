@@ -3599,3 +3599,33 @@ test('saved endpoints reach Lite projection and Hub probes ignore caller overrid
   assert.equal(result.status, 200);
   assert.equal(seen, 'https://example.org/catalog/list');
 });
+
+test('mirrored handlers are not routes of their own, and stubs answer a throw with 503', async () => {
+  const { readdirSync } = await import('node:fs');
+  const mirror = join(dirname(fileURLToPath(import.meta.url)), '../../edge-functions/_hub');
+  for (const file of readdirSync(mirror, { recursive: true }).filter((f) => String(f).endsWith('.js'))) {
+    const mod = await import(join(mirror, String(file)));
+    assert.deepEqual(Object.keys(mod).filter((k) => k === 'default' || k.startsWith('onRequest')), [], String(file));
+  }
+  const stub = await import('../../edge-functions/api/vault/manifest.js');
+  const failing = { request: new Request('https://hub.example.com/api/vault/manifest', { headers: { authorization: 'Bearer stk_node_x' } }) };
+  Object.defineProperty(failing, 'env', { get() { throw new TypeError('secret-bearing text'); } });
+  const res = await stub.onRequest(failing);
+  assert.equal(res.status, 503);
+  const body = await res.text();
+  assert.match(body, /hub_internal_error/);
+  assert.doesNotMatch(body, /secret-bearing/);
+});
+
+test('the Hub publishes only the console and the installer', async () => {
+  const { readdirSync, statSync } = await import('node:fs');
+  const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+  const { outputDirectory } = JSON.parse(readFileSync(join(root, 'edgeone.json'), 'utf8'));
+  assert.equal(outputDirectory, 'hub-static');
+  const out = join(root, outputDirectory);
+  const files = readdirSync(out, { recursive: true }).map(String).filter((f) => statSync(join(out, f)).isFile()).sort();
+  assert.deepEqual(files, ['admin/index.html', 'deploy/install.sh', 'index.html', 'install.sh']);
+  for (const file of files) {
+    assert.equal(readFileSync(join(out, file), 'utf8'), readFileSync(join(root, file), 'utf8'), file);
+  }
+});

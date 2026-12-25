@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/khc8655/llmproxy2/internal/types"
+	"github.com/khc8655/llmproxy2/internal/upstream"
 )
 
 // provider_sync.go implements the two Full-only preset maintenance endpoints of
@@ -222,7 +223,7 @@ func (s *Server) fetchHubVaultManifest(ctx context.Context, hubURL, nodeToken st
 	if nodeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+nodeToken)
 	}
-	resp, err := s.outboundClient(15 * time.Second).Do(req)
+	resp, err := upstream.DoHub(s.outboundClient(15*time.Second), req)
 	if err != nil {
 		return nil, err
 	}
@@ -413,7 +414,7 @@ func (s *Server) fetchHubProvider(ctx context.Context, hubURL, nodeToken, provid
 	if nodeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+nodeToken)
 	}
-	resp, err := s.outboundClient(15 * time.Second).Do(req)
+	resp, err := upstream.DoHub(s.outboundClient(15*time.Second), req)
 	if err != nil {
 		return nil, err
 	}

@@ -430,6 +430,19 @@ if (modelMapStale) {
   execFileSync('node', [join(projectRoot, 'scripts/model-catalog/build-hub-map.mjs')], { stdio: 'inherit' });
 }
 
+// Every file under edge-functions/ that exports onRequest* becomes a public
+// route, so the mirrored handlers would answer at /_hub/api/* as well. Keep one
+// export, under a name the platform does not scan for.
+function hideRoutes(source) {
+  if (!/^export (async )?function onRequest\(/m.test(source)) return source;
+  return source
+    // The fetch entry and the per-method aliases are unused once mirrored.
+    .replace(/^(\/\/[^\n]*\n)?export default \{\n[\s\S]*?^\};\n?/m, '')
+    .replace(/^export async function onRequest[A-Z]\w*\(context\) \{\n\s*return onRequest\(context\);\n\}\n\n?/gm, '')
+    .replace(/^export ((async )?function onRequest)/gm, '$1') +
+    '\nexport { onRequest as handleRoute };\n';
+}
+
 // Mirror a source tree into the edge bundle. Prunes destination files that no
 // longer exist in the source: a delete-only sync left the removed module in
 // `_hub/`, where it stayed deployed and kept counting against the edge size
@@ -447,7 +460,7 @@ function syncDirectory(srcDir, destDir) {
       syncDirectory(srcPath, destPath);
     } else if (entry.isFile() && entry.name.endsWith('.js')) {
       srcNames.add(entry.name);
-      const content = readFileSync(srcPath, 'utf8');
+      const content = hideRoutes(readFileSync(srcPath, 'utf8'));
       writeFileSync(destPath, entry.name === 'generated-presets.js' ? content :
         ['models.js', 'endpoint.js', 'probe-models.js'].includes(entry.name) ? minJS(content) : cleanJs(content), 'utf8');
     }
@@ -543,13 +556,15 @@ const writtenStubs = new Set();
 for (const { file, target } of apiRoutes) {
   const filePath = join(edgeFuncDir, file);
   mkdirSync(dirname(filePath), { recursive: true });
-  const content = `import { onRequest as handle } from '${target}';
-export async function onRequest(context) { return handle(context); }
-export async function onRequestGet(context) { return handle(context); }
-export async function onRequestPost(context) { return handle(context); }
-export async function onRequestPut(context) { return handle(context); }
-export async function onRequestPatch(context) { return handle(context); }
-export async function onRequestDelete(context) { return handle(context); }
+  const content = `import { handleRoute } from '${target}';
+import { guard } from '${target.slice(0, target.indexOf('_hub/') + 5)}lib/guard.js';
+const run = guard(handleRoute);
+export async function onRequest(context) { return run(context); }
+export async function onRequestGet(context) { return run(context); }
+export async function onRequestPost(context) { return run(context); }
+export async function onRequestPut(context) { return run(context); }
+export async function onRequestPatch(context) { return run(context); }
+export async function onRequestDelete(context) { return run(context); }
 export async function onRequestOptions() { return new Response(null, { status: 204 }); }
 `;
   writeFileSync(filePath, content, 'utf8');
@@ -623,6 +638,17 @@ if (edgeJsBytes > EDGE_TOTAL_JS_BUDGET) {
   process.exit(1);
 }
 console.log(`   ✓ edge-functions JS total ${edgeJsBytes} bytes <= ${EDGE_TOTAL_JS_BUDGET} (headroom ${EDGE_TOTAL_JS_BUDGET - edgeJsBytes})`);
+
+// 11. The Hub publishes every file under its output directory, so that directory
+// holds the console and the installer and nothing else.
+const hubStaticDir = join(projectRoot, 'hub-static');
+const HUB_STATIC_FILES = ['index.html', 'admin/index.html', 'install.sh', 'deploy/install.sh'];
+rmSync(hubStaticDir, { recursive: true, force: true });
+for (const file of HUB_STATIC_FILES) {
+  mkdirSync(dirname(join(hubStaticDir, file)), { recursive: true });
+  writeFileSync(join(hubStaticDir, file), readFileSync(join(projectRoot, file)));
+}
+console.log(`\n11. Assembled hub-static/ (${HUB_STATIC_FILES.length} files)`);
 
 console.log('\n=== ALL 5 HARD GATES PASSED! Dist bundle generated at: ===');
 console.log(distPath);

@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -570,6 +572,28 @@ func skipAlikeProvider(rest []*CandidateKey, provider string, rejected map[strin
 		}
 	}
 	return false
+}
+
+// traceConnected reports through connected whether req ever got a connection.
+// A request that failed without one says nothing about the key: every key of
+// that provider dials the same address.
+func traceConnected(req *http.Request, connected *atomic.Bool) *http.Request {
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+}
+
+// skipUnreachableProvider drops the rest of an unreachable provider from this
+// request when another provider can still answer, and cools its other keys so
+// the next requests do not each wait out the same dial.
+func (s *Scheduler) skipUnreachableProvider(rest []*CandidateKey, provider string, rejected map[string]bool, d time.Duration) {
+	if !skipAlikeProvider(rest, provider, rejected) {
+		return
+	}
+	for _, c := range rest {
+		if c != nil && c.Provider != nil && c.Provider.ID == provider && c.KeyEntry != nil {
+			s.cooldowns.applyKeyCooldown(provider, c.KeyEntry.Label, d)
+		}
+	}
 }
 
 func CheckForbiddenAlike(attempts []TryAttempt, curr TryAttempt, cm *CooldownManager) bool {

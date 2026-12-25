@@ -58,7 +58,7 @@ Edge Functions 运行在 EdgeOne 全球 3200+ 边缘节点的 **V8 Isolate Serve
 ### 1.3 文件路由与静态资源优先级
 
 1. **静态资源优先**：**如果 Edge Functions 路由与静态资源路由冲突，客户端请求将优先被路由到静态资源。**
-   - 例如 `outputDirectory: "."` 时，若根目录存在 `index.html`，访问 `/` 会直接命中静态 `index.html`（可用于兜底跳转到 `/admin`）。
+   - 本项目的 `outputDirectory` 是 `hub-static/`：构建脚本把 `index.html`、`admin/index.html`、`install.sh`、`deploy/install.sh` 放进去。目录里的所有文件都会公开发布，所以不要指向仓库根目录。`hub-static/index.html` 让访问 `/` 直接跳到 `/admin`。
 2. **目录映射规则**：基于项目根目录 `/edge-functions` 生成路由（**大小写敏感**）：
    - `/edge-functions/index.js` → `/`
    - `/edge-functions/admin.js` → `/admin`
@@ -67,6 +67,10 @@ Edge Functions 运行在 EdgeOne 全球 3200+ 边缘节点的 **V8 Isolate Serve
    - `/edge-functions/api/admin/nodes/[[default]].js` → 多级动态路径（如 `/api/admin/nodes/:id` 与 `/api/admin/nodes/:id/rotate`）
 3. **函数目录自包含原则**：
    - 部署到 EdgeOne Makers 时，`/edge-functions/` 目录下的函数应保持自包含（不依赖外部目录中的 `node:*` 模块，构建产物由 `npm run build:admin` 自动同步至 `edge-functions/_lib/` 或内联打包）。
+
+4. **`/edge-functions` 下任何导出 `onRequest*` 的文件都会成为公开路由**，包括 `_hub/` 里的镜像模块。
+   构建脚本（`hideRoutes`）把镜像模块的入口改名为 `handleRoute`，只有 `api/` 下的桩导出 `onRequest*`，
+   并经 `lib/guard.js` 把未捕获异常转成 503。
 
 ### 1.4 两代架构差异（为什么不该用体积给自己设限）
 

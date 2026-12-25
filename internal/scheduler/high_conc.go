@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/khc8655/llmproxy2/internal/adapters"
@@ -775,6 +776,8 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 			queuedMillis := (openingQueued + rpmQueued).Milliseconds()
 
+			var connected atomic.Bool
+			upReq = traceConnected(upReq, &connected)
 			sendStart := time.Now()
 			onWire = true
 			attemptedUpstream = true
@@ -792,6 +795,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 				} else if kind != FailureKindClientAbort {
 					cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, lastStatus, durRateLimit, durServerError, durNetwork, durAuth)
+				}
+				if !connected.Load() && kind != FailureKindClientAbort && ctx.Err() == nil {
+					s.skipUnreachableProvider(candidates[i+1:], cand.Provider.ID, rejectedProviders, durNetwork)
 				}
 				reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 				tries = append(tries, types.Try{

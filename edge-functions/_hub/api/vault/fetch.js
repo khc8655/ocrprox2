@@ -88,30 +88,9 @@ keys: matchedKeys,
 { status: 200, headers: { 'content-type': 'application/json' } }
 );
 }
-export async function onRequest(context) {
+async function onRequest(context) {
 const kv = resolveKvBinding(context);
 const env = resolveEnv(context);
 return handleVaultFetchRequest(context.request, env, kv);
 }
-export async function onRequestGet(context) {
-return onRequest(context);
-}
-export async function onRequestPost(context) {
-return onRequest(context);
-}
-export async function onRequestPut(context) {
-return onRequest(context);
-}
-export async function onRequestPatch(context) {
-return onRequest(context);
-}
-export async function onRequestDelete(context) {
-return onRequest(context);
-}
-export default {
-async fetch(request, env, context) {
-const kv = resolveKvBinding(context || env, env?.KV || env?.EDGE_KV);
-const resolvedEnv = resolveEnv(env || context);
-return handleVaultFetchRequest(request, resolvedEnv, kv);
-},
-};
+export { onRequest as handleRoute };

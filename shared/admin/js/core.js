@@ -247,7 +247,9 @@
     input.className = 'clipboard-fallback';
     input.readOnly = true;
     input.value = value;
-    document.body.appendChild(input);
+    // Mount inside the open dialog: the dialog focus trap pulls focus that
+    // lands outside it back in, which drops the selection before the copy.
+    (activeModal() || document.body).appendChild(input);
     let copied = false;
     try {
       input.select();

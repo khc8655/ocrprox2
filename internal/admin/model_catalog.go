@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/khc8655/llmproxy2/internal/modelcatalog"
+	"github.com/khc8655/llmproxy2/internal/upstream"
 )
 
 // maxCatalogPullBytes is one byte over the store ceiling: reading one excess
@@ -126,7 +127,7 @@ func (s *Server) handleModelCatalogSync(w http.ResponseWriter, r *http.Request) 
 
 	client := s.outboundClient(30 * time.Second)
 
-	resp, err := client.Do(req)
+	resp, err := upstream.DoHub(client, req)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "hub_catalog_unreachable", "detail": err.Error()})
