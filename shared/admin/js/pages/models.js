@@ -94,6 +94,11 @@
       .map(source => [JSON.stringify([source.provider, upstreamOf(source, name)]), source])).values()];
   }
 
+  // 模型：一家供应商的一个上游模型，可绑定多把 Key。路由：不同供应商或不同上游模型。
+  function isRouteModel(candidates, name) {
+    return modelSourceGroups(candidates || [], name).length > 1;
+  }
+
   function modelSourceSummary(candidates, name) {
     const providers = providerCount(candidates);
     if (providers > 1) return `${providers} 家供应商`;
@@ -175,19 +180,6 @@
       return candStatusHtml(candidate);
     }
     return keyHealthFlag(key) === true ? dotWord('ok', 'Key 已验证') : dotWord('off', '未测试');
-  }
-
-  function ordinaryRotationEnabled(draft) {
-    const options = draft.routing_options;
-    return routeStrategy(draft) === 'round_robin' && !options?.disable_failover &&
-      (!options || options.affinity === 'off');
-  }
-
-  function enableOrdinaryRotation(draft) {
-    draft.routing_strategy = 'round_robin';
-    draft.routing_options = { ...draft.routing_options, affinity: 'off' };
-    delete draft.routing_options.disable_failover;
-    delete draft.active_key;
   }
 
   function sourceKeyOptions(provider, current = '') {
@@ -769,10 +761,10 @@
     container.innerHTML = '';
 
     const models = state.config?.agent_models || {};
-    const sourceCounts = new Map(Object.entries(models).map(([name, model]) => [name, modelSourceGroups(model?.candidates || [], name).length]));
+    const routeNames = new Map(Object.entries(models).map(([name, model]) => [name, isRouteModel(model?.candidates, name)]));
     const countEl = $('modelsCount');
-    const routeCount = [...sourceCounts.values()].filter((count) => count > 1).length;
-    if (countEl) countEl.textContent = `${sourceCounts.size - routeCount} 个普通模型 · ${routeCount} 条路由`;
+    const routeCount = [...routeNames.values()].filter(Boolean).length;
+    if (countEl) countEl.textContent = `${routeNames.size - routeCount} 个普通模型 · ${routeCount} 条路由`;
 
     const q = state.modelQuery || '';
     const orderedKeys = Object.keys(models).sort().filter((mName) => {
@@ -806,7 +798,7 @@
     }
 
     for (const multi of [false, true]) {
-      const names = orderedKeys.filter((name) => (sourceCounts.get(name) > 1) === multi);
+      const names = orderedKeys.filter((name) => routeNames.get(name) === multi);
       if (!names.length) continue;
       const title = ce('h2');
       title.className = 'glabel';
@@ -1212,7 +1204,7 @@
     $('me_protocols').innerHTML = isHubMode() ? '' : modelProtocolStatus(modelProtocols(edDlg.draft));
     const draft = edDlg.draft;
     const count = modelSourceGroups(draft.candidates, edDlg.orig).length;
-    const multi = count > 1;
+    const multi = isRouteModel(draft.candidates, edDlg.orig);
     const source = edOrdinarySource();
     const origin = isHubMode() ? '中枢配置' : '本地配置';
     $('me_route_meta').textContent = count ? `${multi ? '路由' : '普通模型'} · ${modelSourceSummary(draft.candidates, edDlg.orig)} · ${origin}` : '';
@@ -1220,7 +1212,8 @@
     toggle('btnDelModel', !edDlg.creating);
     $('btnSaveEditModel').textContent = edDlg.creating ? '创建路由' : '保存';
     syncRouteSave();
-    const canChoose = !source && hasDispatchChoice(draft);
+    // 绑定多把 Key 的模型与路由共用同一组策略卡片。
+    const canChoose = hasDispatchChoice(draft);
     const routeMode = multi || edDlg.creating;
     $('me_source_title').textContent = routeMode ? '来源' : 'Key';
     const summary = $('me_single_source');
@@ -1228,18 +1221,10 @@
     toggle(summary, Boolean(source));
     toggle('me_add_key', Boolean(source));
     toggle('me_add_src', !source);
-    toggle('me_route_advanced', !source);
+    toggle('me_route_advanced', !source || canChoose);
     toggle('ed_route_label', canChoose);
     toggle('ed_route_strategies', canChoose);
     toggle('ed_route_options', canChoose && Boolean(routePurpose(routeStrategy(draft))));
-    const multipleKeys = Boolean(source && draft.candidates.length > 1);
-    toggle('me_key_dispatch', multipleKeys);
-    const rotates = ordinaryRotationEnabled(draft);
-    const undo = edDlg.undoKeyRotation;
-    $('me_key_dispatch_text').textContent = rotates ? '轮换可用 Key · 遇到限流或额度耗尽时切换'
-      : '当前：' + strategyLabel(routeStrategy(draft)) + (draft.routing_options?.disable_failover ? ' · 未开启故障切换' : '');
-    $('me_key_rotation').textContent = undo ? '撤销' : '启用自动轮换';
-    toggle('me_key_rotation', multipleKeys && (!rotates || Boolean(undo)));
   }
 
   function syncRouteSave() {
@@ -1635,12 +1620,8 @@
           <span id="me_route_hint" class="text-xs text-muted"></span>
         </div>
         <div class="mt-2" id="me_add_box" hidden></div>
-        <div class="fields mt-2" id="me_key_dispatch" hidden>
-          <span id="me_key_dispatch_text" class="text-sm text-muted"></span>
-          <button type="button" class="text-link" id="me_key_rotation">启用自动轮换</button>
-        </div>
       </div>
-      <label id="ed_route_label" hidden>路由策略</label>
+      <label id="ed_route_label" hidden>调度策略</label>
       <div id="ed_route_strategies" hidden>
         <div class="route-strategies" role="group" aria-labelledby="ed_route_label">
           ${MODEL_ROUTE_PURPOSES.map(({ value, label, detail }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span>${detail}</span></button>`).join('')}
@@ -1683,19 +1664,6 @@
     $('ed_m_name').addEventListener('input', () => {
       syncRouteConcurrency();
       syncRouteSave();
-    });
-    clk($('me_key_rotation'), () => {
-      if (!edOrdinarySource() || edDlg.draft.candidates.length < 2) return;
-      const keys = ['routing_strategy', 'routing_options', 'active_key'];
-      if (edDlg.undoKeyRotation) {
-        for (const key of keys) delete draft[key];
-        Object.assign(draft, edDlg.undoKeyRotation);
-        delete edDlg.undoKeyRotation;
-      } else {
-        edDlg.undoKeyRotation = Object.fromEntries(keys.filter((key) => Object.hasOwn(draft, key)).map((key) => [key, draft[key]]));
-        enableOrdinaryRotation(draft);
-      }
-      drawEdHeader();
     });
     clk($('me_add_key'), openEdAddKeyPanel);
     clk($('me_add_src'), openEdAddSourcePanel);
@@ -2284,7 +2252,7 @@
         const caption = ce('p');
         caption.className = 'text-xs text-muted';
         const count = modelSourceGroups(route.candidates, name).length;
-        caption.textContent = `${count > 1 ? '路由' : '普通模型'} · ${modelSourceSummary(route.candidates, name)} · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
+        caption.textContent = `${isRouteModel(route.candidates, name) ? '路由' : '普通模型'} · ${modelSourceSummary(route.candidates, name)} · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
         preview.replaceChildren(caption, sources);
         syncHubRouteSave();
         if (routeNameTaken(name)) { $('hubRouteName').focus(); $('hubRouteName').select(); }

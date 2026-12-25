@@ -99,7 +99,8 @@
   --fs-note: 11.5px;
   /* 全站排版基线对齐 Magpie；列表显示名使用同一套系统字体。 */
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --inventory-sub-offset: 1px;
+  --inventory-sub-offset: 3px;
+  --inventory-row-pad-y: 12px;
   --inventory-name-size: 14px;
   --inventory-status-w: 124px;
   --inventory-count-w: 96px;
@@ -2652,8 +2653,8 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 /* Keep the explicit name/summary rows; only the two inventory lists get aligned side tracks. */
 .provider-list .provider-row, #modelsList .model-list-row {
   row-gap: 0;
-  padding: var(--gap-2) var(--gap-4);
-  min-height: calc(var(--ctl-h) + 2 * var(--gap-2));
+  padding: var(--inventory-row-pad-y) var(--gap-4);
+  min-height: calc(var(--ctl-h) + 2 * var(--inventory-row-pad-y));
 }
 .provider-list .provider-row, #modelsList .model-list-row {
   display: grid;
@@ -2682,7 +2683,15 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 .provider-list .row-status .dot, #modelsList .model-list-row .row-status .dot { flex: none; }
 .provider-list .sub, #modelsList .model-list-row .sub { margin: 0; }
 .provider-list .provider-row > .who > .name, #modelsList .model-list-row > .who > .name { font-size: var(--inventory-name-size); letter-spacing: var(--inventory-name-tracking); }
-.provider-list .provider-row .sub, #modelsList .model-list-row .sub { margin-block-start: var(--inventory-sub-offset); }
+.provider-list .provider-row .sub, #modelsList .model-list-row .sub { margin-block-start: var(--inventory-sub-offset); color: var(--muted); }
+/* 名称一层、说明一层：计数退到说明的颜色，状态保持正文色。 */
+.provider-list .provider-row > .row-status, #modelsList .model-list-row > .row-status { color: var(--fg); }
+.provider-list .provider-row > .row-count, #modelsList .model-list-row > .row-count { color: var(--muted); }
+/* 模型名旁的复制与「?」只在悬停或键盘聚焦这一行时出现，触屏设备常显。 */
+@media (hover: hover) {
+  #modelsList .model-row-tools { opacity: 0; transition: opacity .12s; }
+  #modelsList .model-list-row:is(:hover, :focus-within) .model-row-tools { opacity: 1; }
+}
 .key-health { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; color: var(--fg-2); font-size: var(--fs-note); }
 .key-health-bars { display: flex; flex: none; gap: var(--key-seg-gap); }
 .key-seg { width: var(--key-seg-w); height: var(--key-seg-h); border-radius: 2px; background: var(--off); }

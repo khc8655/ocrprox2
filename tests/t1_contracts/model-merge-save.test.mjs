@@ -147,25 +147,17 @@ test('ordinary model binds keys to one upstream; differing providers or targets 
   assert.equal(result.createRoute,null);
 });
 
-test('ordinary model rotation is opt-in and keeps unrelated config and Key limits', () => {
-  const ctx = vm.createContext({window:{addEventListener(){}},state:{config:{settings:{agent_routing_strategy:'sticky_failover'}}}});
+test('a model is one provider and upstream model with any number of Keys; a route has different sources', () => {
+  const ctx = vm.createContext({window:{addEventListener(){}}});
   vm.runInContext(src,ctx);
-  const result = JSON.parse(vm.runInContext(`JSON.stringify((() => {
-    const defaults = [{}, {routing_strategy:'round_robin'}, {routing_strategy:'round_robin',routing_options:{}}].map(ordinaryRotationEnabled);
-    const existing = {active_key:'primary',force_non_stream:true,candidates:[{key_label:'primary',max_concurrency:4}],
-      routing_strategy:'round_robin',routing_options:{affinity:'session',disable_failover:true,first_byte_timeout_sec:18}};
-    const before = JSON.stringify(existing);
-    const draft = {...existing};
-    enableOrdinaryRotation(draft);
-    return {defaults,configured:ordinaryRotationEnabled(draft),draft,originalPreserved:before === JSON.stringify(existing)};
-  })())`,ctx));
-  assert.deepEqual(result.defaults,[false,true,false]);
-  assert.equal(result.configured,true);
-  assert.equal(result.originalPreserved,true);
-  assert.equal(result.draft.active_key,undefined);
-  assert.equal(result.draft.force_non_stream,true);
-  assert.equal(result.draft.candidates[0].max_concurrency,4);
-  assert.deepEqual(result.draft.routing_options,{affinity:'off',first_byte_timeout_sec:18});
+  const result = JSON.parse(vm.runInContext(`JSON.stringify([
+    isRouteModel([{provider:'p',target_model:'m',key_label:'a'}], 'x'),
+    isRouteModel([{provider:'p',target_model:'m',key_label:'a'},{provider:'p',target_model:'m',key_label:'b'}], 'x'),
+    isRouteModel([{provider:'p',target_model:'m',key_label:'a'},{provider:'q',target_model:'m',key_label:'a'}], 'x'),
+    isRouteModel([{provider:'p',target_model:'m1',key_label:'a'},{provider:'p',target_model:'m2',key_label:'a'}], 'x'),
+    isRouteModel([], 'x'),
+  ])`,ctx));
+  assert.deepEqual(result,[false,false,true,true,false]);
 });
 
 test('ordinary Key status uses local Key/target scopes and does not imply live health on Hub', () => {
