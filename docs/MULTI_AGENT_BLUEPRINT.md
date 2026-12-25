@@ -295,3 +295,4 @@ flowchart LR
 - [ ] **UI 零内联样式（仅 W5）**：无 `style="`、无 `.drawer`、总大小 `≤ 384 KiB`（`393,216 bytes`）。
 
 供应商的 AutoComplete、EndpointURLs 与适配规则的 EndpointURLs 见[供应商接口地址](ADMIN_UI_BACKEND_CONTRACT.md#供应商接口地址)。
+供应商的 PassErrors 见[供应商错误处理](ADMIN_UI_BACKEND_CONTRACT.md#供应商错误处理-pass_errors)。

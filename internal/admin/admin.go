@@ -721,6 +721,9 @@ func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 			if inP.HideClientName {
 				exP.HideClientName = true
 			}
+			if inP.PassErrors {
+				exP.PassErrors = true
+			}
 			if inP.AdapterRules != nil {
 				exP.AdapterRules = inP.AdapterRules
 			}

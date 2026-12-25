@@ -81,6 +81,7 @@ export function projectConfigForNode(node, config, presetsMap = {}) {
     if (Array.isArray(pData.protocols) && pData.protocols.length > 0) projectedProvider.protocols = pData.protocols;
     if (pData.quota_reset_at) projectedProvider.quota_reset_at = pData.quota_reset_at;
     if (pData.hide_client_name) projectedProvider.hide_client_name = true;
+    if (pData.pass_errors) projectedProvider.pass_errors = true;
 
     // Attach adapter rules directly on ProviderConfig (for Go ProxyConfig deserialization)
     // and keep top-level adapter_rules map for backward compatibility.

@@ -631,13 +631,13 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ```json
 { "provider": "minimax", "key_label": "hk-pool-01" }
 ```
-- **Response (`200 OK`)**：`provider_config` 携带中枢托管字段（`name`/`preset_id`/`preset_version`/`api_type`/`protocols`/`base_url`/`anthropic_base_url`/`model_aliases`/`hide_client_name`/`adapter_rules`/`rule_hash`）与 `keys`（标签→Key 材料映射，Full 节点入库并在回显前掩码）。`imported_keys` 为本次落地的 Vault Key 标签数组（Full 节点附加）。供应商与 Key 的启停由节点独立管理。
+- **Response (`200 OK`)**：`provider_config` 携带中枢托管字段（`name`/`preset_id`/`preset_version`/`api_type`/`protocols`/`base_url`/`anthropic_base_url`/`model_aliases`/`hide_client_name`/`pass_errors`/`adapter_rules`/`rule_hash`）与 `keys`（标签→Key 材料映射，Full 节点入库并在回显前掩码）。`imported_keys` 为本次落地的 Vault Key 标签数组（Full 节点附加）。供应商与 Key 的启停由节点独立管理。
 - **`409 Conflict`（仅 full 节点）**：目标供应商本地已存在且 `origin=local`（或历史空 origin）—— 本地新建的供应商不可再从中枢拉取，须先删除/改名：
 ```json
 { "ok": false, "error": "provider_exists_local", "provider": "minimax" }
 ```
 该冲突在导入时于配置锁内复核（合并前快照与落地之间同 ID 被并发改为本地供应商也会失败，不会把 vault Key 静默并入本地供应商）。
-- **替换语义**：整体拉取（不带 `key_label`/`keys`）时，full 节点对已存在的 vault 供应商**整体替换中枢托管字段**（`name`/`base_url`/`anthropic_base_url`/`adapter_rules`/`preset_id`/`preset_version`/`api_type`/`hide_client_name`/`rule_hash`）与 vault Key 列表——本地删过的 Key 重新拉取即恢复，中枢删掉的 Key 本地随之消失；本地仍存在的 Key 保留其启用开关。**本地 Key（`origin="local"`）与它们的启用开关原样保留**（约定 C：本地 Key 与中枢 Key 共存于同一供应商，见 §7.3.7）。按 Key 标签补拉则为增量合并，不影响其它 vault Key，也不改动已存 Key 的启用开关。`origin="local"`（及历史空 origin）的供应商与本地 Key 永不被覆盖。
+- **替换语义**：整体拉取（不带 `key_label`/`keys`）时，full 节点对已存在的 vault 供应商**整体替换中枢托管字段**（`name`/`base_url`/`anthropic_base_url`/`adapter_rules`/`preset_id`/`preset_version`/`api_type`/`hide_client_name`/`pass_errors`/`rule_hash`）与 vault Key 列表——本地删过的 Key 重新拉取即恢复，中枢删掉的 Key 本地随之消失；本地仍存在的 Key 保留其启用开关。**本地 Key（`origin="local"`）与它们的启用开关原样保留**（约定 C：本地 Key 与中枢 Key 共存于同一供应商，见 §7.3.7）。按 Key 标签补拉则为增量合并，不影响其它 vault Key，也不改动已存 Key 的启用开关。`origin="local"`（及历史空 origin）的供应商与本地 Key 永不被覆盖。
 - **其它错误**：`400 invalid_json` / `400 provider_required` / `400 vault hub url not configured`、`403`（Lite Token 不可访问 Vault）、`404 provider_not_found_or_local`（hub）、`502`（中枢不可达，或 200 响应体非 JSON 对象——该形态绝不原样回显给管理端）。
 
 #### 7.3.1.3 Full 导入路由 `POST /api/admin/routes/import`
@@ -797,3 +797,16 @@ HTTP `400`。校验在写盘前、Kernel Guard 之前完成，配置不被改动
 ### 供应商接口地址
 
 Hub、Full 与 Lite 使用供应商字段 `auto_complete`（省略时沿用 adapter_rules.auto_complete，默认 true）、`endpoint_urls`（可选对象）。键为 `chat/messages/responses/embeddings/rerank/ocr/models`。同名用户地址优先于适配文件 `adapter_rules.endpoint_urls`，清空恢复默认。独立地址为完整 HTTP(S) URL 或以单个 / 开头的路径（替换基础地址的路径及查询），不再拼接。Messages 优先使用独立 Anthropic 基址。关闭补齐时未覆盖的接口直接使用所填地址。开启时识别已有标准接口后缀，同接口保留，其他接口替换后缀，普通基址按版本规则补齐，查询参数保留。原生 OCR 使用 ocr，视觉对话默认使用 chat，指定 ocr 地址只改变目的地。地址不改变协议、认证或请求格式，Vertex 原生转换由专用适配器处理。托管地址随供应商下发，在 Full 只读。跨域会向新地址发送该供应商凭据。
+
+### 供应商错误处理 `pass_errors`
+
+供应商布尔字段 `pass_errors`，默认 `false`，Hub、Full 与 Lite 同义，对应 magpie 的 `errors=pass`。
+
+| 值 | 上游返回 HTTP 错误（非 2xx，或 200 正文里声明的错误）时 |
+|---|---|
+| `false` | 网关处理：按失败类型冷却 Key，原地重试或切换下一个来源 |
+| `true` | 原样转发：该次请求不再原地重试或切换来源，不冷却任何 Key；状态码与错误体（最多 1 MiB，已脱敏）返回客户端，并带上游的 `Content-Type`、`Retry-After` 和名称含 `ratelimit` 的响应头 |
+
+- 只作用于上游给出的 HTTP 错误。拨号、超时、断流等没有上游响应的失败仍按网关处理。
+- 错误体不做协议转换；流式响应已开始输出后，错误按现有方式写成 SSE 错误事件。
+- 属中枢托管字段：`/api/vault/fetch` 的 `provider_config` 与节点配置投影携带它，Full 重拉 vault 供应商时跟随中枢值，本地保存不能改动 vault 供应商的该字段。

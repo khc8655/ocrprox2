@@ -519,6 +519,7 @@
           "endpoint_urls": "optional HTTP(S) URL or root path per chat/messages/responses/embeddings/rerank/ocr/models, overrides adapter_rules.endpoint_urls",
           "model_aliases": "optional map of requested model name to upstream name",
           "hide_client_name": "boolean",
+          "pass_errors": "boolean (true: upstream HTTP errors go to the client as returned, asked once, no cooldown)",
           "adapter_rules": "object",
           "rule_hash": "string (same hub-computed hash the manifest publishes)",
           "keys": "object (label -> key material; masked in the full-node echo)"

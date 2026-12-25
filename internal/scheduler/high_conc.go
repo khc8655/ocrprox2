@@ -493,6 +493,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			status  int
 			body    []byte
 			headers http.Header
+			pass    bool
 		}
 	)
 
@@ -813,13 +814,16 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			lastStatus = resp.StatusCode
 
 			if resp.StatusCode != http.StatusOK {
-				errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+				errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit(cand, 4096)))
 				_ = resp.Body.Close()
-				lastErrSnippet = string(errBytes)
+				lastErrSnippet = string(errBytes[:min(len(errBytes), 4096)])
 
 				reason, errType := ClassifyFailure(resp.StatusCode, errBytes, FailureKindHTTP)
-				cooldownSec := s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
-					resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				var cooldownSec int
+				if !passesErrors(cand) {
+					cooldownSec = s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
+						resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
+				}
 				releaseSlot()
 
 				currAttempt := TryAttempt{
@@ -846,12 +850,13 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				})
 				trailParts = append(trailParts, fmt.Sprintf("%s=%d", cand.KeyTag, resp.StatusCode))
 
-				if CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) || (len(allCandidates) == 1 && resp.StatusCode == http.StatusBadRequest) {
+				if passesErrors(cand) || CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) || (len(allCandidates) == 1 && resp.StatusCode == http.StatusBadRequest) {
 					passthrough4xx = &struct {
 						status  int
 						body    []byte
 						headers http.Header
-					}{status: resp.StatusCode, body: obs.ScrubWithSecrets(errBytes, usedSecrets...), headers: resp.Header}
+						pass    bool
+					}{status: resp.StatusCode, body: obs.ScrubWithSecrets(errBytes, usedSecrets...), headers: resp.Header, pass: passesErrors(cand)}
 					abortLoop = true
 					return
 				}
@@ -890,7 +895,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				lastErrSnippet = errSnippet
 				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), kind)
 				var cooldownSec int
-				if kind == FailureKindHTTP {
+				if kind == FailureKindHTTP && !passesErrors(cand) {
 					cooldownSec = s.applyUpstreamCooldown(route, orderModelKey, cand, keyID,
 						errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 				}
@@ -918,12 +923,13 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 					RespHeaders:        tryRespHeaders,
 				})
 				trailParts = append(trailParts, fmt.Sprintf("%s=%d", cand.KeyTag, errStatus))
-				if kind == FailureKindHTTP && CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
+				if kind == FailureKindHTTP && (passesErrors(cand) || CheckForbiddenAlike(attempts, currAttempt, s.cooldowns)) {
 					passthrough4xx = &struct {
 						status  int
 						body    []byte
 						headers http.Header
-					}{status: errStatus, body: respBody, headers: resp.Header}
+						pass    bool
+					}{status: errStatus, body: respBody, headers: resp.Header, pass: passesErrors(cand)}
 					abortLoop = true
 					return
 				}
@@ -1046,6 +1052,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 	if passthrough4xx != nil {
 		w.Header().Set("Content-Type", "application/json")
+		if passthrough4xx.pass {
+			writePassedErrorHeaders(w.Header(), passthrough4xx.headers)
+		}
 		w.WriteHeader(passthrough4xx.status)
 		_, _ = w.Write(obs.ScrubWithSecrets(passthrough4xx.body, usedSecrets...))
 		s.recordFinalTrace(types.RequestTrace{

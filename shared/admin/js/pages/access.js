@@ -1,4 +1,4 @@
-// Full 接入信息与模型目录查询。
+// Full 模型页的接入卡片、模型复制与模型目录查询。
   function gatewayOrigin() {
     return location.origin || 'http://127.0.0.1:3425';
   }
@@ -70,146 +70,36 @@
     return {labels, detail};
   }
 
-  async function loadAccessCatalogRows(entries, generation, revision) {
-    const host = window.HOST;
-    const current = () => accessLoadID === generation && host.sessionRevision === revision;
-    const requests = new Map();
-    const jobs = [];
-    for (const entry of entries) {
-      entry.remaining = entry.sources.length;
-      entry.results = new Array(entry.remaining);
-      for (const [i, source] of entry.sources.entries()) {
-        const key = modelInfoKey(source.preset, source.model);
-        if (!requests.has(key)) {
-          const job = {source, targets: []};
-          requests.set(key, job);
-          jobs.push(job);
-        }
-        requests.get(key).targets.push({entry, i});
-      }
-    }
-    function paint({slot, sources, results, help, summary}) {
-      if (!slot.isConnected) return;
-      const view = accessCatalogPresentation(sources, results);
-      const metadata = view.labels.length ? view.labels.join(' · ') : view.empty;
-      const line = [summary, metadata].filter(Boolean).join(' · ');
-      slot.textContent = slot.title = line;
-      const hint = [line, view.detail].filter(Boolean).join('。');
-      // Keep the existing button (and its keyboard focus/open tooltip).
-      const button = help.querySelector('.qi');
-      const tail = help.querySelector('.tip')?.lastChild;
-      if (button && tail?.nodeType === 3) {
-        button.setAttribute('aria-label', '模型基础信息：' + hint);
-        tail.textContent = hint;
-      } else {
-        help.innerHTML = fieldHint(hint, '模型基础信息');
-      }
-    }
-    let cursor = 0;
-    async function worker() {
-      while (current() && cursor < jobs.length) {
-        const {source, targets} = jobs[cursor++];
-        let info;
-        try { info = await fetchModelInfo(source.preset, source.model); } catch (_) { info = null; }
-        if (!current()) return;
-        for (const {entry, i} of targets) {
-          entry.results[i] = info;
-          // A multi-source row may only claim capabilities shared by ALL sources.
-          // No row should need to wait for a different model's slowest request.
-          if (--entry.remaining === 0) paint(entry);
-        }
-      }
-    }
-    await Promise.all(Array.from({length: Math.min(4, jobs.length)}, worker));
-  }
-
-  function renderGatewayModels(generation, revision) {
-    const models = state.gwModels || [];
-    const rows = models.map((name) => {
-      const route = state.config?.agent_models?.[name];
-      const legacy = state.config?.kb_models?.[name] || [];
-      let protocols = modelProtocols(route);
-      if (legacy.some((source) => source?.enabled) && (!route?.enabled || !route.candidates?.length)) {
-        if (name === 'chat') protocols = modelProtocols({ candidates: legacy });
-        if (['embedding', 'reranker', 'ocr'].includes(name)) protocols = [name];
-      }
-      return { name, protocols };
-    });
-    for (const [id, protocol] of [['accessOpenAIModels', 'openai'], ['accessClaudeModels', 'anthropic']]) {
-      const count = rows.filter((row) => row.protocols.includes(protocol)).length;
-      $(id).textContent = count ? `${count} 个已配置模型` : '无已声明模型';
-    }
-    $('gwModelCount').textContent = `模型 · ${models.length}`;
-    $('btnCopyAllModels').disabled = !models.length;
-    const box = $('gwModelChips');
-    box.replaceChildren();
-    if (!models.length) {
-      const empty = ce('span');
-      empty.className = 'card-pad text-muted text-sm';
-      empty.textContent = '暂无对外模型';
-      box.appendChild(empty);
-      return;
-    }
-    const catalogRows = [];
-    for (const { name, protocols } of rows) {
-      const row = ce('div');
-      row.className = 'access-model-entry';
-      const btn = ce('button');
-      btn.type = 'button';
-      btn.className = 'text-link access-model-copy';
-      btn.innerHTML = `${lineText(name)}${window.uiIcon('copy')}`;
-      btn.title = `复制 ${name}`;
-      btn.setAttribute('aria-label', btn.title);
-      clk(btn, () => copyToClipboard(name, `已复制 ${name}`));
-      row.appendChild(btn);
-      const sources = accessCatalogSources(name, state.config);
-      const provider = '提供商：' + (accessProviderText(sources) || '暂无启用来源');
-      const protocol = protocols.map(value => PROTOCOL_LABELS[value]).join(' / ') || '无启用协议';
-      const summary = `${provider} · ${protocol}`;
-      const slot = ce('div');
-      slot.className = 'sub access-model-summary';
-      slot.textContent = slot.title = summary + (sources.length ? ' · 读取参数…' : '');
-      const help = ce('div');
-      help.className = 'access-model-help';
-      help.innerHTML = fieldHint(summary, '模型基础信息');
-      row.append(slot, help);
-      if (sources.length) catalogRows.push({slot, sources, help, summary});
-      box.appendChild(row);
-    }
-    if (catalogRows.length) void loadAccessCatalogRows(catalogRows, generation, revision);
-  }
-
+  // 模型页顶部的接入卡片（仅 Full）：网关地址、API Key，以及按协议统计的对外模型数。
   let accessLoadID = 0;
 
-  function renderAccessModelState(loading) {
-    for (const id of ['accessOpenAIModels', 'accessClaudeModels']) $(id).textContent = '—';
-    $('gwModelCount').textContent = '模型';
-    $('btnCopyAllModels').disabled = true;
-    const box = $('gwModelChips');
-    box.setAttribute('aria-busy', String(loading));
-    const message = ce('span');
-    message.className = 'card-pad text-muted text-sm';
-    message.setAttribute('role', 'status');
-    message.textContent = loading ? '正在读取模型…' : '模型列表读取失败';
-    box.replaceChildren(message);
-    if (!loading) {
-      const retry = ce('button');
-      retry.type = 'button';
-      retry.className = 'text-link';
-      retry.textContent = '重试';
-      clk(retry, renderAccessView);
-      message.append(' · ', retry);
+  function accessModelProtocols(name) {
+    const route = state.config?.agent_models?.[name];
+    const legacy = state.config?.kb_models?.[name] || [];
+    if (legacy.some((source) => source?.enabled) && (!route?.enabled || !route.candidates?.length)) {
+      if (name === 'chat') return modelProtocols({ candidates: legacy });
+      if (['embedding', 'reranker', 'ocr'].includes(name)) return [name];
     }
+    return modelProtocols(route);
   }
 
-  async function renderAccessView() {
+  function paintAccessCounts() {
+    const models = state.gwModels;
+    for (const [id, protocol] of [['accessOpenAIModels', 'openai'], ['accessClaudeModels', 'anthropic']]) {
+      const count = models ? models.filter((name) => accessModelProtocols(name).includes(protocol)).length : 0;
+      $(id).textContent = !models ? '' : count ? `${count} 个已配置模型` : '无已声明模型';
+    }
+    const copyAll = $('btnCopyAllModels');
+    copyAll.disabled = !models?.length;
+    copyAll.title = models ? `复制网关对外的 ${models.length} 个模型名，换行分隔` : '模型列表读取失败';
+  }
+
+  async function renderAccessCard() {
+    if (isHubMode() || !$('gwCopyChips')) return;
     const values = accessCopyValues();
     $('accessOpenAI').title = $('accessOpenAI').textContent = values.openai;
     $('accessClaude').title = $('accessClaude').textContent = values.claude;
-    const key = values.key;
-    $('accessKey').textContent = key
-      ? maskKeyForDisplay(key)
-      : '未配置，可在设置中生成';
+    $('accessKey').textContent = values.key ? maskKeyForDisplay(values.key) : '未配置，可在设置中生成';
     const copyLabels = { openai: 'OpenAI 兼容地址', claude: 'Anthropic 地址', key: 'API Key' };
     $('gwCopyChips').querySelectorAll('[data-copy]').forEach((btn) => {
       const kind = btn.dataset.copy;
@@ -217,20 +107,59 @@
       btn.innerHTML = `${window.uiIcon('copy')}复制`;
       btn.onclick = () => copyToClipboard(accessCopyValues()[kind], `已复制 ${copyLabels[kind]}`);
     });
-    $('btnCopyAllModels').innerHTML = `${window.uiIcon('copy')}复制全部`;
-    $('btnCopyAllModels').onclick = () => copyToClipboard((state.gwModels || []).join('\n'), '已复制全部模型');
+    const copyAll = $('btnCopyAllModels');
+    copyAll.innerHTML = `${window.uiIcon('copy')}复制全部`;
+    copyAll.onclick = () => copyToClipboard((state.gwModels || []).join('\n'), '已复制全部模型');
+    // Re-read on every visit: routes and keys change on other tabs.
     const loadID = ++accessLoadID;
     const revision = window.HOST.sessionRevision;
-    renderAccessModelState(true);
     const info = await window.HOST.getAccessInfo().catch(() => null);
     if (loadID !== accessLoadID || revision !== window.HOST.sessionRevision) return;
-    if (!info?.ok || !Array.isArray(info.models)) {
-      renderAccessModelState(false);
-      return;
-    }
-    state.gwModels = info.models;
-    $('gwModelChips').removeAttribute('aria-busy');
-    renderGatewayModels(loadID, revision);
+    state.gwModels = info?.ok && Array.isArray(info.models) ? info.models : null;
+    paintAccessCounts();
+  }
+
+  // 查询一行模型的全部来源后更新「?」的文字。只改已有按钮和浮层文字，
+  // 保留键盘焦点与已打开的浮层；行已被重建时不再写入。
+  async function loadAccessModelHelp(help, base, sources) {
+    const results = await Promise.all(sources.map((source) =>
+      Promise.resolve(fetchModelInfo(source.preset, source.model)).catch(() => null)));
+    if (!help.isConnected) return false;
+    const view = accessCatalogPresentation(sources, results);
+    const line = [base, view.labels.length ? view.labels.join(' · ') : view.empty].join(' · ');
+    const hint = [line, view.detail].filter(Boolean).join('。');
+    help.querySelector('.qi')?.setAttribute('aria-label', '模型基础信息：' + hint);
+    const tail = help.querySelector('.tip')?.lastChild;
+    if (tail) tail.textContent = hint;
+    return true;
+  }
+
+  // 模型行名称后的复制按钮与「?」（仅 Full）。「?」在悬停或聚焦时才查模型目录，
+  // 打开模型页不会一次发出整页的目录请求；结果按会话缓存（fetchModelInfo）。
+  function accessModelTools(name) {
+    const wrap = ce('span');
+    wrap.className = 'model-row-tools';
+    const copy = ce('button');
+    copy.type = 'button';
+    copy.className = 'text-link model-row-copy';
+    copy.innerHTML = window.uiIcon('copy');
+    copy.title = `复制 ${name}`;
+    copy.setAttribute('aria-label', copy.title);
+    clk(copy, () => copyToClipboard(name, `已复制 ${name}`));
+    const sources = accessCatalogSources(name, state.config);
+    const base = '提供商：' + (accessProviderText(sources) || '暂无启用来源');
+    const help = ce('span');
+    help.innerHTML = fieldHint(sources.length ? `${base} · 读取参数…` : base, '模型基础信息');
+    let asked = false;
+    const load = () => {
+      if (asked || !sources.length) return;
+      asked = true;
+      void loadAccessModelHelp(help, base, sources);
+    };
+    help.addEventListener('mouseenter', load);
+    help.addEventListener('focusin', load);
+    wrap.append(copy, help);
+    return wrap;
   }
 
   // --- Per-model capability (model catalog) ---

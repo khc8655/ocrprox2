@@ -418,7 +418,7 @@ func (s *LocalSource) PersistKeyTestState(providerID, keyID, keyLabel, checkedSe
 //     toggle survives both merge and replace.
 //
 // With replace=true (on-demand re-fetch of an existing vault provider), the hub-managed
-// fields (name/base_url/anthropic_base_url/adapter_rules/preset_id/api_type/hide_client_name)
+// fields (name/base_url/anthropic_base_url/adapter_rules/preset_id/api_type/hide_client_name/pass_errors)
 // and the vault key list are replaced wholesale with the fetched payload: keys deleted
 // locally reappear and keys removed on the Hub disappear, while locally refreshed OAuth
 // token state (newer ExpiresAt / real secret) is never clobbered by an older Hub copy.
@@ -535,6 +535,7 @@ func (s *LocalSource) mergeVaultConfig(vaultProviders map[string]*types.Provider
 				existingP.RuleHash = vp.RuleHash
 			}
 			existingP.HideClientName = vp.HideClientName
+			existingP.PassErrors = vp.PassErrors
 			// rpm_per_key is hub-managed wholesale like the fields above: 0 (the hub
 			// cleared the limit) must reach the node on re-fetch, never a one-way
 			// ratchet that keeps a stale positive value forever.
@@ -573,6 +574,7 @@ func (s *LocalSource) mergeVaultConfig(vaultProviders map[string]*types.Provider
 				existingP.RuleHash = vp.RuleHash
 			}
 			existingP.HideClientName = vp.HideClientName
+			existingP.PassErrors = vp.PassErrors
 			// rpm_per_key is hub-managed wholesale like the fields above: 0 (the hub
 			// cleared the limit) must reach the node on re-fetch, never a one-way
 			// ratchet that keeps a stale positive value forever.
@@ -996,6 +998,7 @@ func enforceVaultLock(target, source *types.ProxyConfig) error {
 			p.PresetVersion = srcP.PresetVersion
 			p.APIType = srcP.APIType
 			p.HideClientName = srcP.HideClientName
+			p.PassErrors = srcP.PassErrors
 			if srcP.AdapterRules != nil {
 				rulesCopy := *srcP.AdapterRules
 				p.AdapterRules = &rulesCopy

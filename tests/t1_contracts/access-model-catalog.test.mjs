@@ -54,26 +54,6 @@ test('Different and unknown sources do not become a single route context limit',
   }
 });
 
-test('Catalog table limits concurrency, deduplicates pairs and discards old session data', async () => {
-  let writes = 0, calls = 0;
-  const resolve = [];
-  const window = {HOST:{sessionRevision:0}};
-  const ctx = fixture({window});
-  ctx.fetchModelInfo = () => {
-    calls++;
-    return new Promise(r => resolve.push(r));
-  };
-  const slot = {isConnected:true,set textContent(_) {writes++;}};
-  const row = model => ({slot,sources:[{preset:'p',model}]});
-  const task = ctx.loadAccessCatalogRows([row('a'),row('a'),row('b'),row('c'),row('d'),row('e')],0,0);
-  assert.equal(calls,4);
-  window.HOST.sessionRevision = 1;
-  resolve.forEach(r => r({ok:true,found:true,context_tokens:960000}));
-  await task;
-  assert.equal(calls,4);
-  assert.equal(writes,0);
-});
-
 test('Access keeps distinct enabled providers sharing one catalog match and shows each name once', () => {
   const ctx = fixture();
   const providers = {a:{name:'示例 A',preset_id:'same'},b:{name:'示例 B',preset_id:'same'},
@@ -89,58 +69,45 @@ test('Access keeps distinct enabled providers sharing one catalog match and show
   assert.equal(ctx.accessProviderText(ctx.accessCatalogSources('public',cfg)),'示例 A（a）、示例 A（b）');
 });
 
-function catalogRow(...models) {
-  const button={setAttribute(k,v){this[k]=v;}}, tail={nodeType:3,textContent:'original help'};
-  const help={
+function helpEl() {
+  const button={setAttribute(k,v){this[k]=v;}}, tail={nodeType:3,textContent:'提供商：示例 · 读取参数…'};
+  return {isConnected:true,button,tail,
     querySelector(css){return css==='.qi'?button:css==='.tip'?{lastChild:tail}:null;},
-    set innerHTML(_) {assert.fail('replacing the existing focused help button');}
-  };
-  return {slot:{isConnected:true,textContent:'读取参数…'},help,button,tail,summary:'提供商：示例',
-    sources:models.map(model=>({preset:'demo',model,providerId:model,providerName:'示例 '+model}))};
+    set innerHTML(_) {assert.fail('replacing the existing focused help button');}};
 }
+const src = (...models) => models.map(model=>({preset:'demo',model,providerId:model,providerName:'示例 '+model}));
 
-test('each ready row paints without waiting for a stalled model, while a multi-source row waits for all its own sources', async()=>{
-  const ctx=fixture({window:{HOST:{sessionRevision:1}}}), pending=new Map(),calls=[];
-  ctx.fetchModelInfo=(preset,id)=>{
-    calls.push(id);
-    return new Promise((yes,no)=>pending.set(id,{yes,no}));
-  };
-  const slow=catalogRow('slow'), fast=catalogRow('fast'), mixed=catalogRow('fast','fail'),
-    unknown=catalogRow('none'), failed=catalogRow('fail');
-  const run=ctx.loadAccessCatalogRows([slow,fast,mixed,unknown,failed],0,1);
-  assert.deepEqual(calls,['slow','fast','fail','none']); // same pairs across rows are queried only once.
-  pending.get('fast').yes({ok:true,found:true,context_tokens:128000});
-  pending.get('none').yes({ok:true,found:false});
-  await new Promise(r=>setImmediate(r));
-  assert.match(fast.slot.textContent,/上下文 128K/);
-  assert.match(fast.button['aria-label'],/模型基础信息：.*上下文 128K/);
-  assert.match(fast.tail.textContent,/示例 fast/);
-  assert.match(unknown.slot.textContent,/目录未收录/);
-  assert.equal(mixed.slot.textContent,'读取参数…');
-  assert.equal(slow.slot.textContent,'读取参数…');
-  pending.get('fail').no(new Error('simulated unavailable'));
-  await new Promise(r=>setImmediate(r));
-  assert.match(failed.slot.textContent,/参数暂不可用/);
-  assert.match(mixed.slot.textContent,/能力随来源/);
-  assert.doesNotMatch(mixed.slot.textContent,/128K/);
-  assert.match(mixed.tail.textContent,/示例 fail · fail：目录查询暂不可用/);
-  assert.equal(slow.slot.textContent,'读取参数…');
-  pending.get('slow').yes({ok:true,found:true,context_tokens:32000});
-  await run;
-  assert.match(slow.slot.textContent,/32K/);
+test('hover help names shared catalog limits and updates the existing button in place', async()=>{
+  const ctx=fixture(), calls=[];
+  ctx.fetchModelInfo=(preset,id)=>{calls.push(id);return Promise.resolve({ok:true,found:true,context_tokens:128000});};
+  const help=helpEl();
+  assert.equal(await ctx.loadAccessModelHelp(help,'提供商：示例',src('fast')),true);
+  assert.deepEqual(calls,['fast']);
+  assert.match(help.tail.textContent,/上下文 128K/);
+  assert.match(help.button['aria-label'],/^模型基础信息：.*上下文 128K/);
 });
 
-test('late responses do not repaint a disconnected row or a superseded page generation',async()=>{
-  const ctx=fixture({window:{HOST:{sessionRevision:1}}}), pending=new Map();
-  ctx.fetchModelInfo=(p,m)=>new Promise(resolve=>pending.set(m,resolve));
-  const detached=catalogRow('detached'),old=catalogRow('old');
-  const run=ctx.loadAccessCatalogRows([detached,old],0,1);
-  detached.slot.isConnected=false;
-  pending.get('detached')({ok:true,found:false});
-  await new Promise(r=>setImmediate(r));
-  vm.runInContext('++accessLoadID',ctx);
-  pending.get('old')({ok:true,found:false});
-  await run;
-  assert.equal(detached.slot.textContent,'读取参数…');
-  assert.equal(old.slot.textContent,'读取参数…');
+test('hover help does not claim one limit for differing or failed sources', async()=>{
+  const ctx=fixture();
+  ctx.fetchModelInfo=(preset,id)=>id==='fail'?Promise.reject(new Error('simulated')):Promise.resolve({ok:true,found:true,context_tokens:128000});
+  const mixed=helpEl();
+  await ctx.loadAccessModelHelp(mixed,'提供商：示例',src('fast','fail'));
+  assert.match(mixed.tail.textContent,/能力随来源/);
+  assert.doesNotMatch(mixed.tail.textContent.split('。')[0],/128K/);
+  assert.match(mixed.tail.textContent,/示例 fail · fail：目录查询暂不可用/);
+  const failed=helpEl();
+  await ctx.loadAccessModelHelp(failed,'提供商：示例',src('fail'));
+  assert.match(failed.tail.textContent,/参数暂不可用/);
+});
+
+test('a late answer does not repaint help whose row was rebuilt', async()=>{
+  const ctx=fixture();
+  let resolve;
+  ctx.fetchModelInfo=()=>new Promise(r=>{resolve=r;});
+  const help=helpEl();
+  const run=ctx.loadAccessModelHelp(help,'提供商：示例',src('late'));
+  help.isConnected=false;
+  resolve({ok:true,found:false});
+  assert.equal(await run,false);
+  assert.equal(help.tail.textContent,'提供商：示例 · 读取参数…');
 });

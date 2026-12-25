@@ -399,6 +399,7 @@ describe('EdgeOne Makers Lightweight Hub Test Suite', () => {
               origin: 'vault',
               enabled: true,
               hide_client_name: true,
+              pass_errors: true,
               base_url: 'https://api.minimaxi.com/v1',
               api_keys: [
                 { id: 'k_shared', label: 'shared-pool', key: 'sk-shared-key-111', enabled: true, origin: 'vault' },
@@ -462,6 +463,7 @@ describe('EdgeOne Makers Lightweight Hub Test Suite', () => {
       // 2. minimax provider MUST EXIST
       assert.ok(projData.payload.providers.minimax, 'Shared provider must be present');
       assert.equal(projData.payload.providers.minimax.hide_client_name, true, 'hide_client_name flag must project to nodes');
+      assert.equal(projData.payload.providers.minimax.pass_errors, true, 'pass_errors flag must project to nodes');
       // 3. local private key MUST NOT EXIST in minimax
       const returnedKeys = projData.payload.providers.minimax.api_keys;
       assert.equal(returnedKeys.length, 1);
@@ -556,6 +558,8 @@ describe('EdgeOne Makers Lightweight Hub Test Suite', () => {
         'manifest and fetch must stamp the same rule_hash for the same provider state');
       assert.equal(ftData.provider_config.rpm_per_key, 60,
         'fetch carries the provider-wide RPM ceiling; without it a node re-fetch resets the limit to 0');
+      assert.equal(ftData.provider_config.pass_errors, false,
+        'fetch always carries pass_errors so a node re-fetch follows the hub value');
 
       // 3. Fetch local key -> 404
       const ftPrivReq = makeAdminReq('POST', '/api/vault/fetch', {

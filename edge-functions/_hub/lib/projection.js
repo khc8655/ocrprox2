@@ -59,6 +59,7 @@ if (pData.rpm_per_key) projectedProvider.rpm_per_key = pData.rpm_per_key;
 if (Array.isArray(pData.protocols) && pData.protocols.length > 0) projectedProvider.protocols = pData.protocols;
 if (pData.quota_reset_at) projectedProvider.quota_reset_at = pData.quota_reset_at;
 if (pData.hide_client_name) projectedProvider.hide_client_name = true;
+if (pData.pass_errors) projectedProvider.pass_errors = true;
 if (pData.adapter_rules && Object.keys(pData.adapter_rules).length > 0) {
 projectedProvider.adapter_rules = pData.adapter_rules;
 projectedAdapterRules[pId] = pData.adapter_rules;

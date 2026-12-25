@@ -986,6 +986,7 @@ func TestLocalSource_EnforceVaultLock(t *testing.T) {
 				PresetID:         "evil-preset",
 				APIType:          "openai",
 				HideClientName:   true,
+				PassErrors:       true,
 				Origin:           "vault",
 				Enabled:          true,
 				AdapterRules:     &types.AdapterRules{AuthPrefix: "X-Key ", StripParams: []string{"bar"}},
@@ -1018,6 +1019,9 @@ func TestLocalSource_EnforceVaultLock(t *testing.T) {
 	}
 	if p.HideClientName {
 		t.Errorf("field lock: expected hide_client_name restored, got %v", p.HideClientName)
+	}
+	if p.PassErrors {
+		t.Errorf("field lock: expected pass_errors restored, got %v", p.PassErrors)
 	}
 	if p.AdapterRules == nil || p.AdapterRules.AuthPrefix != "Bearer " || len(p.AdapterRules.StripParams) != 1 || p.AdapterRules.StripParams[0] != "foo" {
 		t.Errorf("field lock: expected adapter_rules restored, got %+v", p.AdapterRules)
@@ -1064,6 +1068,7 @@ func TestLocalSource_MergeVaultConfig_ReplaceBranch(t *testing.T) {
 				PresetID:         "deepseek",
 				APIType:          "openai",
 				HideClientName:   true,
+				PassErrors:       true,
 				Origin:           "vault",
 				Enabled:          true,
 				AdapterRules:     &types.AdapterRules{AuthPrefix: "Bearer ", StripParams: []string{"foo"}},
@@ -1140,7 +1145,7 @@ func TestLocalSource_MergeVaultConfig_ReplaceBranch(t *testing.T) {
 
 	p := snap.Config.Providers["ds"]
 	if p.BaseURL != "https://hub.example/v1" || p.AnthropicBaseURL != "https://hub.example/anthropic" ||
-		p.PresetID != "hub-preset" || p.APIType != "anthropic" || p.HideClientName || p.RuleHash != "hash-2" {
+		p.PresetID != "hub-preset" || p.APIType != "anthropic" || p.HideClientName || p.PassErrors || p.RuleHash != "hash-2" {
 		t.Errorf("replace: hub-managed fields not replaced wholesale: %+v", p)
 	}
 	if p.AdapterRules == nil || p.AdapterRules.AuthPrefix != "X-Key " || len(p.AdapterRules.StripParams) != 1 || p.AdapterRules.StripParams[0] != "bar" {

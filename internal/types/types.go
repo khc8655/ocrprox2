@@ -49,6 +49,7 @@ type ProviderConfig struct {
 	RPMPerKey        int               `json:"rpm_per_key,omitempty"`
 	QuotaResetAt     string            `json:"quota_reset_at,omitempty"`   // Magpie 每日配额重置时间，如 "00:00+08:00"
 	HideClientName   bool              `json:"hide_client_name,omitempty"` // 仿 Magpie user-agent 开关：默认 false 透传客户端 User-Agent；开启后隐藏客户端名称
+	PassErrors       bool              `json:"pass_errors,omitempty"`      // 仿 Magpie errors=pass：上游 HTTP 错误只请求一次、不冷却，原样交给客户端
 	APIKeys          []*KeyEntry       `json:"api_keys"`
 	ModelAliases     map[string]string `json:"model_aliases,omitempty"`
 	AdapterRules     *AdapterRules     `json:"adapter_rules,omitempty"`

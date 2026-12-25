@@ -95,6 +95,7 @@ export async function handleVaultFetchRequest(request, env, kv) {
         ...(pData.model_aliases ? { model_aliases: pData.model_aliases } : {}),
         ...(Array.isArray(pData.protocols) ? { protocols: pData.protocols } : {}),
         hide_client_name: Boolean(pData.hide_client_name),
+        pass_errors: Boolean(pData.pass_errors),
         rpm_per_key: Number(pData.rpm_per_key) || 0,
         adapter_rules: rules || {},
         rule_hash: ruleHash(rules || {}, pData),

@@ -103,6 +103,10 @@
   --inventory-name-size: 14px;
   --inventory-status-w: 124px;
   --inventory-count-w: 96px;
+  --inventory-health-w: 148px;
+  --key-seg-w: 14px;
+  --key-seg-h: 6px;
+  --key-seg-gap: 3px;
   --inventory-narrow-share: 35%;
   --inventory-name-tracking: -.005em;
   --lh-ui: 1.4;
@@ -2077,7 +2081,8 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   background-color: var(--ok);
 }
 
-/* Full 接入信息。 */
+/* Full 模型页顶部的接入卡片。 */
+.models-access { margin-block-end: var(--gap-4); }
 .access-copy-row {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
@@ -2092,21 +2097,12 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 .access-copy-row > .btn { grid-area: copy; }
 .access-field-label { grid-area: label; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .access-copy-value { grid-area: value; color: var(--fg-2); font-size: var(--fs-note); }
-/* Two lines: copyable ID, then a single provider/protocol/catalog summary.
-   Help is outside the clipped summary so it remains usable on narrow screens. */
-.access-model-entry {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "identity help" "summary help";
-  column-gap: var(--gap-2);
-  align-items: center;
-}
-.access-model-entry + .access-model-entry { border-top: 1px solid var(--line-2); }
-.access-model-copy { grid-area: identity; display: inline-flex; align-items: center; justify-self: start; gap: var(--gap-2); min-width: 0; max-width: 100%; color: var(--fg); font-weight: 500; text-align: start; }
-.access-model-copy svg { color: var(--muted); flex-shrink: 0; }
-.access-model-summary { grid-area: summary; min-width: 0; color: var(--fg-meta); }
-.access-model-help { grid-area: help; }
-.access-model-note { margin: var(--gap-2) var(--gap-1) 0; }
+/* Model name, then its copy button and catalog help (Full). */
+#modelsList .model-list-row > .who > .name { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; }
+#modelsList .model-row-open { min-width: 0; flex: 0 1 auto; }
+.model-row-tools { display: inline-flex; flex: none; align-items: center; gap: var(--gap-1); }
+.model-row-copy { display: inline-flex; color: var(--muted); }
+.model-row-copy:hover, .model-row-copy:focus-visible { color: var(--fg); }
 #btnCopyAllModels svg { vertical-align: middle; margin-inline-end: var(--gap-1); }
 #presetSyncRows:not(:empty) > .srow2:first-child,
 #systemUpdateBox:not([hidden]) + #configBackupRows > .srow2:first-child {
@@ -2653,7 +2649,7 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 }
 
 /* Keep the explicit name/summary rows; only the two inventory lists get aligned side tracks. */
-.provider-list .provider-row, #modelsList .model-list-row, .access-model-entry {
+.provider-list .provider-row, #modelsList .model-list-row {
   row-gap: 0;
   padding: var(--gap-2) var(--gap-4);
   min-height: calc(var(--ctl-h) + 2 * var(--gap-2));
@@ -2664,13 +2660,13 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   align-items: center;
 }
 /* Columns resolve from the list width, never from individual labels. */
-.provider-list .provider-row { grid-template-columns: auto minmax(0, 1fr) var(--inventory-status-w) var(--inventory-count-w) auto; }
+.provider-list .provider-row { grid-template-columns: auto minmax(0, 1fr) var(--inventory-health-w) var(--inventory-status-w) auto; }
 .provider-list .provider-row > :is(.av, .avatar-initial) { grid-area: 1 / 1 / 3 / 2; }
 .provider-list .provider-row > .who, #modelsList .model-list-row > .who { display: contents; }
 .provider-list .provider-row > .who > .name { grid-area: 1 / 2; }
 .provider-list .provider-row > .who > .sub { grid-area: 2 / 2; }
-.provider-list .provider-row > .row-status { grid-area: 1 / 3 / 3 / 4; }
-.provider-list .provider-row > .row-count { grid-area: 1 / 4 / 3 / 5; }
+.provider-list .provider-row > .row-extra { grid-area: 1 / 3 / 3 / 4; min-width: 0; }
+.provider-list .provider-row > .row-status { grid-area: 1 / 4 / 3 / 5; }
 .provider-list .provider-row > .row-chev { grid-area: 1 / 5 / 3 / 6; justify-self: end; display: block; }
 #modelsList .model-list-row { grid-template-columns: minmax(0, 1fr) var(--inventory-status-w) var(--inventory-count-w) auto; }
 #modelsList .model-list-row > .who > .name { grid-area: 1 / 1; }
@@ -2683,17 +2679,16 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 .provider-list .provider-row > .row-count, #modelsList .model-list-row > .row-count { display: block; overflow: hidden; text-overflow: ellipsis; text-align: end; }
 .provider-list .row-status > :last-child, #modelsList .model-list-row .row-status > :last-child { overflow: hidden; text-overflow: ellipsis; }
 .provider-list .row-status .dot, #modelsList .model-list-row .row-status .dot { flex: none; }
-.provider-list .sub, #modelsList .model-list-row .sub, .access-model-summary { margin: 0; }
+.provider-list .sub, #modelsList .model-list-row .sub { margin: 0; }
 .provider-list .provider-row > .who > .name, #modelsList .model-list-row > .who > .name { font-size: var(--inventory-name-size); letter-spacing: var(--inventory-name-tracking); }
 .provider-list .provider-row .sub, #modelsList .model-list-row .sub { margin-block-start: var(--inventory-sub-offset); }
-.provider-disabled { margin-block-start: var(--gap-4); }
-.provider-disabled > summary {
-  width: fit-content;
-  margin-block-end: var(--gap-2);
-  color: var(--fg-2);
-  font-size: var(--fs-note);
-  cursor: pointer;
-}
+.key-health { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; color: var(--fg-2); font-size: var(--fs-note); }
+.key-health-bars { display: flex; flex: none; gap: var(--key-seg-gap); }
+.key-seg { width: var(--key-seg-w); height: var(--key-seg-h); border-radius: 2px; background: var(--off); }
+.key-seg--ok { background: var(--ok); }
+.key-seg--warn { background: var(--warn); }
+.key-seg--err { background: var(--err); }
+.row--off .key-seg { background: var(--off); }
 
 @media (max-width: 768px) {
   #viewProviders .view-actions { width: 100%; }
@@ -2702,9 +2697,9 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 
 @media (max-width: 640px) {
   /* Stack two distinct fields on narrow screens, without wrapping either. */
-  .provider-list .provider-row { grid-template-columns: auto minmax(0, 1fr) min(var(--inventory-status-w), var(--inventory-narrow-share)) auto; }
+  .provider-list .provider-row { grid-template-columns: auto minmax(0, 1fr) min(var(--inventory-health-w), var(--inventory-narrow-share)) auto; }
   .provider-list .provider-row > .row-status { grid-area: 1 / 3; }
-  .provider-list .provider-row > .row-count { grid-area: 2 / 3; }
+  .provider-list .provider-row > .row-extra { grid-area: 2 / 3; display: block; }
   .provider-list .provider-row > .row-chev { grid-area: 1 / 4 / 3 / 5; }
   #modelsList .model-list-row { grid-template-columns: minmax(0, 1fr) min(var(--inventory-status-w), var(--inventory-narrow-share)) auto; }
   #modelsList .model-list-row > .row-status { grid-area: 1 / 2; }
@@ -3372,5 +3367,4 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 .endpoint-preview { grid-template-columns: auto minmax(0, 1fr) auto; }
 .endpoint-preview output { overflow-wrap: anywhere; color: var(--fg-2); }
 .endpoint-row .btn { min-width: 76px; }
-#me_probe, #am_probe { width: auto; }
 .dlg-secline:has(#me_probe) { flex-wrap: wrap; }

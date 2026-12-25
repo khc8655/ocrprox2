@@ -321,13 +321,28 @@
   }
 
   // Routes can serve several APIs. A probe choice never changes routing.
-  function probeTypePicker(id, name = '') {
-    if (isHubMode()) return '';
+  const probePickers = new Map();
+  function probeTypePicker(id) {
+    return isHubMode() ? '' : `<div id="${id}_slot"></div>`;
+  }
+
+  function mountProbeTypePicker(id, name, onChange) {
+    const slot = $(`${id}_slot`);
+    if (!slot) return;
     const options = { '': '自动', completions: 'Chat', messages: 'Messages', responses: 'Responses',
       embedding: 'Embedding', reranker: 'Rerank', ocr: 'OCR' };
-    const selected = ['embedding','reranker','ocr'].includes(name) ? name : '';
-    return `<select class="input" aria-label="测试接口" id="${id}">${Object.entries(options).map(([key,label]) =>
-      `<option value="${key}"${selected === key ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
+    const picker = makePillSelect({
+      id, sm: true, ariaLabel: '测试接口',
+      value: ['embedding', 'reranker', 'ocr'].includes(name) ? name : '',
+      options: Object.entries(options).map(([value, label]) => ({ value, label })),
+      onChange: (_value, _opt, changed) => { if (changed !== false) onChange(); },
+    });
+    probePickers.set(id, picker);
+    slot.replaceWith(picker.el);
+  }
+
+  function setProbeDisabled(id, disabled) {
+    probePickers.get(id)?.setDisabled(disabled);
   }
 
   async function testOnce({ provider, keyLabel, model, candidate }) {
@@ -348,8 +363,8 @@
   async function testWithUi({ btn, saveBtnId, outId, provider, keyLabel, model, candidate }) {
     const out = $(outId);
     const saveBtn = $(saveBtnId);
-    const picker = $(candidate ? 'me_probe' : 'am_probe');
-    if (picker) picker.disabled = true;
+    const pickerId = candidate ? 'me_probe' : 'am_probe';
+    setProbeDisabled(pickerId, true);
     if (saveBtn) saveBtn.disabled = true;
     const old = btn ? btn.textContent : '';
     if (btn) {
@@ -369,7 +384,7 @@
       }
       return null;
     } finally {
-      if (picker) picker.disabled = false;
+      setProbeDisabled(pickerId, false);
       if (btn) {
         btn.disabled = false;
         btn.textContent = old;
@@ -835,6 +850,7 @@
         });
         for (const field of row.querySelectorAll('.row-status, .row-count')) field.title = field.textContent;
         clk(row.querySelector('.model-row-open'), () => openModelEditDialog(mName));
+        if (!isHubMode()) row.querySelector('.name').append(accessModelTools(mName));
         group.appendChild(row);
       }
     }
@@ -846,7 +862,7 @@
     renderModelsList();
     const container = $('modelsList');
     if (!container) return;
-    const target = [...container.querySelectorAll('.row .name')]
+    const target = [...container.querySelectorAll('.row .model-row-open')]
       .find((el) => el.textContent === mName);
     const rowEl = target ? target.closest('.row') : null;
     if (!rowEl) return;
@@ -984,11 +1000,11 @@
       <label>Key</label><div id="am_key_slot"></div>
       ${pickerTpl('am')}
       <label>对外模型名</label><div id="am_name_box"></div>
-      ${isHubMode() ? '' : `<label for="am_probe">测试接口</label><div class="fields">${probeTypePicker('am_probe')}</div>`}
+      ${isHubMode() ? '' : `<label>测试接口</label><div class="fields">${probeTypePicker('am_probe')}</div>`}
     `;
 
     mountUsableProviderPill($('am_prov_slot'), 'am_prov', amState.provId, (val) => onAddProvChange(String(val || '')));
-    if ($('am_probe')) $('am_probe').onchange = () => resetTestOut('am_test_out');
+    mountProbeTypePicker('am_probe', '', () => resetTestOut('am_test_out'));
     toggle('am_test', !isHubMode());
     wirePicker('am', amState, amPickerHooks());
     drawAddKeySection();
@@ -1582,7 +1598,7 @@
       return;
     }
     const label = btn.textContent;
-    if ($('me_probe')) $('me_probe').disabled = true;
+    setProbeDisabled('me_probe', true);
     edDlg.testing = true;
     btn.disabled = true;
     if (saveBtn) saveBtn.disabled = true;
@@ -1609,7 +1625,7 @@
       }
       drawEdHeader();
     } finally {
-      if ($('me_probe')) $('me_probe').disabled = false;
+      setProbeDisabled('me_probe', false);
       edDlg.testing = false;
       btn.disabled = false;
       btn.textContent = label;
@@ -1624,7 +1640,7 @@
     box.innerHTML = `
       <label for="ed_m_name">对外模型名</label>
       <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="${edDlg.creating ? '填写对外模型名' : '留空则用第一个来源的上游模型 ID'}"></div>
-      <div class="dlg-secline"><span id="me_source_title">来源</span>${isHubMode() ? '' : `<div class="fields"><label for="me_probe">测试接口</label>${probeTypePicker('me_probe', edDlg.orig)}<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button></div>`}</div>
+      <div class="dlg-secline"><span id="me_source_title">来源</span>${isHubMode() ? '' : `<div class="fields"><span>测试接口</span>${probeTypePicker('me_probe')}<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button></div>`}</div>
       <div class="col-full">
         <p id="me_single_source" class="text-sm text-muted" hidden></p>
         <div class="table-wrap model-candidates-wrap"><table class="data-table data-table--compact sources-table">
@@ -1701,11 +1717,11 @@
     });
     clk($('me_add_key'), openEdAddKeyPanel);
     clk($('me_add_src'), openEdAddSourcePanel);
-    if ($('me_probe')) $('me_probe').onchange = () => {
+    mountProbeTypePicker('me_probe', edDlg.orig, () => {
       resetTestOut('me_test_out');
       for (const c of draft.candidates) candidateTests.delete(c);
       drawEdCands();
-    };
+    });
     clk($('me_test_all'), () => testAllEdCandidates());
   }
 

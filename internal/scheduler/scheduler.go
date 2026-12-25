@@ -866,7 +866,7 @@ func (s *Scheduler) Dispatch(
 		attemptNumber := len(tries) + 1
 		retryDelay := time.Duration(-1)
 		scheduleRetry := func(status int, reason, kind, hint string) bool {
-			if !sticky || ident.stage == stickyNew || options.DisableFailover ||
+			if !sticky || ident.stage == stickyNew || options.DisableFailover || passesErrors(cand) ||
 				retried || i != 0 || routeCandidateID(cand) != preferred || releasedLifecycle || ctx.Err() != nil {
 				return false
 			}
@@ -1133,13 +1133,13 @@ func (s *Scheduler) Dispatch(
 			}
 
 			if resp.StatusCode != http.StatusOK {
-				errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+				errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit(cand, 1024)))
 				resp.Body.Close()
-				lastErrSnippet = string(errBytes)
+				lastErrSnippet = string(errBytes[:min(len(errBytes), 1024)])
 
 				reason, errType := ClassifyFailure(resp.StatusCode, errBytes, FailureKindHTTP)
 				var cooldownSec int
-				if !scheduleRetry(resp.StatusCode, reason, FailureKindHTTP, resp.Header.Get("Retry-After")) {
+				if !passesErrors(cand) && !scheduleRetry(resp.StatusCode, reason, FailureKindHTTP, resp.Header.Get("Retry-After")) {
 					cooldownSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
 						resp.StatusCode, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 				}
@@ -1170,8 +1170,9 @@ func (s *Scheduler) Dispatch(
 					RespHeaders:        tryRespHeaders,
 				})
 
-				// Check Magpie forbiddenAlike
-				if CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
+				// pass_errors hands the error to the client as it came; otherwise
+				// Magpie forbiddenAlike aborts on a client error.
+				if passesErrors(cand) || CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
 					// Immediate abort: it's a client error, don't burn other keys!
 					scrubbedErr := obs.ScrubWithSecrets(errBytes, usedSecrets...)
 					if stream != nil {
@@ -1180,7 +1181,11 @@ func (s *Scheduler) Dispatch(
 					if stream != nil && stream.committed {
 						stream.fail(endpoint, resp.StatusCode, "invalid_request_error", obs.ScrubStringWithSecrets(lastErrSnippet, usedSecrets...))
 					} else {
-						w.Header().Set("Content-Type", "application/json")
+						if passesErrors(cand) {
+							writePassedErrorHeaders(w.Header(), resp.Header)
+						} else {
+							w.Header().Set("Content-Type", "application/json")
+						}
 						w.WriteHeader(resp.StatusCode)
 						_, _ = w.Write(scrubbedErr)
 					}
@@ -1705,7 +1710,7 @@ func (s *Scheduler) Dispatch(
 				lastErrSnippet = errSnippet
 				reason, errType := ClassifyFailure(errStatus, []byte(errSnippet), kind)
 				var cooldownSec int
-				if kind == FailureKindHTTP && !scheduleRetry(errStatus, reason, kind, resp.Header.Get("Retry-After")) {
+				if kind == FailureKindHTTP && !passesErrors(cand) && !scheduleRetry(errStatus, reason, kind, resp.Header.Get("Retry-After")) {
 					cooldownSec = s.applyUpstreamCooldown(route, reqModel, cand, keyID,
 						errStatus, reason, resp.Header.Get("Retry-After"), durRateLimit, durServerError, durNetwork, durAuth)
 				}
@@ -1732,9 +1737,13 @@ func (s *Scheduler) Dispatch(
 					RespHeaders:        tryRespHeaders,
 				})
 
-				if kind == FailureKindHTTP && CheckForbiddenAlike(attempts, currAttempt, s.cooldowns) {
+				if kind == FailureKindHTTP && (passesErrors(cand) || CheckForbiddenAlike(attempts, currAttempt, s.cooldowns)) {
 					scrubbedErr := obs.ScrubWithSecrets(respBody, usedSecrets...)
 					w.Header().Set("Content-Type", "application/json")
+					if passesErrors(cand) {
+						writePassedErrorHeaders(w.Header(), resp.Header)
+						w.Header().Set("Content-Type", "application/json")
+					}
 					w.WriteHeader(errStatus)
 					_, _ = w.Write(scrubbedErr)
 

@@ -24,7 +24,6 @@
           <button class="seg-btn" id="navNodes" data-tab="nodes" type="button" hidden>节点</button>
           <button class="seg-btn" id="navProviders" data-tab="providers" type="button">供应商</button>
           <button class="seg-btn" id="navModels" data-tab="models" type="button">模型</button>
-          <button class="seg-btn" id="navAccess" data-tab="access" type="button">接入信息</button>
           <button class="seg-btn" id="navSettings" data-tab="settings" type="button">设置</button>
         </div>
       </nav>
@@ -230,12 +229,32 @@
       <div class="view-header">
         <span class="view-count" id="modelsCount"></span>
         <div class="view-actions">
+          <button class="btn" id="btnCopyAllModels" type="button" hidden disabled>复制全部</button>
           <button class="btn" id="btnImportHubRoute" type="button" hidden>从 Hub 导入</button>
           <button class="btn" id="btnNewRoute" type="button">新建路由</button>
           <button class="btn btn--primary" id="btnAddModel">添加模型</button>
         </div>
       </div>
 
+      <div class="gcard models-access" id="gwCopyChips" hidden>
+        <div class="access-copy-row">
+          <span class="access-field-label">OpenAI 兼容</span>
+          <span class="access-copy-value tabular clip-text" id="accessOpenAI"></span>
+          <button class="btn btn--sm btn--ghost" type="button" data-copy="openai" aria-label="复制 OpenAI 地址">复制</button>
+          <small id="accessOpenAIModels" class="text-xs text-muted"></small>
+        </div>
+        <div class="access-copy-row">
+          <span class="access-field-label">Anthropic / Claude</span>
+          <span class="access-copy-value tabular clip-text" id="accessClaude"></span>
+          <button class="btn btn--sm btn--ghost" type="button" data-copy="claude" aria-label="复制 Claude 地址">复制</button>
+          <small id="accessClaudeModels" class="text-xs text-muted"></small>
+        </div>
+        <div class="access-copy-row">
+          <span class="access-field-label">API Key</span>
+          <span class="access-copy-value clip-text" id="accessKey"></span>
+          <button class="btn btn--sm btn--ghost" type="button" data-copy="key" aria-label="复制 API Key">复制</button>
+        </div>
+      </div>
       <div class="toolbar">
         <div class="search-box">
           <span class="search-ico" id="modelSearchIcon"></span>
@@ -393,36 +412,6 @@
     </section>
     <!-- /page:nodes -->
 
-    <!-- page:access -->
-    <section id="viewAccess" hidden>
-      <h1 class="visually-hidden">接入信息</h1>
-      <div class="gcard" id="gwCopyChips">
-        <div class="access-copy-row">
-          <span class="access-field-label">OpenAI 兼容</span>
-          <span class="access-copy-value tabular clip-text" id="accessOpenAI"></span>
-          <button class="btn btn--sm btn--ghost" type="button" data-copy="openai" aria-label="复制 OpenAI 地址">复制</button>
-          <small id="accessOpenAIModels" class="text-xs text-muted"></small>
-        </div>
-        <div class="access-copy-row">
-          <span class="access-field-label">Anthropic / Claude</span>
-          <span class="access-copy-value tabular clip-text" id="accessClaude"></span>
-          <button class="btn btn--sm btn--ghost" type="button" data-copy="claude" aria-label="复制 Claude 地址">复制</button>
-          <small id="accessClaudeModels" class="text-xs text-muted"></small>
-        </div>
-        <div class="access-copy-row">
-          <span class="access-field-label">API Key</span>
-          <span class="access-copy-value clip-text" id="accessKey"></span>
-          <button class="btn btn--sm btn--ghost" type="button" data-copy="key" aria-label="复制 API Key">复制</button>
-        </div>
-      </div>
-      <div class="glabel">
-        <span id="gwModelCount">模型</span>
-        <button class="text-link" type="button" id="btnCopyAllModels" disabled>复制全部</button>
-      </div>
-      <div class="gcard" id="gwModelChips"></div>
-      <p class="access-model-note text-xs text-muted">协议按已启用的来源配置显示。</p>
-    </section>
-    <!-- /page:access -->
 
     <!-- page:settings -->
     <section id="viewSettings" hidden>

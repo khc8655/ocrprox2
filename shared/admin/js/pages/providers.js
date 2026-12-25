@@ -1332,7 +1332,6 @@
       providers: $('viewProviders'),
       nodes: $('viewNodes'),
       activity: $('viewActivity'),
-      access: $('viewAccess'),
       settings: $('viewSettings'),
     };
 
@@ -1351,12 +1350,8 @@
       loadNodesData();
     }
 
-    if (tab === 'access') {
-      // Re-read on every visit: routes and keys change on other tabs.
-      renderAccessView();
-    }
-
     if (tab === 'models') {
+      renderAccessCard();
       if (window.HOST.capabilities.usageAndTraces) refreshModelActivity();
       refreshModelsConfig();
     }
@@ -1392,8 +1387,8 @@
     state.config = cfg;
     $('configVersionDisplay').textContent = `配置 v${cfg._version || 1}`;
     renderConfigTab(options);
-    // The user can reach Access before the initial config request completes.
-    if (state.activeTab === 'access') renderAccessView();
+    // The user can reach Models before the initial config request completes.
+    if (state.activeTab === 'models') renderAccessCard();
     if (!isHubMode() && state.activeTab === 'activity') refreshOverviewProviderNames();
   }
 
@@ -1628,7 +1623,8 @@
     const hub = isHubMode();
     const off = p.enabled === false;
     const lastUsed = hub ? lastUsedDateForProvider(pId) : state.providerLastUsed?.[pId] || '';
-    const view = { pId, p, keys, off, lastUsed, rank: 3, status: { dot: 'off', label: '已停用' } };
+    const view = { pId, p, keys, off, lastUsed, rank: 3, status: { dot: 'off', label: '已停用' },
+      keySegs: keys.map((key) => (off || key.enabled === false ? 'off' : 'ok')) };
     if (off) return view;
     if (hub) {
       view.status = lastUsed
@@ -1645,23 +1641,27 @@
     keys.forEach((key, index) => {
       if (key.enabled === false) return;
       enabled++;
-      if (keyHealthFlag(key) === false) invalid++;
-      else if (findKeyCooldown(pId, key, index).sec > 0) cooling++;
+      if (keyHealthFlag(key) === false) {
+        invalid++;
+        view.keySegs[index] = 'err';
+      } else if (findKeyCooldown(pId, key, index).sec > 0) {
+        cooling++;
+        view.keySegs[index] = 'warn';
+      }
     });
+    view.statusTitle = lastUsed ? `最近成功 ${lastUsed}`
+      : state.providerLastUsed === null ? '暂无用量数据' : '近 7 天无成功记录';
     if (!enabled) {
       view.rank = 0;
-      view.status = { dot: 'warn', label: '无启用 Key' };
+      view.status = { dot: 'warn', label: keys.length ? '无启用 Key' : '无 Key' };
     } else if (invalid) {
       view.rank = 1;
-      view.status = { dot: 'err', label: `${invalid} 把 Key 失效` };
+      view.status = { dot: 'err', label: `${invalid} 把失效` };
     } else if (cooling) {
       view.rank = 2;
-      view.status = { dot: 'warn', label: `${cooling} 把 Key 冷却中` };
-    } else if (lastUsed) {
-      view.status = { dot: 'ok', label: lastUsedWord(lastUsed) };
-      view.statusTitle = `最近成功 ${lastUsed}`;
+      view.status = { dot: 'warn', label: `${cooling} 把冷却中` };
     } else {
-      view.status = { dot: 'off', label: state.providerLastUsed === null ? '暂无用量数据' : '近 7 天无成功记录' };
+      view.status = { dot: 'ok', label: '正常' };
     }
     return view;
   }
@@ -1734,7 +1734,7 @@
         sub: eh([origin, providerProtocols(p).map(protocol => PROTOCOL_LABELS[protocol]).join(' / '),
           update ? `可更新到 ${presetVersionLabel(update)}` : ''].filter(Boolean).join(' · ')),
         status,
-        count: `${keys.length} 把 Key`,
+        extra: ' ',
         onOpen: () => {
           state.activeEditorKey = `p_${pId}`;
           state.creatingProvider = false;
@@ -1743,13 +1743,24 @@
       });
       row.dataset.provider = pId;
       paintProviderStatus(row, view);
-      row.querySelector('.row-count').title = `${keys.length} 把 Key`;
       list.appendChild(row);
     }
     return list;
   }
 
-  function paintProviderStatus(row, { status, statusTitle, rank, lastUsed }) {
+  // Key 健康条：每把 Key 一段，颜色同状态色，后跟「N/M 可用」。
+  function keyHealthHtml(segs) {
+    const ok = segs.filter((seg) => seg === 'ok').length;
+    const text = segs.length ? `${ok}/${segs.length} 可用` : '0 把';
+    const bars = (segs.length ? segs : ['off']).slice(0, 8)
+      .map((seg) => `<i class="key-seg key-seg--${seg}"></i>`).join('');
+    return `<span class="key-health"><span class="key-health-bars" aria-hidden="true">${bars}</span><span class="clip-text">${text}</span></span>`;
+  }
+
+  function paintProviderStatus(row, { status, statusTitle, rank, lastUsed, keySegs }) {
+    const health = row.querySelector('.row-extra');
+    health.innerHTML = keyHealthHtml(keySegs);
+    health.title = health.textContent;
     const cell = row.querySelector('.row-status');
     cell.firstElementChild.className = `dot dot--${status.dot}`;
     cell.lastElementChild.textContent = status.label;
@@ -1760,6 +1771,8 @@
 
   function repaintProviderStatuses(affected) {
     const rows = [...$('providersList').querySelectorAll('.provider-row:not(.row--off)')];
+    // Disabled rows sit after the enabled ones in the same list; reordering stays above them.
+    const tail = rows.length ? rows[rows.length - 1].nextElementSibling : null;
     const reportDay = isHubMode() ? hubReportDay() : '';
     let reorder = false;
     for (const row of rows) {
@@ -1777,7 +1790,7 @@
         a.querySelector('.name').firstElementChild.textContent.localeCompare(b.querySelector('.name').firstElementChild.textContent));
       const group = rows[0].parentNode;
       const focused = document.activeElement;
-      let next = null;
+      let next = tail;
       for (const row of sorted.reverse()) {
         if (row.nextElementSibling !== next) group.insertBefore(row, next);
         next = row;
@@ -1837,23 +1850,11 @@
     }
 
     const byName = (a, b) => (a.p.name || a.pId).localeCompare(b.p.name || b.pId);
+    // 一个列表：启用的按问题和最近使用排在前面，停用的灰显排在末尾，不分组。
     const enabled = views.filter((view) => !view.off);
     enabled.sort(hub ? byName : (a, b) => a.rank - b.rank || b.lastUsed.localeCompare(a.lastUsed) || byName(a, b));
-    if (enabled.length) container.appendChild(buildProviderList(enabled));
-
     const disabled = views.filter((view) => view.off).sort(byName);
-    if (disabled.length) {
-      const details = ce('details');
-      details.className = 'provider-disabled';
-      details.open = Boolean(q) || state.providerDisabledOpen;
-      const summary = ce('summary');
-      summary.textContent = `已停用 ${disabled.length} 个`;
-      details.addEventListener('toggle', () => {
-        if (!q && details.isConnected) state.providerDisabledOpen = details.open;
-      });
-      details.append(summary, buildProviderList(disabled));
-      container.appendChild(details);
-    }
+    container.appendChild(buildProviderList([...enabled, ...disabled]));
     syncProviderDialogs();
   }
 
@@ -1885,7 +1886,7 @@
   // =====================================================================
 
   function providerAdaptationContent(provider, meta) {
-    if (!providerPresetId(provider) && !provider.adapter_rules && !provider.hide_client_name) return '';
+    if (!providerPresetId(provider) && !provider.adapter_rules && !provider.hide_client_name && !provider.pass_errors) return '';
     const builtin = !provider.adapter_rules && (isHubMode() || provider.origin !== 'vault');
     const rules = provider.adapter_rules || (builtin ? meta?.adapter_rules : null);
     const notes = meta?.version && effectivePresetVersion(provider, meta) === meta.version
@@ -1897,6 +1898,7 @@
         rules?.anthropic_passback_required ? '转发 Anthropic 思考签名' : ''].filter(Boolean).join(' · ')],
       ['工具调用', rules?.normalize_choice_to_string ? '规范工具选择参数' : ''],
       ['客户端标识', provider.hide_client_name ? '隐藏客户端名称' : ''],
+      ['上游错误', provider.pass_errors ? '原样返回客户端' : ''],
       ['参数剥离', Array.isArray(rules?.strip_params) ? rules.strip_params.join('、') : ''],
       ['错误识别', rules?.rescue_from_text ? '识别响应文本中的上游错误' : ''],
       ['说明', notes],
@@ -1915,10 +1917,9 @@
     const entries = Object.entries(endpointNames);
     return `<label>自动补齐</label>
       <div class="fields"><input type="hidden" id="${prefix}_auto"><span class="text-xs text-muted" id="${prefix}_hint"></span></div>
-      <label for="${prefix}_preview">请求地址</label>
+      <label>请求地址</label>
       <div class="endpoint-preview">
-        <select class="input" id="${prefix}_preview" aria-label="预览接口">${entries.map(([key,label]) =>
-          `<option value="${key}">${key === 'ocr' ? '原生 OCR' : label}</option>`).join('')}<option value="vision">视觉 OCR</option></select>
+        <div id="${prefix}_preview_slot"></div>
         <output class="text-xs" id="${prefix}_resolved"></output>
         <button class="btn btn--ghost btn--sm" type="button" id="${prefix}_copy">复制</button>
       </div>
@@ -1943,9 +1944,16 @@
 
   function mountEndpoints(prefix, p, locked = false, meta = null) {
     const field = name => $(`${prefix}_${name}`);
-    const select = field('preview');
+    const select = makePillSelect({
+      id: `${prefix}_preview`, sm: true, ariaLabel: '预览接口', value: 'chat',
+      options: [...Object.entries(endpointNames).map(([value, label]) =>
+        ({ value, label: value === 'ocr' ? '原生 OCR' : label })), { value: 'vision', label: '视觉 OCR' }],
+      onChange: () => update(),
+    });
+    field('preview_slot').replaceWith(select.el);
+    const pick = (key) => select.setValue(key);
     const rules = Object.keys(p.adapter_rules || {}).length ? p.adapter_rules : (locked ? null : meta?.adapter_rules);
-    if ((!field('base').value && field('ant')?.value) || providerProtocols(p)[0] === 'anthropic') select.value = 'messages';
+    if ((!field('base').value && field('ant')?.value) || providerProtocols(p)[0] === 'anthropic') pick('messages');
     let resolved = '';
     const snapshot = () => JSON.stringify([field('base').value, field('ant')?.value, field('auto').value, endpointValues(prefix)]);
     let original;
@@ -1973,9 +1981,10 @@
           } catch { /* the save action validates incomplete inputs */ }
         }
       }
-      const vision = select.value === 'vision';
+      const view = select.getValue();
+      const vision = view === 'vision';
       const ocrOverride = urls.ocr || cfg.adapter_rules?.endpoint_urls?.ocr;
-      resolved = resolveEndpoint(cfg, vision ? (ocrOverride ? 'ocr' : 'chat') : select.value);
+      resolved = resolveEndpoint(cfg, vision ? (ocrOverride ? 'ocr' : 'chat') : view);
       field('resolved').textContent = resolved ? scrubUiText(resolved) : cfg.base_url ? '请检查接口地址' : '请先填写接口地址';
       field('copy').disabled = !resolved;
       field('hint').textContent = cfg.auto_complete ? '自动识别标准接口后缀' : '未单独配置的接口直接使用所填地址';
@@ -1993,19 +2002,18 @@
     mountFormSwitch(prefix + '_auto', p.auto_complete ?? presetAuto ?? true, '自动补齐', locked, update);
     for (const key of Object.keys(endpointNames)) {
       const input = field('url_' + key);
-      const show = () => { select.value = key; update(); };
+      const show = () => { pick(key); update(); };
       input.addEventListener('focus', show);
       input.addEventListener('input', show);
       field('reset_' + key).onclick = () => {
         input.value = '';
-        select.value = key;
+        pick(key);
         update();
         input.focus();
       };
     }
-    field('base').addEventListener('input', () => { select.value = 'chat'; update(); });
-    field('ant')?.addEventListener('input', () => { select.value = 'messages'; update(); });
-    select.onchange = update;
+    field('base').addEventListener('input', () => { pick('chat'); update(); });
+    field('ant')?.addEventListener('input', () => { pick('messages'); update(); });
     original = snapshot();
     field('auto').addressesChanged = () => original !== snapshot();
     field('copy').onclick = () => copyToClipboard(resolved, '请求地址已复制');
@@ -2079,7 +2087,7 @@
   }
 
   function providerAdvancedValues(prefix) {
-    return ['rpm', 'ua', 'auth_header', 'auth_prefix', 'headers'].map((field) => $(`${prefix}_${field}`)?.value || '');
+    return ['rpm', 'ua', 'errors', 'auth_header', 'auth_prefix', 'headers'].map((field) => $(`${prefix}_${field}`)?.value || '');
   }
 
   function providerAdvanced(prefix, provider, opts = {}) {
@@ -2087,7 +2095,7 @@
     const lock = disabled ? ' disabled' : '';
     const rules = provider.adapter_rules || {};
     const headers = Object.entries(rules.extra_headers || {}).map(([key, value]) => `${key}: ${value}`).join('\n');
-    const expanded = provider.rpm_per_key || provider.hide_client_name || rules.auth_header || rules.auth_prefix || headers;
+    const expanded = provider.rpm_per_key || provider.hide_client_name || provider.pass_errors || rules.auth_header || rules.auth_prefix || headers;
     return `<details class="adv-details"${id && expanded ? ' open' : ''}>
       <summary>高级</summary>
       <div class="adv-body form-2col">
@@ -2099,6 +2107,7 @@
           </div>` : ''}
         <label>供应商总 RPM</label><div id="${prefix}_rpm_slot"></div>
         <label>客户端 UA</label><div class="fields"><input type="hidden" id="${prefix}_ua"><span class="text-xs text-muted">隐藏客户端名称</span></div>
+        <label>上游错误</label><div class="fields"><input type="hidden" id="${prefix}_errors"><span class="text-xs text-muted">只请求一次，不换 Key、不冷却</span></div>
         ${id ? `<label>供应商 ID</label><div class="tabular text-sm">${eh(id)}</div>` : ''}
       </div>
     </details>`;
@@ -2113,6 +2122,7 @@
       disabled,
     }).el);
     mountFormSwitch(`${prefix}_ua`, provider.hide_client_name, '隐藏客户端名称', disabled);
+    mountFormSwitch(`${prefix}_errors`, provider.pass_errors, '原样返回客户端', disabled);
     const headerSlot = $(`${prefix}_auth_header_slot`);
     if (!headerSlot) return;
     const rules = provider.adapter_rules || {};
@@ -2176,6 +2186,7 @@
     for (const [key, value] of [
       ['rpm_per_key', rpm],
       ['hide_client_name', Boolean(val('ua'))],
+      ['pass_errors', Boolean(val('errors'))],
     ]) {
       if (value) provider[key] = value;
       else delete provider[key];

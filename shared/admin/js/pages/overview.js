@@ -147,7 +147,6 @@
 
     const navModels = $('navModels');
     const navNodes = $('navNodes');
-    const navAccess = $('navAccess');
     const statsView = $('statsView');
     const topVersionBox = $('topVersionBox');
     const cfgVaultLinkBox = $('cfgVaultLinkBox');
@@ -155,9 +154,9 @@
 
     if (navModels) navModels.hidden = false;
     if (navNodes) navNodes.hidden = !caps.nodeManager;
-    // 接入信息 only describes a gateway this console can answer for: the Hub is
-    // a config plane with no data plane of its own.
-    if (navAccess) navAccess.hidden = isHub;
+    // The access card only describes a gateway this console can answer for: the
+    // Hub is a config plane with no data plane of its own.
+    for (const id of ['gwCopyChips', 'btnCopyAllModels']) if ($(id)) $(id).hidden = isHub;
     if (statsView) statsView.hidden = !isHub;
     if (topVersionBox) topVersionBox.hidden = !caps.vaultHub;
     if (cfgVaultLinkBox) cfgVaultLinkBox.hidden = !caps.vaultClient;
