@@ -345,7 +345,7 @@
       // matching release asset, verify nothing is required beyond the binary, run it.
       // Previously this assumed the binary was already in the current directory.
       const archDetect = `ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')`;
-      const fetch = `mkdir -p ./llmproxy-data && cd ./llmproxy-data && curl -fL --retry 2 -o llmproxy "https://github.com/khc8655/ocrprox2/releases/latest/download/llmproxy-linux-\${ARCH}" && chmod +x ./llmproxy`;
+      const fetch = `mkdir -p ./llmproxy-data && cd ./llmproxy-data && curl -fL --retry 2 -o llmproxy "${opts.mirror === 'ghfast' ? 'https://gh-proxy.com/' : ''}https://github.com/khc8655/ocrprox2/releases/latest/download/llmproxy-linux-\${ARCH}" && chmod +x ./llmproxy`;
       if (role === 'full') {
         const fullAddr = opts.bind === 'public' ? `[::]:${port}` : `127.0.0.1:${port}`;
         return `${archDetect} && ${fetch} && ADMIN_PASSWORD="${adminPass}" CONFIG_DIR="$(pwd)/cfg" LLMPROXY_ROLE=full LLMPROXY_HUB_URL="${cleanHub}" LLMPROXY_NODE_TOKEN="${token}"${clientKey ? ` LLMPROXY_CLIENT_KEY="${clientKey}"` : ''}${opts.allowPrivate ? ' ALLOW_PRIVATE_IPS=true' : ''} ./llmproxy --addr="${fullAddr}"`;
@@ -365,7 +365,7 @@
     if (opts.scriptSource === 'ghraw') {
       scriptUrl = 'https://raw.githubusercontent.com/khc8655/ocrprox2/main/install.sh';
     } else if (opts.scriptSource === 'ghfast') {
-      scriptUrl = 'https://ghfast.top/https://raw.githubusercontent.com/khc8655/ocrprox2/main/install.sh';
+      scriptUrl = 'https://gh-proxy.com/https://raw.githubusercontent.com/khc8655/ocrprox2/main/install.sh';
     }
 
     const flags = [
@@ -378,7 +378,7 @@
     flags.push(`-p ${port}`);
     flags.push(bindFlag);
     if (privateFlag) flags.push(privateFlag);
-    if (opts.mirror === 'ghfast') flags.push('--mirror="https://ghfast.top"');
+    if (opts.mirror === 'ghfast') flags.push('--mirror="https://gh-proxy.com"');
     if (opts.autoYes) flags.push('-y');
     return `curl -fsSL ${scriptUrl} | sudo bash -s -- ${flags.join(' ')}`;
   }
@@ -411,7 +411,7 @@
       mode: 'install',
       port: 8787,
       scriptSource: 'hub',
-      mirror: 'auto',
+      mirror: '',
       autoYes: true,
       adminPass,
       // Listen scope and private-upstream access are the two settings that
@@ -429,7 +429,11 @@
           <button class="btn btn--sm btn--primary" data-cmd-copy type="button">复制命令</button>
         </div>
       </div>
-      <textarea class="textarea input--code" data-cmd-output readonly rows="5"></textarea>
+      <textarea class="textarea input--code" data-cmd-output readonly rows="7"></textarea>
+      <label class="form-label form-label--check mt-2" data-cmd-mirror-wrap>
+        <input type="checkbox" data-cmd-mirror>
+        <span>GitHub 加速（国内服务器建议打开，以后升级同样生效）</span>
+      </label>
       <div class="form-2col mt-2">
         ${role === 'full' ? `<label>后台登录密码</label><div class="input-row"><input class="input input--code" readonly value="${eh(adminPass)}"><button class="btn btn--sm" data-copy-admin-pass type="button">复制</button></div>` : ''}
         <label>API Key</label><div class="input-row"><input class="input input--code" readonly value="${eh(clientKey || '请以节点安装时使用的密钥为准')}">${clientKey ? '<button class="btn btn--sm" data-copy-client-key type="button">复制</button>' : ''}</div>
@@ -457,10 +461,6 @@
         <div class="form-group" data-cmd-source-wrap>
           <label class="form-label">安装脚本源</label>
           <div data-cmd-source-slot></div>
-        </div>
-        <div class="form-group" data-cmd-mirror-wrap>
-          <label class="form-label">二进制下载源</label>
-          <div data-cmd-mirror-slot></div>
         </div>
         <div class="form-group" data-cmd-yes-wrap>
           <label class="form-label">交互方式</label>
@@ -508,7 +508,7 @@
     const refresh = () => {
       const isInstall = panelState.mode === 'install';
       if (srcWrap) srcWrap.hidden = !isInstall;
-      if (mirrorWrap) mirrorWrap.hidden = !isInstall;
+      if (mirrorWrap) mirrorWrap.hidden = panelState.mode === 'docker';
       if (yesWrap) yesWrap.hidden = !isInstall;
       const port = Math.max(1, Math.min(65535, Number(panelState.port) || 8787));
       if (baseHintEl) {
@@ -535,13 +535,9 @@
     };
     mountCmdPill('[data-cmd-source-slot]', [
       { value: 'hub', label: 'Hub 同域 /install.sh (推荐)' },
-      { value: 'ghfast', label: 'ghfast.top 加速' },
+      { value: 'ghfast', label: 'gh-proxy.com 加速' },
       { value: 'ghraw', label: 'GitHub Raw 直连' },
     ], panelState.scriptSource, (v) => { panelState.scriptSource = v; refresh(); });
-    mountCmdPill('[data-cmd-mirror-slot]', [
-      { value: 'auto', label: 'GitHub 直连 + 国内自动回退' },
-      { value: 'ghfast', label: '优先走 ghfast.top 镜像' },
-    ], panelState.mirror, (v) => { panelState.mirror = v; refresh(); });
     mountCmdPill('[data-cmd-bind-slot]', [
       { value: 'local', label: '仅本机 127.0.0.1（需 ssh -L / 反代）' },
       { value: 'public', label: '对外 0.0.0.0（需自行做鉴权与防火墙）' },
@@ -557,6 +553,8 @@
       });
     });
     if (portEl) portEl.addEventListener('input', () => { panelState.port = portEl.value; refresh(); });
+    const mirrorEl = q('[data-cmd-mirror]');
+    if (mirrorEl) mirrorEl.addEventListener('change', () => { panelState.mirror = mirrorEl.checked ? 'ghfast' : ''; refresh(); });
     if (yesEl) yesEl.addEventListener('change', () => { panelState.autoYes = yesEl.checked; refresh(); });
     if (privEl) privEl.addEventListener('change', () => { panelState.allowPrivate = privEl.checked; refresh(); });
     const copyBtn = q('[data-cmd-copy]');

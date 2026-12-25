@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -64,6 +65,7 @@ func (s *Server) handleSystemVersion(w http.ResponseWriter, r *http.Request) {
 		"os":              runtime.GOOS,
 		"arch":            runtime.GOARCH,
 		"repo":            s.systemRepo(),
+		"github_mirror":   s.githubMirror(),
 	})
 }
 
@@ -117,6 +119,21 @@ func (s *Server) fetchLatestRelease(r *http.Request) (*ghLatestRelease, error) {
 	return &rel, nil
 }
 
+// latestRelease asks the releases API, and reads version.json through the mirror
+// when acceleration is on and the API cannot be reached.
+func (s *Server) latestRelease(r *http.Request) (*ghLatestRelease, error) {
+	rel, err := s.fetchLatestRelease(r)
+	mirror := s.githubMirror()
+	if err == nil || mirror == "" {
+		return rel, err
+	}
+	client := s.httpClient
+	if client == nil {
+		client = upstream.DefaultClient(12*time.Second, s.allowPrivate)
+	}
+	return s.releaseFromVersionFile(r, client, mirror, fmt.Sprintf("llmproxy-%s-%s", runtime.GOOS, runtime.GOARCH))
+}
+
 func (s *Server) handleSystemCheckUpdate(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
@@ -125,7 +142,7 @@ func (s *Server) handleSystemCheckUpdate(w http.ResponseWriter, r *http.Request)
 	ver, semver, commit := s.systemBuildInfo()
 	checkedAt := time.Now().Format("2006-01-02 15:04:05")
 
-	rel, err := s.fetchLatestRelease(r)
+	rel, err := s.latestRelease(r)
 	if err != nil {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":              true,
@@ -183,7 +200,7 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 
-	rel, err := s.fetchLatestRelease(r)
+	rel, err := s.latestRelease(r)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "failed to fetch latest release: " + err.Error()})
@@ -216,21 +233,29 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "missing or unverifiable SHA256SUMS for release asset"})
 		return
 	}
-	sumReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, checksumURL, nil)
-	if err != nil {
-		w.WriteHeader(http.StatusBadGateway)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "missing or unverifiable SHA256SUMS for release asset"})
-		return
+	mirror := s.githubMirror()
+	sumSources := []string{checksumURL}
+	for _, candidate := range githubURLs(checksumURL, mirror) {
+		if candidate != checksumURL {
+			sumSources = append(sumSources, candidate)
+		}
 	}
-	sumResp, err := client.Do(sumReq)
-	if err != nil {
-		w.WriteHeader(http.StatusBadGateway)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "missing or unverifiable SHA256SUMS for release asset"})
-		return
+	var sumBytes []byte
+	checksumFrom := ""
+	for i, source := range sumSources {
+		// The official address gets a short wait when a mirror can stand in.
+		ctx, cancel := r.Context(), context.CancelFunc(func() {})
+		if i == 0 && len(sumSources) > 1 {
+			ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+		}
+		body, err := fetchSmall(ctx, client, source)
+		cancel()
+		if err == nil {
+			sumBytes, checksumFrom = body, source
+			break
+		}
 	}
-	sumBytes, sumReadErr := io.ReadAll(io.LimitReader(sumResp.Body, 1<<20))
-	sumResp.Body.Close()
-	if sumResp.StatusCode != http.StatusOK || sumReadErr != nil {
+	if checksumFrom == "" {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "missing or unverifiable SHA256SUMS for release asset"})
 		return
@@ -264,56 +289,18 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request) {
 		exePath = resolved
 	}
 
-	binReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, downloadURL, nil)
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	binResp, err := client.Do(binReq)
-	if err != nil {
-		w.WriteHeader(http.StatusBadGateway)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "download binary failed: " + err.Error()})
-		return
-	}
-	defer binResp.Body.Close()
-	if binResp.StatusCode != http.StatusOK {
-		w.WriteHeader(http.StatusBadGateway)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": fmt.Sprintf("download HTTP %d", binResp.StatusCode)})
-		return
-	}
-
 	tmpPath := exePath + ".upgrade.tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-	if err != nil {
-		w.WriteHeader(http.StatusForbidden)
-		// The service runs unprivileged (llmproxy user) while /usr/local/bin is root-owned.
-		// Fresh installs pre-create the staging file owned by the run user and grant
-		// ReadWritePaths on the unit; older installs got neither. Point the operator at
-		// the CLI path, which runs as an admin and needs no such setup.
-		hint := "cannot write executable staging file: " + err.Error()
-		if strings.Contains(strings.ToLower(err.Error()), "permission denied") {
-			hint += "（服务用户对二进制目录无写权限：重跑一次 install.sh 可自动修复暂存文件属主；或改用 llmproxy-ctl upgrade）"
+	actualSHA, status, problem := "", 0, ""
+	for _, source := range githubURLs(downloadURL, mirror) {
+		actualSHA, status, problem = downloadVerified(r.Context(), client, source, tmpPath, expectedSHA)
+		if problem == "" || status == http.StatusForbidden {
+			break
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": hint})
-		return
 	}
-
-	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(binResp.Body, 128<<20))
-	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil || written < 1024 {
+	if problem != "" {
 		_ = os.Remove(tmpPath)
-		w.WriteHeader(http.StatusBadGateway)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "failed writing downloaded binary"})
-		return
-	}
-
-	actualSHA := hex.EncodeToString(hasher.Sum(nil))
-	if actualSHA != expectedSHA {
-		_ = os.Remove(tmpPath)
-		w.WriteHeader(http.StatusBadGateway)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": fmt.Sprintf("sha256 mismatch: expected %s, got %s", expectedSHA, actualSHA)})
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": problem})
 		return
 	}
 
@@ -329,15 +316,77 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request) {
 		"upgrading":      true,
 		"target_version": rel.TagName,
 		"sha256":         actualSHA,
+		"checksum_from":  checksumFrom,
 		"message":        fmt.Sprintf("已替换二进制至 %s，服务正在平滑重启生效...", rel.TagName),
 	})
 
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		if p, err := os.FindProcess(os.Getpid()); err == nil {
-			_ = p.Signal(syscall.SIGTERM)
+	go restartSelf(500 * time.Millisecond)
+}
+
+// restartSelf is a variable so a test can complete an upgrade without exiting.
+var restartSelf = func(after time.Duration) {
+	time.Sleep(after)
+	if p, err := os.FindProcess(os.Getpid()); err == nil {
+		_ = p.Signal(syscall.SIGTERM)
+	}
+}
+
+func fetchSmall(ctx context.Context, client *http.Client, source string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+}
+
+// downloadVerified stages source at tmpPath. A non-empty problem comes with the
+// status to answer; 403 means the staging file itself cannot be written.
+func downloadVerified(ctx context.Context, client *http.Client, source, tmpPath, expectedSHA string) (sum string, status int, problem string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return "", http.StatusInternalServerError, err.Error()
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", http.StatusBadGateway, "download binary failed: " + err.Error()
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", http.StatusBadGateway, fmt.Sprintf("download HTTP %d", resp.StatusCode)
+	}
+
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		// The service runs unprivileged (llmproxy user) while /usr/local/bin is root-owned.
+		// Fresh installs pre-create the staging file owned by the run user and grant
+		// ReadWritePaths on the unit; older installs got neither. Point the operator at
+		// the CLI path, which runs as an admin and needs no such setup.
+		hint := "cannot write executable staging file: " + err.Error()
+		if strings.Contains(strings.ToLower(err.Error()), "permission denied") {
+			hint += "（服务用户对二进制目录无写权限：重跑一次 install.sh 可自动修复暂存文件属主；或改用 llmproxy-ctl upgrade）"
 		}
-	}()
+		return "", http.StatusForbidden, hint
+	}
+
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, 128<<20))
+	closeErr := f.Close()
+	if copyErr != nil || closeErr != nil || written < 1024 {
+		return "", http.StatusBadGateway, "failed writing downloaded binary"
+	}
+	sum = hex.EncodeToString(hasher.Sum(nil))
+	if sum != expectedSHA {
+		return "", http.StatusBadGateway, fmt.Sprintf("sha256 mismatch: expected %s, got %s", expectedSHA, sum)
+	}
+	return sum, 0, ""
 }
 
 func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {

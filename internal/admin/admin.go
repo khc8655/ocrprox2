@@ -66,6 +66,7 @@ type Server struct {
 	buildSemver         string
 	buildCommit         string
 	updateAPIBase       string
+	githubMirrorFile    string
 	defaultVault        *types.VaultClientConfig
 	defaultClientKey    string
 	configuredAccessURL string
@@ -241,6 +242,7 @@ func (s *Server) RegisterRoutes(r any) {
 	register("GET /api/admin/system/version", s.handleSystemVersion)
 	register("GET /api/admin/system/check-update", s.handleSystemCheckUpdate)
 	register("POST /api/admin/system/upgrade", s.handleSystemUpgrade)
+	register("POST /api/admin/system/mirror", s.handleSystemMirror)
 	register("POST /api/admin/restart", s.handleSystemRestart)
 }
 
@@ -2069,7 +2071,7 @@ func (s *Server) handleVaultManifest(w http.ResponseWriter, r *http.Request) {
 // (ed_p_name_<id> ...), so anything outside this conservative slug charset is refused
 // rather than adopted (a compromised/misbehaving hub must not inject markup or break
 // selectors on the node).
-var vaultProviderIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var vaultProviderIDPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._ -]{0,62}[A-Za-z0-9._-])?$`)
 
 func decodeVaultProviderConfig(provID string, raw json.RawMessage) (*types.ProviderConfig, error) {
 	if !vaultProviderIDPattern.MatchString(provID) {

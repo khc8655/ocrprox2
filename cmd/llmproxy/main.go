@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -432,6 +433,7 @@ func main() {
 		// decompression until the first capability query) and swaps to the
 		// Hub-pulled cache file when one is present.
 		adminSrv.SetModelCatalogStore(modelcatalog.NewStore(*configDirFlag))
+		adminSrv.SetGithubMirrorFile(filepath.Join(*configDirFlag, "github_mirror"))
 		adminSrv.RegisterRoutes(mux)
 	}
 

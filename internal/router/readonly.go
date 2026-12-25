@@ -126,6 +126,8 @@ var FullOnlyRoutes = map[string]bool{
 	"GET /api/admin/system/check-update":     true,
 	"/api/admin/system/upgrade":              true,
 	"POST /api/admin/system/upgrade":         true,
+	"/api/admin/system/mirror":               true,
+	"POST /api/admin/system/mirror":          true,
 	"/api/admin/restart":                     true,
 	"POST /api/admin/restart":                true,
 

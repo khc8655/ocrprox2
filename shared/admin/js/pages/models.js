@@ -2192,6 +2192,7 @@
   let hubRouteLoad = 0;
   let pickedHubRoute = '';
   let hubRouteBlocked = false;
+  let hubRouteSkipped = 0;
 
   function routeNameTaken(name) {
     return Object.hasOwn(state.config?.agent_models || {}, name) || Boolean(state.config?.kb_models?.[name]?.length);
@@ -2206,7 +2207,7 @@
     const picker = $('hubRoutePicker').querySelector('button.pillsel');
     if (picker) picker.disabled = hubRouteBusy;
     $('hubRouteMessage').textContent = message || (conflict ? '本地已有同名配置，请换个名称。'
-      : hubRouteBlocked ? '请先处理下列不可用的来源。' : '');
+      : hubRouteBlocked ? '没有可导入的来源。' : hubRouteSkipped ? `${hubRouteSkipped} 个来源不可用，导入时跳过。` : '');
     $('btnSaveHubRoute').disabled = Boolean(hubRouteBusy || !pickedHubRoute || !name || conflict || hubRouteBlocked);
   }
 
@@ -2214,6 +2215,7 @@
     const request = ++hubRouteLoad;
     pickedHubRoute = '';
     hubRouteBlocked = false;
+    hubRouteSkipped = 0;
     $('hubRouteName').value = '';
     $('hubRoutePicker').replaceChildren();
     $('hubRoutePreview').replaceChildren();
@@ -2239,7 +2241,7 @@
         const preview = $('hubRoutePreview');
         const sources = ce('div');
         sources.className = 'gcard';
-        hubRouteBlocked = false;
+        hubRouteSkipped = 0;
         for (const source of route.candidates) {
           const hubProvider = manifest.providers[source.provider];
           const local = state.config?.providers?.[source.provider];
@@ -2247,6 +2249,8 @@
           let problem = '';
           if (source.enabled === false || !source.key_label || !hubProvider.keys?.includes(source.key_label)) {
             problem = 'Hub 来源或 Key 已不可用';
+          } else if (!/^[A-Za-z0-9](?:[A-Za-z0-9._ -]{0,62}[A-Za-z0-9._-])?$/.test(source.provider)) {
+            problem = `供应商 ID「${source.provider}」含有节点不支持的字符`;
           } else if (local && local.origin !== 'vault') {
             problem = '与本地供应商冲突';
           } else if (local?.enabled === false) {
@@ -2256,7 +2260,7 @@
           }
           const status = problem || (!local ? '导入时拉取供应商及此 Key'
             : !key?.key ? '导入时从 Hub 补拉此 Key' : '本机已可用');
-          hubRouteBlocked ||= Boolean(problem);
+          if (problem) hubRouteSkipped += 1;
           sources.append(listRow({
             title: eh(source.target_model || name),
             sub: eh([hubProvider.name || source.provider, source.key_label].join(' · ')),
@@ -2268,6 +2272,7 @@
         const count = modelSourceGroups(route.candidates, name).length;
         caption.textContent = `${isRouteModel(route, name) ? '路由' : '普通模型'} · ${modelSourceSummary(route.candidates, name)} · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
         preview.replaceChildren(caption, sources);
+        hubRouteBlocked = hubRouteSkipped === route.candidates.length;
         syncHubRouteSave();
         if (routeNameTaken(name)) { $('hubRouteName').focus(); $('hubRouteName').select(); }
       },
@@ -2287,7 +2292,8 @@
       if (result?.ok) {
         closeDialog('hubRouteDialog');
         await loadData();
-        toast('已从 Hub 导入路由', 'ok');
+        const skipped = result.skipped?.length || 0;
+        toast(skipped ? `已导入路由，跳过 ${skipped} 个不可用来源` : '已从 Hub 导入路由', skipped ? 'warn' : 'ok');
         flashModelRow(result.name);
       } else {
         const provider = state.vaultManifest?.providers?.[result?.provider]?.name || result?.provider;
@@ -2301,10 +2307,12 @@
           hub_provider_failed: `拉取「${provider || 'Hub 供应商'}」配置或 Key 失败。`,
           save_failed: '本机保存失败，请重试。',
         })[result?.error] || '导入失败，请检查 Hub 连接后重试。';
+        toast(message, 'err');
         if (result?.error === 'route_exists' || result?.error === 'version_conflict') await loadData();
       }
     } catch (_) {
       message = '导入失败，请检查 Hub 连接后重试。';
+      toast(message, 'err');
     } finally {
       hubRouteBusy = false;
       syncHubRouteSave(message);

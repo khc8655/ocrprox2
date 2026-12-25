@@ -513,6 +513,31 @@
   function renderSystemVersion() {
     const version = state.systemVersion?.current_version;
     $('sysCurrentVersionSub').textContent = [version || '—', state.systemUpdateStatus || ''].filter(Boolean).join(' · ');
+    renderMirrorSwitch();
+  }
+
+  let mirrorSwitch = null;
+
+  function renderMirrorSwitch() {
+    if (isHubMode() || !state.systemVersion) return;
+    const mirror = state.systemVersion.github_mirror || '';
+    if (mirror) $('sysMirrorSub').textContent = `检查更新和升级经 ${mirror}`;
+    else $('sysMirrorSub').textContent = '检查更新和升级走镜像，国内服务器建议打开';
+    if (mirrorSwitch) return mirrorSwitch.setValue(Boolean(mirror));
+    mirrorSwitch = mountFormSwitch('sysMirror', Boolean(mirror), 'GitHub 加速');
+    $('sysMirrorControl').querySelector('[role="switch"]').addEventListener('click', saveMirrorSwitch);
+  }
+
+  async function saveMirrorSwitch() {
+    const enabled = Boolean($('sysMirror').value);
+    const result = await window.HOST.setGithubMirror(enabled).catch(() => null);
+    if (result?.ok) {
+      state.systemVersion = { ...state.systemVersion, github_mirror: result.github_mirror };
+      toast(enabled ? '已开启 GitHub 加速' : '已关闭 GitHub 加速', 'ok');
+    } else {
+      toast(result?.error || '加速设置没有保存，请重试', 'err');
+    }
+    renderMirrorSwitch();
   }
 
   function renderSettingsCooldown() {

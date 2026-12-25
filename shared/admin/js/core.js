@@ -218,7 +218,8 @@
     el.appendChild(dot);
     el.appendChild(txt);
     box.appendChild(el);
-    setTimeout(() => el.remove(), 3200);
+    // Failures need longer to be read than confirmations.
+    setTimeout(() => el.remove(), type === 'err' || type === 'warn' ? 6000 : 3200);
   }
 
   function scrubUiText(raw, extra = []) {

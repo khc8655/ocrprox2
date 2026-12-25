@@ -795,6 +795,15 @@
       }
     },
 
+    async setGithubMirror(enabled) {
+      const res = await HOST.request('/api/admin/system/mirror', { method: 'POST', body: JSON.stringify({ enabled }) });
+      try {
+        return await res.json();
+      } catch (_) {
+        return { ok: false };
+      }
+    },
+
     async upgradeSystem() {
       const res = await HOST.request('/api/admin/system/upgrade', { method: 'POST' });
       try {

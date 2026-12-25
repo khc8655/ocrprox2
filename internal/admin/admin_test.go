@@ -1048,7 +1048,7 @@ func TestDecodeVaultProviderConfig_RefusesUnsafeProviderIDs(t *testing.T) {
 			t.Errorf("expected %q to be accepted, got %v", good, err)
 		}
 	}
-	for _, bad := range []string{"", "bad id", `x"><script>`, "-leading", ".hidden", "a/b", "超话"} {
+	for _, bad := range []string{"", "trailing ", `x"><script>`, "-leading", ".hidden", "a/b", "超话"} {
 		if _, err := decodeVaultProviderConfig(bad, []byte(`{"name":"x"}`)); err == nil {
 			t.Errorf("expected %q to be refused, got nil error", bad)
 		}

@@ -186,7 +186,7 @@ show_help() {
     echo "  --role=<lite|full>         运行模式: lite (EdgeOne 内存中继) 或 full (全功能网关+后台) [默认: full]"
     echo "  --bin=<path>               使用本地指定的编译二进制文件"
     echo "  --version=<TAG>            指定下载的 GitHub Release 版本标签 [默认: latest]"
-    echo "  --mirror=<URL>             前置自定义 GitHub 下载加速镜像 (如 https://ghfast.top)"
+    echo "  --mirror=<URL|off>         GitHub 下载加速镜像 (如 https://gh-proxy.com)；会记住并用于以后的升级，off 关闭"
     echo "  -p, --port=<PORT>          服务监听端口 [默认: 8787]"
     echo "      --bind=<local|public>  监听范围: local=仅 127.0.0.1 (默认); public=0.0.0.0 对外"
     echo "      --allow-private        允许上游地址是内网/本机 (默认禁止，SSRF 防护)"
@@ -200,6 +200,48 @@ show_help() {
     echo "  -y, --yes                  非交互模式 (自动确认并使用默认或随机生成值)"
     echo "  -h, --help                 显示本帮助信息并退出"
     echo "=============================================================================="
+}
+
+# ------------------------------------------------------------------------------
+# GitHub 下载加速：镜像地址记在配置目录的 github_mirror 里，安装脚本、
+# llmproxy-ctl upgrade 和 Web 在线升级读同一个文件。
+# ------------------------------------------------------------------------------
+MIRROR_PATTERN='^https?://[A-Za-z0-9._~:/-]+$'
+
+load_mirror() {
+    local file="$1/github_mirror"
+    if [[ "$CLI_MIRROR" == "off" ]]; then
+        CLI_MIRROR=""
+        run_sudo rm -f "$file" 2>/dev/null || true
+        return 0
+    fi
+    if [[ -z "$CLI_MIRROR" ]]; then
+        CLI_MIRROR="$(run_sudo head -n 1 "$file" 2>/dev/null || true)"
+    fi
+    if [[ -n "$CLI_MIRROR" && ! "$CLI_MIRROR" =~ $MIRROR_PATTERN ]]; then
+        warn "忽略格式不对的镜像地址"
+        CLI_MIRROR=""
+    fi
+    if [[ -n "$CLI_MIRROR" ]]; then
+        info "GitHub 下载加速已开启: $CLI_MIRROR"
+    fi
+}
+
+save_mirror() {
+    [[ -n "$CLI_MIRROR" ]] || return 0
+    run_sudo mkdir -p "$1" 2>/dev/null || true
+    printf '%s\n' "$CLI_MIRROR" | run_sudo tee "$1/github_mirror" >/dev/null 2>&1 || true
+    run_sudo chmod 644 "$1/github_mirror" 2>/dev/null || true
+}
+
+# 按尝试顺序列出一个 GitHub 文件的下载地址。开启加速时镜像在前，否则直连在前。
+github_urls() {
+    local url="$1" mirror="${2%/}"
+    local list=("$url" "https://gh-proxy.com/$url" "https://ghfast.top/$url")
+    if [[ -n "$mirror" ]]; then
+        list=("$mirror/$url" "https://gh-proxy.com/$url" "https://ghfast.top/$url" "$url")
+    fi
+    printf '%s\n' "${list[@]}" | awk '!seen[$0]++'
 }
 
 # ==============================================================================
@@ -506,20 +548,26 @@ resolve_binary() {
     local official_sha_url="${release_base}/SHA256SUMS"
     local sha_candidates=("$official_sha_url")
     if [[ -n "$CLI_MIRROR" ]]; then
-        sha_candidates+=("${CLI_MIRROR%/}/${official_sha_url}")
+        # 加速开启时，官方地址取不到才退到镜像。
+        while IFS= read -r surl; do
+            [[ "$surl" == "$official_sha_url" ]] || sha_candidates+=("$surl")
+        done < <(github_urls "$official_sha_url" "$CLI_MIRROR")
     fi
 
     local sha_ok=false
     for surl in "${sha_candidates[@]}"; do
         if curl -fsSL --connect-timeout 6 --max-time 20 "$surl" -o "$tmp_sha" 2>/dev/null; then
             sha_ok=true
+            if [[ "$surl" != "$official_sha_url" ]]; then
+                warn "官方 GitHub 连不上，校验清单取自镜像: $surl"
+            fi
             break
         fi
     done
 
     if [[ "$sha_ok" != "true" ]]; then
         rm -f "$tmp_bin" "$tmp_sha"
-        error "无法获取官方 SHA256SUMS 校验清单，已中止安装以保障供应链安全"
+        error "无法获取官方 SHA256SUMS 校验清单，已中止安装。国内服务器请加 --mirror=https://gh-proxy.com 后重试"
     fi
 
     local exp_sha
@@ -529,40 +577,29 @@ resolve_binary() {
         error "SHA256SUMS 中未找到 ${binary_target_name} 的有效校验值，已中止安装"
     fi
 
-    local dl_candidates=()
-    if [[ -n "$CLI_MIRROR" ]]; then
-        local custom_mirror="${CLI_MIRROR%/}"
-        dl_candidates+=("${custom_mirror}/${release_base}/${binary_target_name}")
-    fi
-    dl_candidates+=(
-        "${release_base}/${binary_target_name}"
-        "https://ghfast.top/${release_base}/${binary_target_name}"
-        "https://gh-proxy.com/${release_base}/${binary_target_name}"
-    )
-
     local dl_ok=false
-    for url in "${dl_candidates[@]}"; do
+    local act_sha=""
+    while IFS= read -r url; do
         info "尝试从 $url 下载..."
-        if curl -fsSL --connect-timeout 8 --max-time 120 "$url" -o "$tmp_bin" 2>/dev/null; then
+        # 20 秒内低于 10KB/s 就换下一个地址。
+        if ! curl -fL --progress-bar --connect-timeout 8 --max-time 300 --speed-limit 10240 --speed-time 20 "$url" -o "$tmp_bin"; then
+            continue
+        fi
+        if command -v sha256sum &>/dev/null; then
+            act_sha=$(sha256sum "$tmp_bin" | awk '{print tolower($1)}')
+        else
+            act_sha=$(shasum -a 256 "$tmp_bin" | awk '{print tolower($1)}')
+        fi
+        if [[ "$act_sha" == "$exp_sha" ]]; then
             dl_ok=true
             break
         fi
-    done
+        warn "校验值不符，换下一个地址"
+    done < <(github_urls "${release_base}/${binary_target_name}" "$CLI_MIRROR")
 
     if [[ "$dl_ok" != "true" ]]; then
         rm -f "$tmp_bin" "$tmp_sha"
-        error "无法从 GitHub 下载二进制包，请检查网络、使用 --mirror 指定镜像或通过 --bin=/path/to/binary 指定本地二进制"
-    fi
-
-    local act_sha=""
-    if command -v sha256sum &>/dev/null; then
-        act_sha=$(sha256sum "$tmp_bin" | awk '{print tolower($1)}')
-    elif command -v shasum &>/dev/null; then
-        act_sha=$(shasum -a 256 "$tmp_bin" | awk '{print tolower($1)}')
-    fi
-    if [[ -z "$act_sha" || "$act_sha" != "$exp_sha" ]]; then
-        rm -f "$tmp_bin" "$tmp_sha"
-        error "SHA256 校验失败！期望值: $exp_sha, 实际计算: ${act_sha:-empty}"
+        error "无法下载到校验通过的二进制包，请检查网络、使用 --mirror 指定镜像或通过 --bin=/path/to/binary 指定本地二进制"
     fi
     ok "SHA256 校验通过 ($act_sha)"
 
@@ -756,6 +793,14 @@ case "$1" in
     upgrade|update)
         shift
         SERVICE="$(detect_service)"
+        MIRROR_ARG=""
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --mirror=*) MIRROR_ARG="${1#*=}" ;;
+                --mirror) MIRROR_ARG="${2:-}"; shift ;;
+            esac
+            shift || break
+        done
         echo -e "${CYAN}${BOLD}================================================================${NC}"
         echo -e "  正在升级 LLMProxy2 二进制 (${BOLD}${SERVICE}${NC})"
         echo -e "${CYAN}${BOLD}================================================================${NC}"
@@ -776,44 +821,81 @@ case "$1" in
             exit 1
         fi
 
+        # 加速设置与安装脚本、Web 在线升级共用配置目录里的 github_mirror。
+        CONF_DIR="$(run_cmd sed -n -E 's/.*--config-dir=([^[:space:]]+).*/\1/p' "/etc/systemd/system/${SERVICE%.service}.service" 2>/dev/null | head -n 1 || true)"
+        MIRROR_FILE="${CONF_DIR:-/etc/llmproxy}/github_mirror"
+        MIRROR=""
+        if [[ "$MIRROR_ARG" == "off" ]]; then
+            run_cmd rm -f "$MIRROR_FILE" 2>/dev/null || true
+        elif [[ -n "$MIRROR_ARG" ]]; then
+            MIRROR="$MIRROR_ARG"
+        else
+            MIRROR="$(run_cmd head -n 1 "$MIRROR_FILE" 2>/dev/null || true)"
+        fi
+        if [[ -n "$MIRROR" && ! "$MIRROR" =~ ^https?://[A-Za-z0-9._~:/-]+$ ]]; then
+            echo -e "${YELLOW}忽略格式不对的镜像地址${NC}"
+            MIRROR=""
+        fi
+        if [[ -n "$MIRROR" ]]; then
+            MIRROR="${MIRROR%/}"
+            echo -e "GitHub 下载加速已开启: ${MIRROR}"
+            if [[ -n "$MIRROR_ARG" ]]; then
+                printf '%s\n' "$MIRROR" | run_cmd tee "$MIRROR_FILE" >/dev/null 2>&1 || true
+                run_cmd chmod 644 "$MIRROR_FILE" 2>/dev/null || true
+            fi
+        fi
+
         BIN_TARGET="llmproxy-${OS}-${GOARCH}"
         BIN_URL="https://github.com/${GITHUB_REPO}/releases/latest/download/${BIN_TARGET}"
-        MIRROR_URL="https://ghfast.top/${BIN_URL}"
         SHA_URL="https://github.com/${GITHUB_REPO}/releases/latest/download/SHA256SUMS"
+        if [[ -n "$MIRROR" ]]; then
+            BIN_URLS=("$MIRROR/$BIN_URL" "https://gh-proxy.com/$BIN_URL" "https://ghfast.top/$BIN_URL" "$BIN_URL")
+            SHA_URLS=("$SHA_URL" "$MIRROR/$SHA_URL" "https://gh-proxy.com/$SHA_URL" "https://ghfast.top/$SHA_URL")
+        else
+            BIN_URLS=("$BIN_URL" "https://gh-proxy.com/$BIN_URL" "https://ghfast.top/$BIN_URL")
+            SHA_URLS=("$SHA_URL")
+        fi
 
-        # SEC-05: 强制先从官方 GitHub 获取 SHA256SUMS (Fail-Closed)
-        echo -e "正在从官方源获取 SHA256SUMS 校验清单..."
-        if ! curl -fsSL --connect-timeout 8 --max-time 20 "$SHA_URL" -o "$TMP_DIR/SHA256SUMS" 2>/dev/null; then
-            rm -rf "$TMP_DIR"
-            echo -e "${RED}错误: 无法从官方 GitHub 获取 SHA256SUMS，已中止升级！${NC}"
+        # SEC-05: 先取 SHA256SUMS (Fail-Closed)；未开启加速时只认官方地址
+        echo -e "正在获取 SHA256SUMS 校验清单..."
+        SHA_FROM=""
+        for url in "${SHA_URLS[@]}"; do
+            if curl -fsSL --connect-timeout 6 --max-time 20 "$url" -o "$TMP_DIR/SHA256SUMS" 2>/dev/null; then
+                SHA_FROM="$url"
+                break
+            fi
+        done
+        if [[ -z "$SHA_FROM" ]]; then
+            echo -e "${RED}错误: 无法获取 SHA256SUMS，已中止升级。国内服务器可执行: llmproxy-ctl upgrade --mirror=https://gh-proxy.com${NC}"
             exit 1
+        fi
+        if [[ "$SHA_FROM" != "$SHA_URL" ]]; then
+            echo -e "${YELLOW}官方 GitHub 连不上，校验清单取自镜像: ${SHA_FROM}${NC}"
         fi
 
         EXPECTED_SHA=$(awk -v t="$BIN_TARGET" '$2 == t || $2 == "*"t { print tolower($1); exit }' "$TMP_DIR/SHA256SUMS" 2>/dev/null || true)
         if [[ -z "$EXPECTED_SHA" || ! "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]; then
-            rm -rf "$TMP_DIR"
             echo -e "${RED}错误: SHA256SUMS 中未找到 ${BIN_TARGET} 的有效校验值，已中止升级！${NC}"
             exit 1
         fi
 
         echo -e "正在下载最新发行版 (${OS}/${GOARCH})..."
-        if ! curl -fsSL --connect-timeout 10 --max-time 180 "$BIN_URL" -o "$TMP_DIR/llmproxy" 2>/dev/null; then
-            if ! curl -fsSL --connect-timeout 8 --max-time 120 "$MIRROR_URL" -o "$TMP_DIR/llmproxy"; then
-                rm -rf "$TMP_DIR"
-                echo -e "${RED}错误: 二进制包下载失败！${NC}"
-                exit 1
-            fi
-        fi
-
         ACTUAL_SHA=""
-        if command -v sha256sum &>/dev/null; then
-            ACTUAL_SHA=$(sha256sum "$TMP_DIR/llmproxy" | awk '{print tolower($1)}')
-        elif command -v shasum &>/dev/null; then
-            ACTUAL_SHA=$(shasum -a 256 "$TMP_DIR/llmproxy" | awk '{print tolower($1)}')
-        fi
-        if [[ -z "$ACTUAL_SHA" || "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
-            rm -rf "$TMP_DIR"
-            echo -e "${RED}错误: SHA256 校验失败！期望: $EXPECTED_SHA, 实际: ${ACTUAL_SHA:-empty}${NC}"
+        for url in "${BIN_URLS[@]}"; do
+            echo -e "尝试从 $url 下载..."
+            if ! curl -fL --progress-bar --connect-timeout 8 --max-time 300 --speed-limit 10240 --speed-time 20 "$url" -o "$TMP_DIR/llmproxy"; then
+                continue
+            fi
+            if command -v sha256sum &>/dev/null; then
+                ACTUAL_SHA=$(sha256sum "$TMP_DIR/llmproxy" | awk '{print tolower($1)}')
+            else
+                ACTUAL_SHA=$(shasum -a 256 "$TMP_DIR/llmproxy" | awk '{print tolower($1)}')
+            fi
+            [[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]] && break
+            echo -e "${YELLOW}校验值不符，换下一个地址${NC}"
+        done
+        if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+            echo -e "${RED}错误: 二进制包下载失败或校验不通过！${NC}"
             exit 1
         fi
         chmod 755 "$TMP_DIR/llmproxy"
@@ -1213,7 +1295,9 @@ if [[ "$CLI_ACTION" == "upgrade" ]] || is_installed; then
     fi
 
     # 升级二进制
+    load_mirror "$CONFIG_DIR"
     resolve_binary "${TARGET_DIR}/${BIN_NAME}"
+    save_mirror "$CONFIG_DIR"
     if [[ -f /opt/llmproxy/bin/llmproxy ]]; then
         install_binary_atomic "${TARGET_DIR}/${BIN_NAME}" /opt/llmproxy/bin/llmproxy
     fi
@@ -1566,6 +1650,9 @@ EOF
     rm -f "$TMP_SVC_FILE"
 fi
 
+MIRROR_DIR="${FINAL_CONFIG_DIR:-/etc/llmproxy}"
+load_mirror "$MIRROR_DIR"
+
 # 安装二进制：full 的真实二进制放 /opt/llmproxy/bin（运行用户可写，Web 在线升级
 # 的 tmp 写入 + rename 在该目录内完成），/usr/local/bin/llmproxy 保持为符号链接以
 # 兼容 PATH 与既有文档。lite 无 Web 升级，仍直接装 /usr/local/bin。
@@ -1577,6 +1664,8 @@ if [[ "$FINAL_ROLE" == "full" ]]; then
 else
     resolve_binary "${TARGET_DIR}/${BIN_NAME}"
 fi
+
+save_mirror "$MIRROR_DIR"
 
 # 注册管理工具与免密规则，写入非机密端口提示文件
 write_port_hint "$FINAL_PORT"

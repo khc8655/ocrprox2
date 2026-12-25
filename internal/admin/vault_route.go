@@ -67,6 +67,8 @@ func (s *Server) handleVaultRouteImport(w http.ResponseWriter, r *http.Request) 
 		replyError(http.StatusNotFound, "template_unavailable")
 		return
 	}
+	// A source this node can never use is left out; the rest of the route still imports.
+	route, skipped := usableVaultRouteSources(local, manifest, route)
 	required, planErr := planVaultRouteSources(local, manifest, route)
 	if planErr != nil {
 		writeVaultRouteSourceError(w, planErr)
@@ -90,7 +92,7 @@ func (s *Server) handleVaultRouteImport(w http.ResponseWriter, r *http.Request) 
 	var sourceErr *config.VaultRouteSourceError
 	switch {
 	case err == nil:
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "name": req.Name, "_version": saved.Config.Version})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "name": req.Name, "_version": saved.Config.Version, "skipped": skipped})
 	case errors.Is(err, config.ErrRouteExists):
 		replyError(http.StatusConflict, "route_exists")
 	case errors.Is(err, config.ErrVersionConflict):
@@ -102,13 +104,62 @@ func (s *Server) handleVaultRouteImport(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+type skippedVaultSource struct {
+	Provider string `json:"provider"`
+	KeyLabel string `json:"key_label"`
+}
+
+// usableVaultRouteSources drops the sources importing cannot fix: switched off,
+// a provider ID the node rejects, gone from the Hub, or clashing with what the
+// operator set up locally. With nothing left the route is returned unchanged so
+// planVaultRouteSources names the first problem.
+func usableVaultRouteSources(local *types.ProxyConfig, manifest *vaultManifest, route *types.AgentModelRoute) (*types.AgentModelRoute, []skippedVaultSource) {
+	var kept []*types.RouteCandidate
+	var skipped []skippedVaultSource
+	for _, candidate := range route.Candidates {
+		if candidate == nil {
+			continue
+		}
+		single := &types.AgentModelRoute{Candidates: []*types.RouteCandidate{candidate}}
+		if _, err := planVaultRouteSources(local, manifest, single); err != nil {
+			skipped = append(skipped, skippedVaultSource{candidate.Provider, candidate.KeyLabel})
+			continue
+		}
+		kept = append(kept, candidate)
+	}
+	if len(kept) == 0 {
+		return route, nil
+	}
+	trimmed := *route
+	trimmed.Candidates = kept
+	// Without a kind the console tells routes from models by their sources, so
+	// record what the template was before some of them were dropped.
+	if trimmed.Kind == "" && severalUpstreams(route.Candidates) {
+		trimmed.Kind = "route"
+	}
+	return &trimmed, skipped
+}
+
+func severalUpstreams(candidates []*types.RouteCandidate) bool {
+	seen := make(map[[2]string]bool)
+	for _, c := range candidates {
+		if c != nil {
+			seen[[2]string{c.Provider, c.TargetModel}] = true
+		}
+	}
+	return len(seen) > 1
+}
+
 func planVaultRouteSources(local *types.ProxyConfig, manifest *vaultManifest, route *types.AgentModelRoute) (map[string]map[string]bool, *config.VaultRouteSourceError) {
 	required := make(map[string]map[string]bool)
 	for _, candidate := range route.Candidates {
-		if candidate == nil || !candidate.Enabled || !vaultProviderIDPattern.MatchString(candidate.Provider) {
+		if candidate == nil {
 			return nil, &config.VaultRouteSourceError{}
 		}
 		id, label := candidate.Provider, candidate.KeyLabel
+		if !candidate.Enabled || !vaultProviderIDPattern.MatchString(id) {
+			return nil, &config.VaultRouteSourceError{Provider: id, KeyLabel: label}
+		}
 		hub := manifest.Providers[id]
 		provider := local.Providers[id]
 		if !hub.Enabled || label == "" || !slices.Contains(hub.Keys, label) ||

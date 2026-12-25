@@ -117,3 +117,47 @@ func TestVaultRouteImport(t *testing.T) {
 		t.Fatalf("same-name import must leave the original untouched: %d %s", conflict.Code, conflict.Body.String())
 	}
 }
+
+func TestVaultRouteImportSkipsUnusableSources(t *testing.T) {
+	srv, local, mux := newPresetTestServer(t)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/vault/manifest" {
+			_, _ = w.Write([]byte(`{"ok":true,"providers":{"zz/bad":{"enabled":true,"keys":["k"]},"zz_good":{"enabled":true,"keys":["k"]}},"agent_models":{
+				"mixed":{"candidates":[{"provider":"zz/bad","key_label":"k","enabled":true},{"provider":"zz_good","key_label":"k","enabled":true},{"provider":"zz_good","key_label":"gone","enabled":true}]},
+				"none":{"candidates":[{"provider":"zz/bad","key_label":"k","enabled":true}]}
+			}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"provider_config":{"base_url":"https://a.example/v1","keys":{"k":"test-key-0123456789"}}}`))
+	}))
+	t.Cleanup(hub.Close)
+	srv.SetDefaultVault(hub.URL, "fixture-node-token")
+	srv.SetHTTPClient(hub.Client())
+
+	rejected := doPresetReq(t, mux, http.MethodPost, "/api/admin/routes/import", `{"template":"none"}`)
+	if rejected.Code != http.StatusConflict || !strings.Contains(rejected.Body.String(), `"provider":"zz/bad"`) {
+		t.Fatalf("a route with no usable source must name it: %d %s", rejected.Code, rejected.Body.String())
+	}
+	saved := doPresetReq(t, mux, http.MethodPost, "/api/admin/routes/import", `{"template":"mixed"}`)
+	if saved.Code != http.StatusOK || !strings.Contains(saved.Body.String(), `"skipped":[{"provider":"zz/bad","key_label":"k"},{"provider":"zz_good","key_label":"gone"}]`) {
+		t.Fatalf("import: %d %s", saved.Code, saved.Body.String())
+	}
+	snap, err := local.Current(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route := snap.Config.AgentModels["mixed"]; route == nil || route.Kind != "route" || len(route.Candidates) != 1 || route.Candidates[0].Provider != "zz_good" {
+		t.Fatalf("saved route: %+v", route)
+	}
+}
+
+func TestVaultProviderIDs(t *testing.T) {
+	for id, want := range map[string]bool{
+		"agnes cn": true, "zz_a.b-1": true, "a": true,
+		" lead": false, "trail ": false, `a"b`: false, "a<b>": false, "a/b": false, "": false,
+	} {
+		if got := vaultProviderIDPattern.MatchString(id); got != want {
+			t.Errorf("%q: got %v", id, got)
+		}
+	}
+}
