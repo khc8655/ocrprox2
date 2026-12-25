@@ -310,7 +310,7 @@
           ${providerAddressField(`ed_p_${pId}_base`, baseLabel, p.base_url, baseDefault, lockAttr)}
           ${(p.anthropic_base_url || antDefault) ? providerAddressField(`ed_p_${pId}_ant`, 'Anthropic 独立地址', p.anthropic_base_url, antDefault, lockAttr) : ''}`}
         ${endpointOptions(`ed_p_${pId}`, p, lockAttr)}
-        <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
+        <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields"><button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button><button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
         <div class="col-full">
           <div class="klist">
             <div id="p_keys_tbody_${pId}"></div>
@@ -479,10 +479,7 @@
   // 状态+最近测试时间（冷却中在状态旁给「立即解除」）/ 校验 +「⋯」菜单。
   function buildProviderKeyRow(pId, p, k, idx, isVaultProv) {
     const row = ce('div');
-    // Hub 端不做任何 Key 探测：很多供应商从边缘网络连不过去，探活/测试结论没有
-    // 参考价值，反而制造「需要处理」。所以 Key 行只留「启用 / 标签 / 动作」。
-    const probeFree = isHubMode();
-    row.className = probeFree ? 'krow krow--plain' : 'krow';
+    row.className = 'krow';
     const keyLabel = k.label || k.id || `key-${idx}`;
     const cdInfo = findKeyCooldown(pId, k, idx);
     // 归属只看 Key 自身的 origin（缺失时回落到供应商 origin）：中枢托管供应商
@@ -492,7 +489,7 @@
     const vaultKey = !isHubMode() && keyOrigin === 'vault';
     const keyIsVault = isHubMode() || keyOrigin === 'vault';
     const refs = routesUsingKey(pId, keyLabel);
-    const lastUsed = probeFree && hubUsageWord(pId, lastUsedDateForProvider(pId, keyLabel), keyLabel);
+    const lastUsed = isHubMode() && hubUsageWord(pId, lastUsedDateForProvider(pId, keyLabel), keyLabel);
 
     row.innerHTML = `
       <span class="k-enable-cell"></span>
@@ -508,9 +505,9 @@
           ${lastUsed ? lineText(lastUsed) : ''}
         </div>
       </div>
-      ${probeFree ? '' : `<div class="krow-st k-status-cell">${keyStatusCellHtml(k, cdInfo.sec, cdInfo.target)}</div>`}
+      <div class="krow-st k-status-cell">${keyStatusCellHtml(k, cdInfo.sec, cdInfo.target)}</div>
       <div class="krow-a">
-        ${probeFree ? '' : '<button class="btn btn--sm btn--ghost btn_test_k" type="button" title="校验这把上游凭据">校验</button>'}
+        <button class="btn btn--sm btn--ghost btn_test_k" type="button" title="校验这把上游凭据">校验</button>
         <span class="key-menu-slot"></span>
       </div>
     `;
@@ -565,7 +562,7 @@
           },
         });
       }
-      if (!probeFree) {
+      if (!isHubMode()) {
         menuItems.push({
           label: '解除冷却',
           cls: 'btn_clear_k_cd',
@@ -735,13 +732,19 @@
   // 状态、校验时间和冷却解除都同行；截断时悬停可读详情。
   function keyStatusCellHtml(k, cooldownSec, cdTarget) {
     const st = keyStatusView(k, cooldownSec);
-    const testedAt = k?.last_test?.verdict && k.last_test.at ? fmtTime(k.last_test.at) : '';
+    const lt = k && keyTest(k);
+    const testedAt = lt?.verdict && lt.at ? fmtTime(lt.at) : '';
     const extra = cooldownSec > 0 ? formatCooldown(cooldownSec) + '后恢复' : testedAt ? testedAt + '校验' : '';
     const detail = [st.title, extra].filter(Boolean).join(' · ');
     return `<span class="dot ${st.dot}" aria-hidden="true"></span>
       <span class="clip-text" title="${eh(detail)}">${eh(st.word)}${extra ? `<span class="text-muted"> · ${eh(extra)}</span>` : ''}</span>
       ${cooldownSec > 0 ? `<button class="text-link btn_clear_k_cd_inline" data-cd-target="${eh(cdTarget || '')}" type="button" title="到期前手动恢复调度">立即解除</button>` : ''}`;
   }
+
+  // Hub verdicts live for the page session only: saving them would bump the
+  // config version and make every node sync again.
+  const hubKeyTests = new WeakMap();
+  const keyTest = (k) => (isHubMode() ? hubKeyTests.get(k) : k.last_test);
 
   const REASON_HUMAN = {
     auth_invalid: 'Key 无效或已过期',
@@ -753,6 +756,13 @@
     timeout: '超时无响应',
     upstream_error: '上游报错',
     bad_response: '上游未返回模型列表',
+    hub_unreachable: '请到节点测',
+    not_checkable: '请到节点测',
+  };
+
+  const REASON_DETAIL = {
+    hub_unreachable: 'Hub 连不上这个上游（网络或地区限制）',
+    not_checkable: '这个上游的模型列表不验 Key，需要在节点做模型测试',
   };
 
   function reasonWord(reason) {
@@ -763,7 +773,7 @@
     if (cooldownSec > 0) {
       return { dot: 'dot--warn', word: `冷却 ${formatCooldown(cooldownSec)}`, title: `冷却 ${formatCooldown(cooldownSec)}（到期后自动恢复）` };
     }
-    const lt = k.last_test;
+    const lt = keyTest(k);
     if (lt?.verdict === 'valid') {
       return { dot: 'dot--ok', word: `校验通过 · ${lt.latency_ms}ms`, title: '上游模型列表接受此 Key' };
     }
@@ -771,7 +781,7 @@
       return {
         dot: lt.verdict === 'invalid' ? 'dot--err' : 'dot--warn',
         word: lt.verdict === 'invalid' ? reasonWord(lt.reason) : `无法确认 · ${reasonWord(lt.reason)}`,
-        title: [lt.error || reasonWord(lt.reason), lt.status ? `HTTP ${lt.status}` : '', lt.at ? fmtTime(lt.at) : ''].filter(Boolean).join(' · '),
+        title: [REASON_DETAIL[lt.reason], lt.error || reasonWord(lt.reason), lt.status ? `HTTP ${lt.status}` : '', lt.at ? fmtTime(lt.at) : ''].filter(Boolean).join(' · '),
       };
     }
     return { dot: 'dot--warn', word: '未校验', title: '尚未校验凭据' };
@@ -1191,8 +1201,15 @@
 
   async function verifyOneKey(pId, k, keyLabel, includeModels = false) {
     try {
-      const res = await window.HOST.verifyKey({ provider: pId, key_id: k.id || '', key_label: keyLabel, include_models: includeModels });
+      const request = { provider: pId, key_id: k.id || '', key_label: keyLabel, include_models: includeModels };
+      // Send the Key on screen, so one added but not yet saved is the one checked.
+      const prov = state.config?.providers?.[pId];
+      if (isHubMode() && prov?.base_url && k.key && !k.key.includes('*')) {
+        Object.assign(request, { api_key: k.key, base_url: prov.base_url, api_type: prov.api_type });
+      }
+      const res = await window.HOST.verifyKey(request);
       if (res?.persisted && res.last_test) k.last_test = res.last_test;
+      else if (isHubMode() && res?.last_test) hubKeyTests.set(k, res.last_test);
       return res || { verdict: 'unknown' };
     } catch (err) {
       return { verdict: 'unknown', error: scrubUiText(err.message) };
@@ -1217,7 +1234,7 @@
 
   // 每把 Key 独立校验。某把 Key 限流或无法确认时，继续校验其余 Key。
   async function checkProviderKeys(pId, btn, includeModels = false) {
-    if (isHubMode() || btn?.disabled) return;
+    if (btn?.disabled) return;
     if ($(`ed_p_${pId}_auto`)?.addressesChanged?.()) return toast('请先保存地址，再校验 Key', 'warn');
     const keys = state.config?.providers?.[pId]?.api_keys || [];
     const total = keys.length;

@@ -486,6 +486,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ### 6.9 供应商 Key 校验与模型推理测试（仅 Full）
 
 - **供应商页**的单把校验、全部校验和添加后校验使用 `POST /api/admin/verify-key`。传入 `provider` 与 `key_id` 或 `key_label`，后端从对应供应商读取指定 Key 和接口配置。显式指定的停用 Key 也能校验。兼容旧调用方的 `api_key`、`base_url`、`api_type` 入参。
+- **Hub 控制台**没有 `verify-key`：单把和全部校验调用 `POST /api/admin/probe-models`（带页面上的 Key 和接口地址），由控制台换算结论。`401` 记无效；连接失败和地区限制记「Hub 连不上」；NVIDIA、OpenRouter 的模型列表不验 Key，以及未实际请求上游的 Vertex 服务账号（`offline: true`），记无法确认。结果不写 KV。
 - **凭据校验**使用鉴权的列表 GET 请求。Vertex 项目模式走 §6.7 的 Model Garden 目录，Express 使用内置模型的 `countTokens`，两者均无生成请求。识别到模型列表或 Express 的 Token 数时返回 `verdict: "valid"`，上游明确拒绝凭据时返回 `"invalid"`，列表接口缺失、无访问权限、限流、网络异常或响应无法识别时返回 `"unknown"`。校验结果包含 `valid`、`status`、`latency_ms`、`models_count` 及可选 `reason`、`error`。
 - **校验结果**针对显式指定的已存 Key 保存到 `api_keys[].last_test`，响应附带同一对象和 `persisted` 写入结果。历史记录缺少 `verdict` 时，控制台视该 Key 为未校验。直接提供明文的旧调用方式只返回结果。
 - 请求可设 `include_models: true`。校验通过时，响应随同返回可识别的模型 ID 数组 `models`，供新增供应商后直接选模型。该数组来自同一次列表请求。

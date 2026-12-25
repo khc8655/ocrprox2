@@ -3162,11 +3162,6 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 .krow-st { font-size: var(--fs-note); gap: var(--gap-1); }
 .krow-st > :is(.dot, button) { flex-shrink: 0; }
 
-.krow--plain {
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-  min-inline-size: 19rem;
-}
-
 .krow-a {
   display: flex;
   justify-content: flex-end;

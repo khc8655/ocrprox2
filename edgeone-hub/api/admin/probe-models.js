@@ -99,7 +99,7 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
     if (vertex && account?.type === 'service_account' && account.client_email && account.private_key &&
         (!baseUrl.includes('{project_id}') || /^[a-z0-9][a-z0-9.:-]*$/.test(account.project_id || ''))) {
       const models = getPresetMap().vertex?.models || [];
-      return json({ ok: true, models: baseUrl.replace(/\/+$/, '').endsWith('/endpoints/openapi') ? models : models.map((id) => id.replace(/^google\//, '')) });
+      return json({ ok: true, offline: true, models: baseUrl.replace(/\/+$/, '').endsWith('/endpoints/openapi') ? models : models.map((id) => id.replace(/^google\//, '')) });
     }
     return json({ ok: false, error: 'Vertex AI 服务账号 JSON 需要有效的 Google Cloud 项目地址和凭据' }, { status: 400 });
   }

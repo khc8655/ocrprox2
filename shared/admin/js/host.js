@@ -26,6 +26,31 @@
     return JSON.stringify({ dict: Array.from(index.keys(), key => JSON.parse(key)), providers });
   }
 
+  // These hosts serve their model list to anyone, so it says nothing about a Key.
+  const OPEN_MODEL_LISTS = /^https?:\/\/(integrate\.api\.nvidia\.com|openrouter\.ai)(\/|$)/i;
+
+  // The Hub has no verify endpoint: listing the upstream models with the Key
+  // answers the same question. Shaped like the Full node's verdict.
+  function hubKeyVerdict(res, baseUrl, latency) {
+    const status = res?.ok ? 200 : Number(res?.status) || 0;
+    const error = String(res?.error || '');
+    let verdict = 'unknown';
+    let reason = '';
+    if (res?.ok && (res.offline || OPEN_MODEL_LISTS.test(baseUrl || ''))) reason = 'not_checkable';
+    else if (res?.ok) verdict = 'valid';
+    else if (status === 401 || /API[ _]?key not valid|API_KEY_INVALID|invalid[_ ]api[_ ]?key/i.test(error)) {
+      verdict = 'invalid';
+      reason = 'auth_invalid';
+    } else if (/location is not supported/i.test(error) || [0, 502, 503, 504].includes(status)) reason = 'hub_unreachable';
+    else if (status === 403) reason = 'models_forbidden';
+    else if ([404, 405, 501].includes(status)) reason = 'models_unsupported';
+    else if (status === 429) reason = 'rate_limited';
+    return {
+      ok: true, verdict, reason, status, latency_ms: latency, error, persisted: false,
+      last_test: { ok: verdict === 'valid', verdict, reason, status, latency_ms: latency, error, at: new Date().toISOString() },
+    };
+  }
+
   async function downloadCatalog() {
     for (const host of ['models.dev', 'models.opencode.ai']) {
       try {
@@ -469,6 +494,11 @@
     },
 
     async verifyKey(data) {
+      if (hostKind === 'hub') {
+        const start = Date.now();
+        const res = await HOST.probeModels(data);
+        return hubKeyVerdict(res, data.base_url, Date.now() - start);
+      }
       const res = await HOST.request('/api/admin/verify-key', {
         method: 'POST',
         body: JSON.stringify(data),

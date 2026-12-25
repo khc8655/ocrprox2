@@ -237,6 +237,11 @@ func keyEntriesMatch(a, b *types.KeyEntry) bool {
 	if b.ID != "" && a.Label != "" && (b.ID == a.Label || b.ID == "k_"+a.Label) {
 		return true
 	}
+	// The secret identifies an entry only when it has no name. Two labels may
+	// hold one secret, and routes name Keys by label.
+	if (a.Label != "" || a.ID != "") && (b.Label != "" || b.ID != "") {
+		return false
+	}
 	return a.Key != "" && b.Key != "" && !IsMaskedSecret(a.Key) && !IsMaskedSecret(b.Key) && a.Key == b.Key
 }
 
