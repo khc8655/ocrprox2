@@ -2127,6 +2127,7 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
         '/api/config',
         vaultConfig({
           'm-in': {
+            kind: 'route',
             enabled: true,
             routing_strategy: 'sticky_failover',
             active_key: 'prov_alpha:alpha-k1',
@@ -2159,6 +2160,8 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
       await handleVaultManifestRequest(makeNodeReq('GET', '/api/vault/manifest', scoped.node_token), TEST_ENV, kv)
     ).json();
     assert.deepEqual(Object.keys(nodeMf.agent_models), ['m-in', 'm-out']);
+    assert.equal(nodeMf.agent_models['m-in'].kind, 'route', 'route type rides the manifest for Full import');
+    assert.equal(nodeMf.agent_models['m-out'].kind, undefined, 'models carry no kind');
     assert.deepEqual(nodeMf.agent_models['m-in'].routing_options, {
       affinity: 'turn', rate_limit_policy: 'last', first_byte_timeout_sec: 8,
     });

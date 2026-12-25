@@ -94,9 +94,11 @@
       .map(source => [JSON.stringify([source.provider, upstreamOf(source, name)]), source])).values()];
   }
 
-  // 模型：一家供应商的一个上游模型，可绑定多把 Key。路由：不同供应商或不同上游模型。
-  function isRouteModel(candidates, name) {
-    return modelSourceGroups(candidates || [], name).length > 1;
+  // 类型由创建入口决定：「新建路由」保存 kind: 'route'，「添加模型」不写 kind。
+  // 没有 kind 的旧配置按来源推断一次：不同供应商或上游模型视为路由。
+  function isRouteModel(route, name) {
+    if (route?.kind) return route.kind === 'route';
+    return modelSourceGroups(route?.candidates || [], name).length > 1;
   }
 
   function modelSourceSummary(candidates, name) {
@@ -761,7 +763,7 @@
     container.innerHTML = '';
 
     const models = state.config?.agent_models || {};
-    const routeNames = new Map(Object.entries(models).map(([name, model]) => [name, isRouteModel(model?.candidates, name)]));
+    const routeNames = new Map(Object.entries(models).map(([name, model]) => [name, isRouteModel(model, name)]));
     const countEl = $('modelsCount');
     const routeCount = [...routeNames.values()].filter(Boolean).length;
     if (countEl) countEl.textContent = `${routeNames.size - routeCount} 个普通模型 · ${routeCount} 条路由`;
@@ -1204,7 +1206,7 @@
     $('me_protocols').innerHTML = isHubMode() ? '' : modelProtocolStatus(modelProtocols(edDlg.draft));
     const draft = edDlg.draft;
     const count = modelSourceGroups(draft.candidates, edDlg.orig).length;
-    const multi = isRouteModel(draft.candidates, edDlg.orig);
+    const multi = edDlg.creating || isRouteModel(draft, edDlg.orig);
     const source = edOrdinarySource();
     const origin = isHubMode() ? '中枢配置' : '本地配置';
     $('me_route_meta').textContent = count ? `${multi ? '路由' : '普通模型'} · ${modelSourceSummary(draft.candidates, edDlg.orig)} · ${origin}` : '';
@@ -1229,7 +1231,7 @@
 
   function syncRouteSave() {
     $('btnSaveEditModel').disabled = Boolean(edDlg.testing || edDlg.saving || edDlg.keyDraft?.picked.size || edAdd.keyLabels.size ||
-      (edDlg.creating && (modelSourceGroups(edDlg.draft.candidates.filter((source) => source.enabled !== false), edDlg.orig).length < 2 || !$('ed_m_name').value.trim())));
+      (edDlg.creating && (!edDlg.draft.candidates.some((source) => source.enabled !== false) || !$('ed_m_name').value.trim())));
   }
 
   function syncRouteConcurrency() {
@@ -1237,8 +1239,8 @@
     if (!note) return;
     const draft = edDlg.draft;
     const enabled = draft.candidates.filter((candidate) => candidate.enabled !== false);
-    if (edDlg.creating && modelSourceGroups(enabled, edDlg.orig).length < 2) {
-      note.textContent = '至少添加两个启用的来源，供应商或上游模型必须不同';
+    if (edDlg.creating && !enabled.length) {
+      note.textContent = '添加来源：可以是不同供应商、不同上游模型，或同一模型的多把 Key';
       return;
     }
     const strategy = routeStrategy(draft);
@@ -1676,13 +1678,15 @@
   }
 
   function openModelEditDialog(mName, creating = false) {
-    const m = creating ? { enabled: true, origin: isHubMode() ? 'vault' : 'local', candidates: [] } : state.config?.agent_models?.[mName];
+    const m = creating ? { enabled: true, kind: 'route', origin: isHubMode() ? 'vault' : 'local', candidates: [] } : state.config?.agent_models?.[mName];
     if (!m) return;
     resetPickerState(edAdd);
     edAdd.keyLabels.clear();
     // 草稿是深拷贝：取消 / 放弃不碰 state.config，保存时才整体落回去。
     const clone = JSON.parse(JSON.stringify(m));
     clone.candidates = Array.isArray(clone.candidates) ? clone.candidates : [];
+    // 旧路由第一次保存时记下类型，此后不再按来源推断。
+    if (!clone.kind && isRouteModel(clone, mName)) clone.kind = 'route';
     const sourceGroups = modelSourceGroups(clone.candidates, mName);
     edDlg = { orig: mName, draft: clone, snapshot: '', startedWithOptions: Boolean(clone.routing_options), creating,
       singleSource: sourceGroups.length === 1 ? sourceGroups[0] : null,
@@ -1697,7 +1701,7 @@
 
   // 普通模型加 Key：复用已绑定的供应商和上游模型，不拉取模型、不转换成路由。
   function edOrdinarySource() {
-    if (edDlg.creating) return null;
+    if (edDlg.creating || isRouteModel(edDlg.draft, edDlg.orig)) return null;
     const sources = modelSourceGroups(edDlg.draft.candidates, edDlg.orig);
     return sources.length <= 1 ? sources[0] || edDlg.singleSource || null : null;
   }
@@ -2252,7 +2256,7 @@
         const caption = ce('p');
         caption.className = 'text-xs text-muted';
         const count = modelSourceGroups(route.candidates, name).length;
-        caption.textContent = `${isRouteModel(route.candidates, name) ? '路由' : '普通模型'} · ${modelSourceSummary(route.candidates, name)} · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
+        caption.textContent = `${isRouteModel(route, name) ? '路由' : '普通模型'} · ${modelSourceSummary(route.candidates, name)} · ${strategyLabel(route.routing_strategy) || '跟随 Full 默认策略'}`;
         preview.replaceChildren(caption, sources);
         syncHubRouteSave();
         if (routeNameTaken(name)) { $('hubRouteName').focus(); $('hubRouteName').select(); }

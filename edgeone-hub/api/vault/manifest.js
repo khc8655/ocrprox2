@@ -108,6 +108,7 @@ export async function handleVaultManifestRequest(request, env, kv) {
     if (candidates.length === 0) continue;
 
     agentModels[mName] = {
+      ...(mRoute.kind === 'route' ? { kind: 'route' } : {}),
       routing_strategy: mRoute.routing_strategy || config.settings?.agent_routing_strategy || 'sticky_failover',
       active_key: mRoute.active_key || '',
       no_reasoning: Boolean(mRoute.no_reasoning),

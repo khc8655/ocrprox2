@@ -147,17 +147,18 @@ test('ordinary model binds keys to one upstream; differing providers or targets 
   assert.equal(result.createRoute,null);
 });
 
-test('a model is one provider and upstream model with any number of Keys; a route has different sources', () => {
+test('model or route is decided by the entry that created it, not by its sources', () => {
   const ctx = vm.createContext({window:{addEventListener(){}}});
   vm.runInContext(src,ctx);
+  const same = [{provider:'p',target_model:'m',key_label:'a'},{provider:'p',target_model:'m',key_label:'b'}];
+  const diff = [{provider:'p',target_model:'m',key_label:'a'},{provider:'q',target_model:'m',key_label:'a'}];
   const result = JSON.parse(vm.runInContext(`JSON.stringify([
-    isRouteModel([{provider:'p',target_model:'m',key_label:'a'}], 'x'),
-    isRouteModel([{provider:'p',target_model:'m',key_label:'a'},{provider:'p',target_model:'m',key_label:'b'}], 'x'),
-    isRouteModel([{provider:'p',target_model:'m',key_label:'a'},{provider:'q',target_model:'m',key_label:'a'}], 'x'),
-    isRouteModel([{provider:'p',target_model:'m1',key_label:'a'},{provider:'p',target_model:'m2',key_label:'a'}], 'x'),
-    isRouteModel([], 'x'),
+    isRouteModel({kind:'route', candidates:${JSON.stringify(same)}}, 'x'),
+    isRouteModel({candidates:${JSON.stringify(same)}}, 'x'),
+    isRouteModel({kind:'route', candidates:[]}, 'x'),
+    isRouteModel({candidates:${JSON.stringify(diff)}}, 'x'),
   ])`,ctx));
-  assert.deepEqual(result,[false,false,true,true,false]);
+  assert.deepEqual(result,[true,false,true,true]);
 });
 
 test('ordinary Key status uses local Key/target scopes and does not imply live health on Hub', () => {

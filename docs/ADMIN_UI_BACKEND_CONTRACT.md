@@ -810,3 +810,7 @@ Hub、Full 与 Lite 使用供应商字段 `auto_complete`（省略时沿用 adap
 - 只作用于上游给出的 HTTP 错误。拨号、超时、断流等没有上游响应的失败仍按网关处理。
 - 错误体不做协议转换；流式响应已开始输出后，错误按现有方式写成 SSE 错误事件。
 - 属中枢托管字段：`/api/vault/fetch` 的 `provider_config` 与节点配置投影携带它，Full 重拉 vault 供应商时跟随中枢值，本地保存不能改动 vault 供应商的该字段。
+
+### 模型与路由的类型 `kind`
+
+`agent_models.<name>.kind` 取 `"route"` 表示由「新建路由」创建的路由，省略表示由「添加模型」创建的模型。它只影响控制台的分组和编辑入口，调度不读取。Hub 的 `/api/vault/manifest` 在 `agent_models` 里携带 `kind`，Full 导入路由时原样保存；节点配置投影不携带。没有 `kind` 的旧配置由控制台按来源推断（不同供应商或上游模型视为路由）。

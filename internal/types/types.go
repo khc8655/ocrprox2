@@ -96,6 +96,7 @@ type OAuthMeta struct {
 // AgentModelRoute 统一路由模式下的模型路由绑定（兼容 1 代 agent_models 与固定 4 KB 模型槽位）
 type AgentModelRoute struct {
 	Enabled         bool              `json:"enabled"`
+	Kind            string            `json:"kind,omitempty"`             // "route"：由「新建路由」创建；空为模型（旧数据按来源推断，仅控制台使用）
 	Origin          string            `json:"origin,omitempty"`           // "vault" (中枢同步模板) | "local" (节点本地路由)
 	ActiveKey       string            `json:"active_key,omitempty"`       // 格式: "{provider}:{key_label}"（sticky_failover 首选粘性 Key）
 	RoutingStrategy string            `json:"routing_strategy,omitempty"` // ordered, round_robin, batch, or a legacy strategy
