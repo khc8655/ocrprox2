@@ -57,6 +57,22 @@ export function normalizeAdapterRules(rawRules) {
   if (!rawRules || typeof rawRules !== 'object') return {};
   const out = {};
 
+  if (rawRules.auto_complete !== undefined) {
+    if (typeof rawRules.auto_complete !== 'boolean') throw new Error('invalid auto_complete');
+    out.auto_complete = rawRules.auto_complete;
+  }
+  if (rawRules.endpoint_urls) {
+    const urls = rawRules.endpoint_urls;
+    if (typeof urls !== 'object' || Array.isArray(urls)) throw new Error('invalid endpoint_urls');
+    for (const [name, value] of Object.entries(urls)) {
+      if (!['chat','messages','responses','embeddings','rerank','ocr','models'].includes(name) ||
+          typeof value !== 'string' || !/^(?:https?:\/\/[^/]|\/(?!\/))/.test(value) || /[#\\\s]/.test(value)) {
+        throw new Error('invalid endpoint_urls.' + name);
+      }
+    }
+    out.endpoint_urls = urls;
+  }
+
   // 1. Headers: inject_headers -> extra_headers
   const headersSrc = {
     ...(rawRules.inject_headers && typeof rawRules.inject_headers === 'object' ? rawRules.inject_headers : {}),

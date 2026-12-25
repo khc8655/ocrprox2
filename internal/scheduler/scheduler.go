@@ -1017,15 +1017,10 @@ func (s *Scheduler) Dispatch(
 			mutatedBody = applyVertexReasoning(mutatedBody, cand, route)
 
 			// Construct URL
-			var targetURL string
+			targetURL := upstream.Resolve(cand.Provider, "", endpoint)
 			requestBase := cand.Provider.BaseURL
-			if strings.Contains(endpoint, "messages") {
-				targetURL = upstream.BuildMessagesUpstream(cand.Provider.BaseURL, cand.Provider.AnthropicBaseURL, cand.Provider.ID)
-				if cand.Provider.AnthropicBaseURL != "" {
-					requestBase = cand.Provider.AnthropicBaseURL
-				}
-			} else {
-				targetURL = upstream.JoinUpstream(cand.Provider.BaseURL, endpoint)
+			if strings.HasSuffix(endpoint, "/messages") && cand.Provider.AnthropicBaseURL != "" {
+				requestBase = cand.Provider.AnthropicBaseURL
 			}
 
 			attemptCtx, cancelAttempt := context.WithCancelCause(ctx)

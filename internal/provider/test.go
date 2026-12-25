@@ -50,14 +50,10 @@ type KeyTestResult struct {
 // and returns per-protocol test results.
 func TestEndpoint(ctx context.Context, client *http.Client, req TestRequest) []ProtocolTestResult {
 	baseURL := strings.TrimSpace(req.BaseURL)
-	anthropicBaseURL := ""
-	if req.Provider != nil {
-		if baseURL == "" {
-			baseURL = req.Provider.BaseURL
-		}
-		anthropicBaseURL = req.Provider.AnthropicBaseURL
+
+	if baseURL == "" && req.Provider != nil {
+		baseURL = req.Provider.BaseURL
 	}
-	normBase := DetectBase(baseURL)
 
 	apiKey := strings.TrimSpace(req.APIKey)
 	if apiKey == "" && req.Provider != nil && len(req.Provider.APIKeys) > 0 && req.Provider.APIKeys[0] != nil {
@@ -89,7 +85,7 @@ func TestEndpoint(ctx context.Context, client *http.Client, req TestRequest) []P
 		wg.Add(1)
 		go func(idx int, proto string) {
 			defer wg.Done()
-			results[idx] = runTinyTest(ctx, client, normBase, anthropicBaseURL, apiKey, proto, req.Model, timeout)
+			results[idx] = runTinyTest(ctx, client, baseURL, req.Provider, apiKey, proto, req.Model, timeout)
 		}(i, pr)
 	}
 
@@ -97,7 +93,7 @@ func TestEndpoint(ctx context.Context, client *http.Client, req TestRequest) []P
 	return results
 }
 
-func runTinyTest(ctx context.Context, client *http.Client, baseURL, anthropicBaseURL, apiKey, proto, model string, timeout time.Duration) ProtocolTestResult {
+func runTinyTest(ctx context.Context, client *http.Client, baseURL string, prov *types.ProviderConfig, apiKey, proto, model string, timeout time.Duration) ProtocolTestResult {
 	res := ProtocolTestResult{
 		Protocol: proto,
 	}
@@ -130,21 +126,21 @@ func runTinyTest(ctx context.Context, client *http.Client, baseURL, anthropicBas
 
 	switch proto {
 	case ProtoChat:
-		targetURL = upstream.JoinUpstream(baseURL, "chat/completions")
+		targetURL = upstream.Resolve(prov, baseURL, "chat/completions")
 		body = []byte(fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}],"max_tokens":16}`, model))
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey
 		}
 
 	case ProtoResponses:
-		targetURL = upstream.JoinUpstream(baseURL, "responses")
+		targetURL = upstream.Resolve(prov, baseURL, "responses")
 		body = []byte(fmt.Sprintf(`{"model":%q,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"max_output_tokens":16}`, model))
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey
 		}
 
 	case ProtoAnthropic:
-		targetURL = upstream.BuildMessagesUpstream(baseURL, anthropicBaseURL, "")
+		targetURL = upstream.Resolve(prov, baseURL, "messages")
 		body = []byte(fmt.Sprintf(`{"model":%q,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`, model))
 		headers["anthropic-version"] = "2023-06-01"
 		if apiKey != "" {
@@ -153,7 +149,7 @@ func runTinyTest(ctx context.Context, client *http.Client, baseURL, anthropicBas
 		}
 
 	case ProtoGemini:
-		geminiBase := strings.TrimRight(baseURL, "/")
+		geminiBase := strings.TrimRight(DetectBase(baseURL), "/")
 		if strings.HasSuffix(geminiBase, "/openai") {
 			geminiBase = strings.TrimSuffix(geminiBase, "/openai")
 		}

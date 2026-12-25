@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/khc8655/llmproxy2/internal/types"
 )
 
 var apiVersionRegex = regexp.MustCompile(`/v\d+[^/]*/|/v\d+(\.[^/]+)?(/.*)?$`)
@@ -54,29 +56,81 @@ func VertexGeminiModel(model string) string {
 	return model
 }
 
-// JoinUpstream builds upstream URL, handling version paths and custom base URLs automatically.
-// Ported 1:1 from Gen 1 upstream.py.
+var endpointSuffix = regexp.MustCompile(`/(chat/completions|responses|messages|embeddings|rerank|ocr|models)$`)
+
+func endpointPath(path string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(strings.TrimLeft(path, "/"), "api/v1/"), "v1/")
+}
+
+// JoinUpstream replaces a known endpoint, leaving a query after the new path.
 func JoinUpstream(baseURL, path string) string {
-	base := strings.TrimRight(baseURL, "/")
-	cleanPath := strings.TrimLeft(path, "/")
-	cleanPath = strings.TrimPrefix(cleanPath, "api/v1/")
-	cleanPath = strings.TrimPrefix(cleanPath, "v1/")
-
-	if strings.HasSuffix(base, "/"+cleanPath) {
-		return base
+	base, query, hasQuery := strings.Cut(strings.TrimSpace(baseURL), "?")
+	base = strings.TrimRight(base, "/")
+	suffix := "/" + endpointPath(path)
+	_, hostPath, _ := strings.Cut(base, "://")
+	if match := endpointSuffix.FindString(hostPath); match != "" {
+		base = strings.TrimSuffix(base, match)
+	} else if strings.HasSuffix(hostPath, suffix) {
+		suffix = ""
+	} else if !apiVersionRegex.MatchString(hostPath) && !strings.Contains(hostPath, "/endpoints/openapi") {
+		base += "/v1"
 	}
-
-	// If base already contains /v1, /v1beta/openai, /endpoints/openapi, or any API version segment
-	if strings.HasSuffix(base, "/v1") ||
-		strings.Contains(base, "/v1/") ||
-		strings.HasSuffix(base, "/v1beta/openai") ||
-		strings.Contains(base, "/endpoints/openapi") ||
-		apiVersionRegex.MatchString(base) {
-		return base + "/" + cleanPath
+	if hasQuery {
+		suffix += "?" + query
 	}
+	return base + suffix
+}
 
-	// Default to injecting /v1/
-	return base + "/v1/" + cleanPath
+// Resolve uses an optional probe base, but always takes overrides from saved config.
+func Resolve(p *types.ProviderConfig, base, path string) string {
+	if p == nil {
+		return JoinUpstream(base, path)
+	}
+	if base == "" {
+		base = p.BaseURL
+	}
+	name := endpointPath(path)
+	if name == "chat/completions" {
+		name = "chat"
+	}
+	if name == "messages" && p.AnthropicBaseURL != "" {
+		base = p.AnthropicBaseURL
+	}
+	if raw := p.Endpoint(name); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.User != nil || strings.ContainsAny(raw, "#\\") {
+			return ""
+		}
+		if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+			b, err := url.Parse(base)
+			if err != nil || b.Host == "" || b.User != nil || (b.Scheme != "http" && b.Scheme != "https") {
+				return ""
+			}
+			return b.Scheme + "://" + b.Host + raw
+		}
+		if (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			return raw
+		}
+		return ""
+	}
+	auto := p.AutoComplete
+	if auto == nil && p.AdapterRules != nil {
+		auto = p.AdapterRules.AutoComplete
+	}
+	if auto != nil && !*auto {
+		return strings.TrimSpace(base)
+	}
+	if name == "messages" {
+		return BuildMessagesUpstream(base, p.AnthropicBaseURL, p.ID)
+	}
+	return JoinUpstream(base, path)
+}
+
+func OCRTarget(p *types.ProviderConfig, native bool) string {
+	if native || p.Endpoint("ocr") != "" {
+		return Resolve(p, "", "ocr")
+	}
+	return Resolve(p, "", "chat/completions")
 }
 
 // BuildMessagesUpstream builds upstream URL for Anthropic Messages API (/v1/messages).
@@ -96,4 +150,33 @@ func BuildMessagesUpstream(baseURL, anthropicBaseURL, provider string) string {
 	}
 
 	return JoinUpstream(baseURL, "messages")
+}
+
+func isNativeOCRModelKeyword(model string) bool {
+	m := strings.TrimSpace(strings.ToLower(model))
+	if m == "" {
+		return false
+	}
+	return m == "native_ocr" || m == "native" ||
+		strings.Contains(m, "mistral-ocr") || strings.Contains(m, "paddleocr")
+}
+
+func IsNativeOCR(targetModel string, prov *types.ProviderConfig, reqModel string) bool {
+	if prov != nil {
+		if strings.EqualFold(prov.APIType, "ocr") || strings.EqualFold(prov.APIType, "native_ocr") || strings.EqualFold(prov.APIType, "native") {
+			return true
+		}
+		for _, p := range prov.Protocols {
+			if strings.EqualFold(p, "ocr") || strings.EqualFold(p, "native_ocr") {
+				return true
+			}
+		}
+	}
+	if isNativeOCRModelKeyword(targetModel) {
+		return true
+	}
+	if (targetModel == "" || strings.EqualFold(targetModel, "ocr")) && isNativeOCRModelKeyword(reqModel) {
+		return true
+	}
+	return false
 }

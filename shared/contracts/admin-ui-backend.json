@@ -445,8 +445,10 @@
             "preset_version": "string (预设库该预设的 version；未绑定为空串。节点拉取时记录到 ProviderConfig.preset_version)",
             "base_url": "string",
             "anthropic_base_url": "string",
+            "auto_complete": "optional boolean, defaults to adapter_rules.auto_complete then true",
+            "endpoint_urls": "optional HTTP(S) URL or root path per chat/messages/responses/embeddings/rerank/ocr/models, overrides adapter_rules.endpoint_urls",
             "keys": "array of key-label strings",
-            "rule_hash": "string (hub-computed content hash of the resolved adapter_rules; the node compares it with the hash it stored on fetch to detect rule drift)",
+            "rule_hash": "string (hub-computed content hash of the resolved adapter_rules and endpoint overrides; the node compares it with the hash it stored on fetch to detect rule drift)",
             "adapter_rules": "object"
           }
         },
@@ -513,6 +515,8 @@
           "protocols": "optional array of protocol declarations",
           "base_url": "string",
           "anthropic_base_url": "string",
+          "auto_complete": "optional boolean, defaults to adapter_rules.auto_complete then true",
+          "endpoint_urls": "optional HTTP(S) URL or root path per chat/messages/responses/embeddings/rerank/ocr/models, overrides adapter_rules.endpoint_urls",
           "model_aliases": "optional map of requested model name to upstream name",
           "hide_client_name": "boolean",
           "adapter_rules": "object",
@@ -647,7 +651,7 @@
       "request": {
         "provider": "string",
         "key_label": "string (optional, alias key: empty resolves the provider's first enabled stored key)",
-        "type": "string (optional: chat | embedding | reranker | ocr, default chat; alias category)",
+        "type": "string (optional: chat | completions | messages | responses | embedding | reranker | ocr, default chat; alias category)",
         "model": "string (optional, alias model_name/agent_model: empty resolves from kb_models[type] for this provider, then the provider's model aliases, then falls back to the type name)"
       },
       "response": {
@@ -660,7 +664,7 @@
         "text": "string (chat answer content, or the first ≤100 bytes of the body when the shape is unrecognized)",
         "error": "string (optional, upstream body capped at 200 chars)"
       },
-      "semantics": "single-candidate probe used by the route-line 测试路由 button for embedding/reranker/ocr: embedding → POST {base}/embeddings {model, input:test}; reranker → POST {base}/rerank {model, query:test, documents:[a]}; ocr → chat/completions with a 1×1 png + Extract text, max_tokens 64; chat → the same minimal inference as test_agent_model (messages [{role:user, content:Hi}], max_tokens 16). A passing probe clears the key's cooldown."
+      "semantics": "Full probes use the saved endpoint for the selected request type. chat detects the provider protocol, completions forces Chat Completions, messages and responses use their respective payloads. OCR chooses native or vision chat. The selector is never persisted."
     },
     "test_agent_model": {
       "method": "POST",

@@ -59,7 +59,7 @@ matchedKeys[lbl] = k.key;
 const presetsMap = getPresetMap();
 const presetVersion = pData.preset_version || presetsMap[pData.preset_id]?.version;
 let rules = pData.adapter_rules;
-if (!rules && pData.preset_id && presetsMap[pData.preset_id]?.adapter_rules) {
+if ((!rules || !Object.keys(rules).length) && pData.preset_id && presetsMap[pData.preset_id]?.adapter_rules) {
 rules = presetsMap[pData.preset_id].adapter_rules;
 }
 return new Response(
@@ -72,13 +72,15 @@ preset_id: pData.preset_id || '',
 api_type: pData.api_type || '',
 base_url: pData.base_url || '',
 anthropic_base_url: pData.anthropic_base_url || '',
+auto_complete: pData.auto_complete,
+endpoint_urls: pData.endpoint_urls,
 ...(presetVersion ? { preset_version: presetVersion } : {}),
 ...(pData.model_aliases ? { model_aliases: pData.model_aliases } : {}),
 ...(Array.isArray(pData.protocols) ? { protocols: pData.protocols } : {}),
 hide_client_name: Boolean(pData.hide_client_name),
 rpm_per_key: Number(pData.rpm_per_key) || 0,
 adapter_rules: rules || {},
-rule_hash: ruleHash(rules || {}),
+rule_hash: ruleHash(rules || {}, pData),
 keys: matchedKeys,
 },
 }),

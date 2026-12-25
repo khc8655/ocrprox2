@@ -470,33 +470,8 @@ func parseOCRRequest(r *http.Request, bodyBytes []byte) (*parsedOCRRequest, erro
 	return req, nil
 }
 
-func isNativeOCRModelKeyword(model string) bool {
-	m := strings.TrimSpace(strings.ToLower(model))
-	if m == "" {
-		return false
-	}
-	return m == "native_ocr" || m == "native" ||
-		strings.Contains(m, "mistral-ocr") || strings.Contains(m, "paddleocr")
-}
-
 func isNativeOCR(targetModel string, prov *types.ProviderConfig, reqModel string) bool {
-	if prov != nil {
-		if strings.EqualFold(prov.APIType, "ocr") || strings.EqualFold(prov.APIType, "native_ocr") || strings.EqualFold(prov.APIType, "native") {
-			return true
-		}
-		for _, p := range prov.Protocols {
-			if strings.EqualFold(p, "ocr") || strings.EqualFold(p, "native_ocr") {
-				return true
-			}
-		}
-	}
-	if isNativeOCRModelKeyword(targetModel) {
-		return true
-	}
-	if (targetModel == "" || strings.EqualFold(targetModel, "ocr")) && isNativeOCRModelKeyword(reqModel) {
-		return true
-	}
-	return false
+	return upstream.IsNativeOCR(targetModel, prov, reqModel)
 }
 
 func ocrText(value any) string {
@@ -654,7 +629,7 @@ func (p *Pipeline) HandleOCR(w http.ResponseWriter, r *http.Request) {
 				if targetModel == "" {
 					targetModel = "ocr"
 				}
-				targetURL := upstream.JoinUpstream(cand.Provider.BaseURL, "ocr")
+				targetURL := upstream.OCRTarget(cand.Provider, true)
 				reqPayloadBytes := routeBody
 				if cand.TargetModel != "" && cand.TargetModel != "ocr" {
 					var parsedBody map[string]any
@@ -681,7 +656,7 @@ func (p *Pipeline) HandleOCR(w http.ResponseWriter, r *http.Request) {
 				}
 				cand.TargetModel = targetModel
 			}
-			targetURL := upstream.JoinUpstream(cand.Provider.BaseURL, "chat/completions")
+			targetURL := upstream.OCRTarget(cand.Provider, false)
 
 			dataURL := parsed.ImageURL
 			if dataURL == "" && parsed.ImageBase64 != "" {
@@ -846,7 +821,7 @@ func (p *Pipeline) dispatchKBRequest(category, endpoint string, w http.ResponseW
 					extraHeaders = extra
 				}
 			}
-			return upstream.JoinUpstream(cand.Provider.BaseURL, upPath), reqBytes, extraHeaders, nil
+			return upstream.Resolve(cand.Provider, "", upPath), reqBytes, extraHeaders, nil
 		},
 		TransformBody: func(cand *scheduler.CandidateKey, respBody []byte) ([]byte, error) {
 			if engine != nil {

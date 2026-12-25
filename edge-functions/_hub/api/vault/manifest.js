@@ -39,7 +39,7 @@ const exportableKeys = (pData.api_keys || [])
 .map((k) => k.label || k.id);
 if (exportableKeys.length === 0) continue;
 let rules = pData.adapter_rules;
-if (!rules && pData.preset_id && presetsMap[pData.preset_id]?.adapter_rules) {
+if ((!rules || !Object.keys(rules).length) && pData.preset_id && presetsMap[pData.preset_id]?.adapter_rules) {
 rules = presetsMap[pData.preset_id].adapter_rules;
 }
 const presetVersion = pData.preset_version
@@ -51,8 +51,10 @@ preset_id: pData.preset_id || '',
 ...(presetVersion ? { preset_version: presetVersion } : {}),
 base_url: pData.base_url || '',
 anthropic_base_url: pData.anthropic_base_url || '',
+auto_complete: pData.auto_complete,
+endpoint_urls: pData.endpoint_urls,
 keys: exportableKeys,
-rule_hash: ruleHash(rules || {}),
+rule_hash: ruleHash(rules || {}, pData),
 adapter_rules: rules || {},
 rpm_per_key: Number(pData.rpm_per_key) || 0,
 };

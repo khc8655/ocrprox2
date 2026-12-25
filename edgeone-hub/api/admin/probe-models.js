@@ -32,12 +32,16 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
   const keyLabel = body.key_label || body.keyLabel || '';
   let baseUrl = body.base_url || body.baseUrl;
   let apiType = body.api_type || body.apiType;
+  let targetProvider;
 
-  if ((!apiKey || isMaskedKey(apiKey)) && provider) {
+  if (provider) {
     const kv = resolveKvBinding(env);
     const config = await loadConfig(kv);
     const prov = config?.providers?.[provider];
-    if (prov) {
+    targetProvider = prov || {};
+    const defaults = getPresetMap()[prov?.preset_id || provider];
+    if (!Object.keys(targetProvider.adapter_rules || {}).length && defaults) targetProvider = { ...targetProvider, adapter_rules: defaults.adapter_rules };
+    if (prov && (!apiKey || isMaskedKey(apiKey))) {
       const resolvedKey = findUnmaskedKey(prov, keyLabel);
       if (resolvedKey) {
         apiKey = resolvedKey;
@@ -101,7 +105,7 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
   }
   const targetUrl = vertex
     ? 'https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100'
-    : express ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${expressModel}:countTokens` : resolveModelsUrl(baseUrl);
+    : express ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${expressModel}:countTokens` : resolveModelsUrl(baseUrl, targetProvider);
   if (!isSafePublicHttpUrl(targetUrl)) {
     return new Response(
       JSON.stringify({ ok: false, valid: false, error: 'unsafe_upstream_url' }),
@@ -128,6 +132,7 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
 
   try {
     resp = await fetchFn(targetUrl, {
+      redirect: 'manual',
       headers,
       ...(express ? { method: 'POST', redirect: 'manual', body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hi' }] }] }) } : { method: 'GET' }),
     });

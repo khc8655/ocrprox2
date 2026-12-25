@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/khc8655/llmproxy2/internal/types"
 	"github.com/khc8655/llmproxy2/internal/upstream"
 )
 
@@ -88,6 +89,9 @@ func MaskKey(key string) string {
 // Anthropic /v1/messages, and Google Gemini /models/gemini-2.5-flash:generateContent,
 // measures per-protocol latency in milliseconds, and returns a DetectionResult.
 func Detect(ctx context.Context, client *http.Client, baseURL, apiKey string) (*DetectionResult, error) {
+	return DetectProvider(ctx, client, baseURL, apiKey, nil)
+}
+func DetectProvider(ctx context.Context, client *http.Client, baseURL, apiKey string, prov *types.ProviderConfig) (*DetectionResult, error) {
 	normBase := DetectBase(baseURL)
 	if normBase == "" {
 		return nil, ErrNoURL
@@ -105,7 +109,7 @@ func Detect(ctx context.Context, client *http.Client, baseURL, apiKey string) (*
 	}
 
 	// 1. OpenAI Chat Completions
-	chatURL := upstream.JoinUpstream(normBase, "chat/completions")
+	chatURL := upstream.Resolve(prov, baseURL, "chat/completions")
 	chatBody := []byte(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"max_tokens":16}`)
 	chatHeaders := map[string]string{"Content-Type": "application/json"}
 	if apiKey != "" {
@@ -113,7 +117,7 @@ func Detect(ctx context.Context, client *http.Client, baseURL, apiKey string) (*
 	}
 
 	// 2. OpenAI Responses API
-	responsesURL := upstream.JoinUpstream(normBase, "responses")
+	responsesURL := upstream.Resolve(prov, baseURL, "responses")
 	responsesBody := []byte(`{"model":"gpt-4o-mini","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"max_output_tokens":16}`)
 	responsesHeaders := map[string]string{"Content-Type": "application/json"}
 	if apiKey != "" {
@@ -121,7 +125,7 @@ func Detect(ctx context.Context, client *http.Client, baseURL, apiKey string) (*
 	}
 
 	// 3. Anthropic Messages API
-	anthropicURL := upstream.BuildMessagesUpstream(normBase, "", "")
+	anthropicURL := upstream.Resolve(prov, baseURL, "messages")
 	anthropicBody := []byte(`{"model":"claude-3-haiku-20240307","messages":[{"role":"user","content":"hi"}],"max_tokens":16}`)
 	anthropicHeaders := map[string]string{
 		"Content-Type":      "application/json",

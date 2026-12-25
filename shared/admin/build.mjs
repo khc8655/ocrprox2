@@ -67,19 +67,20 @@ const presetCatalog = JSON.parse(readFileSync(join(presetDir, 'catalog.json'), '
 // The console shows a read-only summary. Embed just the flat rule fields it
 // renders, without shipping the model aliases, headers or raw nested presets.
 const displayedRuleFields = [
-  'thinking_policy', 'gemini_compat', 'strip_reasoning_enabled', 'anthropic_strict_signature',
+  'auto_complete', 'endpoint_urls', 'thinking_policy', 'gemini_compat', 'strip_reasoning_enabled', 'anthropic_strict_signature',
   'anthropic_passback_required', 'normalize_choice_to_string', 'strip_params', 'rescue_from_text',
 ];
 const presetDisplay = presetCatalog.providers.map((preset) => {
   const rules = PRESET_MAP[preset.id]?.adapter_rules || {};
-  const adapter_rules = Object.fromEntries(displayedRuleFields.filter((key) => rules[key]).map((key) => [key, rules[key]]));
+  const adapter_rules = Object.fromEntries(displayedRuleFields.filter((key) => rules[key] !== undefined).map((key) => [key, rules[key]]));
   return [preset.id, preset.name, preset.base_url, preset.anthropic_base_url, preset.protocol,
     preset.version, preset.updated_at, preset.update_notes, adapter_rules];
 });
 const presetDisplayJs = JSON.stringify(presetDisplay).replace(/</g, '\\u003c');
 const settingsSchema = JSON.parse(readFileSync(join(projectRoot, 'shared/config/settings.schema.json'), 'utf8'));
 const ocrInflight = settingsSchema.properties.ocr_max_inflight.default;
-const appJs = `(function () {\nconst DEFAULT_OCR_INFLIGHT = '${ocrInflight}';\nconst BUILTIN_PRESET_DISPLAY = ${presetDisplayJs};\n${appJsPaths
+const endpointJs = readFileSync(join(projectRoot, 'edgeone-hub/lib/endpoint.js'), 'utf8').replace('export function', 'function');
+const appJs = `(function () {\n${endpointJs}\nconst DEFAULT_OCR_INFLIGHT = '${ocrInflight}';\nconst BUILTIN_PRESET_DISPLAY = ${presetDisplayJs};\n${appJsPaths
   .map((f) => readFileSync(join(adminDir, f), 'utf8').replace(/\s+$/, ''))
   .join('\n')}\n})();`;
 
@@ -447,7 +448,8 @@ function syncDirectory(srcDir, destDir) {
     } else if (entry.isFile() && entry.name.endsWith('.js')) {
       srcNames.add(entry.name);
       const content = readFileSync(srcPath, 'utf8');
-      writeFileSync(destPath, entry.name === 'generated-presets.js' ? content : cleanJs(content), 'utf8');
+      writeFileSync(destPath, entry.name === 'generated-presets.js' ? content :
+        ['models.js', 'endpoint.js', 'probe-models.js'].includes(entry.name) ? minJS(content) : cleanJs(content), 'utf8');
     }
   }
   for (const entry of readdirSync(destDir, { withFileTypes: true })) {

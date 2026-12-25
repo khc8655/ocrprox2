@@ -26,6 +26,7 @@ import (
 	"github.com/khc8655/llmproxy2/internal/config"
 	"github.com/khc8655/llmproxy2/internal/modelcatalog"
 	"github.com/khc8655/llmproxy2/internal/oauth"
+	"github.com/khc8655/llmproxy2/internal/obs"
 	"github.com/khc8655/llmproxy2/internal/scheduler"
 	"github.com/khc8655/llmproxy2/internal/types"
 	"github.com/khc8655/llmproxy2/internal/upstream"
@@ -703,6 +704,7 @@ func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 			}
 			if inP.BaseURL != "" {
 				exP.BaseURL = inP.BaseURL
+				exP.AutoComplete, exP.EndpointURLs = inP.AutoComplete, inP.EndpointURLs
 			}
 			if inP.AnthropicBaseURL != "" {
 				exP.AnthropicBaseURL = inP.AnthropicBaseURL
@@ -885,7 +887,7 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 		Provider   string `json:"provider"`
 		Key        string `json:"key"`
 		KeyLabel   string `json:"key_label"`
-		Type       string `json:"type"` // "chat" | "ocr" | "embedding" | "reranker"
+		Type       string `json:"type"`
 		Model      string `json:"model"`
 		ModelName  string `json:"model_name"`
 		Category   string `json:"category"`
@@ -1029,7 +1031,14 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 		model = candType
 	}
 
-	baseURL, probeHeaders, isAnthropic := resolveProbeTargetAndHeaders("", "", apiKey, prov)
+	probeType := ""
+	switch candType {
+	case "messages":
+		probeType = "anthropic-messages"
+	case "completions", "responses", "embedding", "reranker", "ocr":
+		probeType = "openai-completions"
+	}
+	baseURL, probeHeaders, isAnthropic := resolveProbeTargetAndHeaders("", probeType, apiKey, prov)
 	if baseURL == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1044,14 +1053,17 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 	var reqBodyBytes []byte
 
 	switch candType {
+	case "responses":
+		targetURL = upstream.Resolve(prov, "", "responses")
+		reqBodyBytes, _ = json.Marshal(map[string]any{"model": model, "input": testKeyUserContent, "max_output_tokens": 16, "stream": false})
 	case "embedding":
-		targetURL = upstream.JoinUpstream(baseURL, "embeddings")
+		targetURL = upstream.Resolve(prov, "", "embeddings")
 		reqBodyBytes, _ = json.Marshal(map[string]any{
 			"model": model,
 			"input": "test",
 		})
 	case "reranker":
-		targetURL = upstream.JoinUpstream(baseURL, "rerank")
+		targetURL = upstream.Resolve(prov, "", "rerank")
 		reqBodyBytes, _ = json.Marshal(map[string]any{
 			"model":     model,
 			"query":     "test",
@@ -1059,7 +1071,12 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 		})
 	case "ocr":
 		const png1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-		targetURL = upstream.JoinUpstream(baseURL, "chat/completions")
+		native := upstream.IsNativeOCR(model, prov, model)
+		targetURL = upstream.OCRTarget(prov, native)
+		if native {
+			reqBodyBytes, _ = json.Marshal(map[string]any{"model": model, "image_base64": strings.TrimPrefix(png1x1, "data:image/png;base64,")})
+			break
+		}
 		reqBodyBytes, _ = json.Marshal(map[string]any{
 			"model": model,
 			"messages": []map[string]any{
@@ -1074,9 +1091,9 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 			"max_tokens": 64,
 			"stream":     false,
 		})
-	default: // chat
-		if isAnthropic {
-			targetURL = upstream.JoinUpstream(baseURL, "messages")
+	default: // auto, completions or messages
+		if isAnthropic && candType != "completions" {
+			targetURL = upstream.Resolve(prov, "", "messages")
 			reqBodyBytes, _ = json.Marshal(map[string]any{
 				"model": model,
 				"messages": []map[string]any{
@@ -1085,7 +1102,7 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 				"max_tokens": 16,
 			})
 		} else {
-			targetURL = upstream.JoinUpstream(baseURL, "chat/completions")
+			targetURL = upstream.Resolve(prov, "", "chat/completions")
 			reqBodyBytes, _ = json.Marshal(map[string]any{
 				"model": model,
 				"messages": []map[string]any{
@@ -1150,6 +1167,12 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if candType == "messages" {
+		textSnippet = extractReplyText(respBody, true)
+	}
+	if candType == "responses" {
+		textSnippet, _ = parsedResp["output_text"].(string)
+	}
 	if textSnippet == "" && len(respBody) > 0 && isOK {
 		textSnippet = string(respBody)
 		if len(textSnippet) > 100 {
@@ -1175,8 +1198,8 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 		"ms":         ms,
 		"latency_ms": ms,
 		"model":      model,
-		"text":       textSnippet,
-		"error":      errMsg,
+		"text":       obs.ScrubStringWithSecrets(textSnippet, apiKey),
+		"error":      obs.ScrubStringWithSecrets(errMsg, apiKey),
 	})
 }
 
@@ -1307,7 +1330,7 @@ func (s *Server) handleTestAgentModel(w http.ResponseWriter, r *http.Request) {
 			var targetURL string
 			var testBody []byte
 			if isAnthropic {
-				targetURL = upstream.JoinUpstream(pBaseURL, "messages")
+				targetURL = upstream.Resolve(prov, "", "messages")
 				testBody, _ = json.Marshal(map[string]any{
 					"model": targetModel,
 					"messages": []map[string]any{
@@ -1316,7 +1339,7 @@ func (s *Server) handleTestAgentModel(w http.ResponseWriter, r *http.Request) {
 					"max_tokens": 16,
 				})
 			} else {
-				targetURL = upstream.JoinUpstream(pBaseURL, "chat/completions")
+				targetURL = upstream.Resolve(prov, "", "chat/completions")
 				testBody, _ = json.Marshal(map[string]any{
 					"model": targetModel,
 					"messages": []map[string]any{
@@ -1708,7 +1731,7 @@ func (s *Server) handleVerifyKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result = s.verifyCredential(r.Context(), baseURL, headers, req.APIKey, req.IncludeModels)
+	result = s.verifyCredential(r.Context(), baseURL, headers, req.APIKey, req.IncludeModels, storedProv)
 	if selected {
 		result.LastTest = &types.KeyLastTest{
 			OK:        result.Valid,
@@ -1728,12 +1751,12 @@ func (s *Server) handleVerifyKey(w http.ResponseWriter, r *http.Request) {
 	writeResult(http.StatusOK)
 }
 
-func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers map[string]string, secret string, includeModels bool) verifyKeyResponse {
+func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers map[string]string, secret string, includeModels bool, prov *types.ProviderConfig) verifyKeyResponse {
 	result := verifyKeyResponse{OK: true, Verdict: "unknown"}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	targetURL, vertex := modelListTarget(baseURL)
+	targetURL, vertex := modelListTarget(baseURL, prov)
 	if vertex && strings.ContainsAny(baseURL, "{}") && !strings.HasPrefix(strings.TrimSpace(secret), "{") {
 		result.Status = http.StatusBadRequest
 		result.Error = "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"
@@ -1821,11 +1844,11 @@ type upstreamModelList struct {
 	} `json:"publisherModels"`
 }
 
-func modelListTarget(baseURL string) (string, bool) {
+func modelListTarget(baseURL string, prov *types.ProviderConfig) (string, bool) {
 	if upstream.IsVertexProject(baseURL) {
 		return upstream.VertexCatalogURL, true
 	}
-	return upstream.JoinUpstream(baseURL, "models"), false
+	return upstream.Resolve(prov, baseURL, "models"), false
 }
 
 func probeModelID(baseURL, model string) string {
@@ -1932,7 +1955,7 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetURL, vertex := modelListTarget(resolvedBaseURL)
+	targetURL, vertex := modelListTarget(resolvedBaseURL, storedProv)
 	if vertex && strings.ContainsAny(resolvedBaseURL, "{}") && !strings.HasPrefix(strings.TrimSpace(req.APIKey), "{") {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"})

@@ -38,6 +38,7 @@ func (s *Server) handleDetectProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var detected *types.ProviderConfig
 	// Resolve stored provider and unmasked key if provider ID is given
 	if req.Provider != "" && s.localSrc != nil {
 		if snap, _ := s.localSrc.Current(r.Context(), false); snap != nil && snap.Config != nil {
@@ -58,6 +59,7 @@ func (s *Server) handleDetectProvider(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 				}
+				detected = p
 				if req.BaseURL == "" {
 					req.BaseURL = p.BaseURL
 				}
@@ -71,7 +73,7 @@ func (s *Server) handleDetectProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := provider.Detect(r.Context(), s.outboundClient(15*time.Second), req.BaseURL, req.APIKey)
+	res, err := provider.DetectProvider(r.Context(), s.outboundClient(15*time.Second), req.BaseURL, req.APIKey, detected)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})

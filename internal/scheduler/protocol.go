@@ -54,8 +54,12 @@ func protocolHints(p *types.ProviderConfig) (anthropic, openai, explicit bool) {
 	if p == nil {
 		return false, false, false
 	}
-	if strings.TrimSpace(p.AnthropicBaseURL) != "" {
+	if strings.TrimSpace(p.AnthropicBaseURL) != "" || p.Endpoint("messages") != "" {
 		anthropic = true
+		explicit = true
+	}
+	if p.Endpoint("chat") != "" || p.Endpoint("responses") != "" {
+		openai = true
 		explicit = true
 	}
 	api := strings.ToLower(strings.TrimSpace(p.APIType))

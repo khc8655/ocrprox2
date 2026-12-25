@@ -1,0 +1,14 @@
+[
+  [{"base_url":"https://example.org"},"chat/completions","https://example.org/v1/chat/completions"],
+  [{"base_url":"https://example.org/v1/chat/completions/?rev=2"},"chat/completions","https://example.org/v1/chat/completions?rev=2"],
+  [{"base_url":"https://example.org/v1/chat/completions?rev=2"},"models","https://example.org/v1/models?rev=2"],
+  [{"base_url":"https://example.org/custom/messages"},"messages","https://example.org/custom/messages"],
+  [{"base_url":"https://example.org/v1","anthropic_base_url":"https://ant.example.org/claude/v1/messages"},"messages","https://ant.example.org/claude/v1/messages"],
+  [{"base_url":"https://example.org/api/v2/embed","auto_complete":false},"embeddings","https://example.org/api/v2/embed"],
+  [{"base_url":"https://example.org/v1","auto_complete":false,"endpoint_urls":{"rerank":"https://other.example.org/rank?q=1"}},"rerank","https://other.example.org/rank?q=1"],
+  [{"base_url":"https://example.org/v1","adapter_rules":{"endpoint_urls":{"embeddings":"/vectors"}}},"embeddings","https://example.org/vectors"],
+  [{"base_url":"https://example.org/raw","adapter_rules":{"auto_complete":false}},"responses","https://example.org/raw"],
+  [{"base_url":"https://example.org/v1","endpoint_urls":{"ocr":"/custom/ocr"},"adapter_rules":{"endpoint_urls":{"ocr":"/scan"}}},"ocr","https://example.org/custom/ocr"],
+  [{"base_url":"https://example.org/v1","endpoint_urls":{"models":"//other.example.org/models"}},"models",""],
+  [{"base_url":"https://example.org/v1beta/openai"},"responses","https://example.org/v1beta/openai/responses"]
+]

@@ -464,7 +464,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ```json
 { "ok": true, "models": ["MiniMax-M2.5", "MiniMax-Text-01"] }
 ```
-- **语义**：添加模型流程（选供应商 → 探测上游模型 → 点选/手填「上游目标模型 ID」）的后端支柱，只读不落库。探测上游 `GET {base_url}/models`：OpenAI 形态 `{data:[{id}]}` 与 Google 形态 `{models:[{name}]}`（自动剥 `models/` 前缀）均可解析。**full 节点**：`api_key` 为空/脱敏时自动解析供应商第一把启用 Key；vault 托管 Key 禁止用 `base_url` 覆盖探测目标（`403 cannot override base_url when using a vault-managed key`）；上游非 2xx 状态码原样透传并附 `ok:false`。**中枢**：同一端点由 `edgeone-hub/api/admin/probe-models.js` 实现（`400 api_key_required` / `base_url_required` / `unsafe_upstream_url`、`502` 上游不可达）。
+- **语义**：添加模型流程（选供应商 → 探测上游模型 → 点选/手填「上游目标模型 ID」）的后端支柱，只读不落库。按[供应商接口地址](#供应商接口地址)探测上游模型列表：OpenAI 形态 `{data:[{id}]}` 与 Google 形态 `{models:[{name}]}`（自动剥 `models/` 前缀）均可解析。**full 节点**：`api_key` 为空/脱敏时自动解析供应商第一把启用 Key；vault 托管 Key 禁止用 `base_url` 覆盖探测目标（`403 cannot override base_url when using a vault-managed key`）；上游非 2xx 状态码原样透传并附 `ok:false`。**中枢**：同一端点由 `edgeone-hub/api/admin/probe-models.js` 实现（`400 api_key_required` / `base_url_required` / `unsafe_upstream_url`、`502` 上游不可达）。
 - **Google Vertex AI**：预设默认使用 Express 地址 `https://aiplatform.googleapis.com/v1` 和 Express API Key。项目模式填写项目地址，例如 `https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global`。该地址使用原生 Gemini，末尾带 `…/endpoints/openapi` 时走兼容转发。两种项目地址都可使用已有 OAuth 令牌或服务账号 JSON 字符串作为 `api_keys[].key`，JSON 可补全 `{project_id}`。两种原生模式覆盖 OpenAI Chat 的文字、Base64 内联图片、工具调用和流式响应。
 - **Vertex 模型发现**：项目模式通过 Model Garden 读取 Gemini 候选，Hub 遇到服务账号 JSON 时从预设提供候选。Express 使用 `countTokens` 检查凭据后给出常用 Gemini 候选。目录与候选供选模参考，所选模型的推理权限由模型测试验证。
 
@@ -480,7 +480,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
   ]
 }
 ```
-- **`POST /api/admin/test-candidate`** —— 单候选探测，embedding/reranker/ocr 路由的「测试路由」走它（取第一条候选）：`type` 取 `chat|embedding|reranker|ocr`（缺省 `chat`，别名 `category`）。各类型载荷：embedding → `POST {base}/embeddings` `{model, input:"test"}`；reranker → `POST {base}/rerank` `{model, query:"test", documents:["a"]}`；ocr → `chat/completions` 携带 1×1 PNG + "Extract text"、`max_tokens:64`；chat → 与 test-agent-model 相同的最小推理。`model` 缺省时依序从 `kb_models[type]`（本供应商条目）→ 供应商模型别名 → 类型名解析；`key_label` 缺省时取第一把启用 Key。响应 `{ok, success, status, ms, latency_ms, model, text(答案片段：chat 取 message.content，形态不识别时取响应体前 100 字节), error?}`，探测成功同样清冷却。
+- **`POST /api/admin/test-candidate`** —— 单候选探测，Full 可临时选择测试接口，选择不写入路由。`type` 取 `chat|completions|messages|responses|embedding|reranker|ocr`（缺省 `chat`，别名 `category`）。各类型载荷：embedding → `POST {base}/embeddings` `{model, input:"test"}`；reranker → `POST {base}/rerank` `{model, query:"test", documents:["a"]}`；completions、messages、responses → 按指定接口发送「你好」；ocr → 原生 OCR 或视觉 Chat 携带 1×1 PNG + "Extract text"、`max_tokens:64`；chat → 与 test-agent-model 相同的最小推理。`model` 缺省时依序从 `kb_models[type]`（本供应商条目）→ 供应商模型别名 → 类型名解析；`key_label` 缺省时取第一把启用 Key。响应 `{ok, success, status, ms, latency_ms, model, text(答案片段：chat 取 message.content，形态不识别时取响应体前 100 字节), error?}`，探测成功同样清冷却。
 - 两个端点继续服务已有 API 调用方。控制台模型页使用 §6.9 的模型推理测试。
 
 ### 6.9 供应商 Key 校验与模型推理测试（仅 Full）
@@ -793,3 +793,7 @@ HTTP `400`。校验在写盘前、Kernel Guard 之前完成，配置不被改动
 - 零内联样式（严禁 `style="` 与 `.style.xxx`）、零 Drawer 抽屉（全部行内展开 `.editor`）、零彩色左边框条、原生 `[hidden]` 显隐控制。
 - **流程纪律**：任何对 `shared/admin/` 源码（`admin.html` / `js/*` / `css/*`）的改动，必须当场跑 `npm run test:admin`（含全部体积/样式门禁并再生成 dist、`internal/admin/assets`、`admin/index.html` 与 `edge-functions/_hub` 同步产物）；只跑 `verify:release` 之类的下游产物校验不算数——下游校验看到的是上一次构建的陈旧产物，门禁失败会被静默漏掉。
 
+
+### 供应商接口地址
+
+Hub、Full 与 Lite 使用供应商字段 `auto_complete`（省略时沿用 adapter_rules.auto_complete，默认 true）、`endpoint_urls`（可选对象）。键为 `chat/messages/responses/embeddings/rerank/ocr/models`。同名用户地址优先于适配文件 `adapter_rules.endpoint_urls`，清空恢复默认。独立地址为完整 HTTP(S) URL 或以单个 / 开头的路径（替换基础地址的路径及查询），不再拼接。Messages 优先使用独立 Anthropic 基址。关闭补齐时未覆盖的接口直接使用所填地址。开启时识别已有标准接口后缀，同接口保留，其他接口替换后缀，普通基址按版本规则补齐，查询参数保留。原生 OCR 使用 ocr，视觉对话默认使用 chat，指定 ocr 地址只改变目的地。地址不改变协议、认证或请求格式，Vertex 原生转换由专用适配器处理。托管地址随供应商下发，在 Full 只读。跨域会向新地址发送该供应商凭据。

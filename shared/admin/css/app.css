@@ -3362,3 +3362,15 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   .overview-bars { gap: var(--gap-1); }
 
 }
+
+.endpoint-preview, .endpoint-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--gap-2);
+}
+.endpoint-preview { grid-template-columns: auto minmax(0, 1fr) auto; }
+.endpoint-preview output { overflow-wrap: anywhere; color: var(--fg-2); }
+.endpoint-row .btn { min-width: 76px; }
+#me_probe, #am_probe { width: auto; }
+.dlg-secline:has(#me_probe) { flex-wrap: wrap; }

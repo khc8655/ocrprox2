@@ -160,9 +160,9 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 
 	var targetURL string
 	if isAnthropic {
-		targetURL = upstream.JoinUpstream(baseURL, "messages")
+		targetURL = upstream.Resolve(prov, "", "messages")
 	} else {
-		targetURL = upstream.JoinUpstream(baseURL, "chat/completions")
+		targetURL = upstream.Resolve(prov, "", "chat/completions")
 	}
 
 	wireModel := probeModelID(baseURL, model)

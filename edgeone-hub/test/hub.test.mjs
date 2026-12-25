@@ -3553,3 +3553,42 @@ test('node telemetry cannot restore rotated credentials or overwrite concurrent 
   await kv.put(key, JSON.stringify({ enabled: false, role: 'full' }));
   assert.equal((await findNodeByToken(rotated.node_token, kv)).enabled, true);
 });
+
+test('Hub probes and UI previews use the node endpoint fixtures', async () => {
+  const { resolveEndpoint } = await import('../lib/endpoint.js');
+  const cases = JSON.parse(readFileSync(new URL('../../shared/contracts/endpoint-cases.json', import.meta.url)));
+  for (const [provider, path, want] of cases) {
+    assert.equal(resolveEndpoint(provider, path === 'chat/completions' ? 'chat' : path), want);
+  }
+});
+
+test('saved endpoints reach Lite projection and Hub probes ignore caller overrides', async () => {
+  const kv = new MockKV();
+  const config = { _version: 1, providers: { zz_urls: {
+    enabled: true, base_url: 'https://example.org/v1/chat/completions', auto_complete: false,
+    endpoint_urls: { models: '/catalog/list' },
+    api_keys: [{ label: 'zz_key', key: '0123456789abcdef', enabled: true }],
+  } } };
+  const lite = projectConfigForNode({ role: 'lite' }, config).providers.zz_urls;
+  assert.equal(lite.auto_complete, false);
+  assert.deepEqual(lite.endpoint_urls, { models: '/catalog/list' });
+  const fetchProvider = () => handleVaultFetchRequest(
+    makeAdminReq('POST', '/api/vault/fetch', { provider: 'zz_urls' }), TEST_ENV, kv
+  ).then(res => res.json()).then(data => data.provider_config);
+  await kv.put(CONFIG_KV_KEY, JSON.stringify(config));
+  const full = await fetchProvider();
+  assert.equal(full.auto_complete, false);
+  assert.deepEqual(full.endpoint_urls, lite.endpoint_urls);
+  config.providers.zz_urls.auto_complete = true;
+  await kv.put(CONFIG_KV_KEY, JSON.stringify(config));
+  assert.notEqual((await fetchProvider()).rule_hash, full.rule_hash);
+  let seen;
+  const result = await handleProbeModels(makeAdminReq('POST', '/api/admin/probe-models', {
+    provider: 'zz_urls', key_label: 'zz_key', endpoint_urls: { models: 'https://other.example.org/list' },
+  }), { ...TEST_ENV, agent_kv: kv }, async url => {
+    seen = url;
+    return Response.json({ data: [{ id: 'zz_model' }] });
+  });
+  assert.equal(result.status, 200);
+  assert.equal(seen, 'https://example.org/catalog/list');
+});

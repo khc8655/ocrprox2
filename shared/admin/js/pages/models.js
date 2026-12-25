@@ -320,13 +320,27 @@
     }
   }
 
+  // Routes can serve several APIs. A probe choice never changes routing.
+  function probeTypePicker(id, name = '') {
+    if (isHubMode()) return '';
+    const options = { '': '自动', completions: 'Chat', messages: 'Messages', responses: 'Responses',
+      embedding: 'Embedding', reranker: 'Rerank', ocr: 'OCR' };
+    const selected = ['embedding','reranker','ocr'].includes(name) ? name : '';
+    return `<select class="input" aria-label="测试接口" id="${id}">${Object.entries(options).map(([key,label]) =>
+      `<option value="${key}"${selected === key ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
+  }
+
   async function testOnce({ provider, keyLabel, model, candidate }) {
     const started = performance.now();
-    const res = await window.HOST.testKey({
-      provider,
-      key_label: keyLabel,
-      model,
-    });
+    const type = $(candidate ? 'me_probe' : 'am_probe')?.value;
+    const payload = { provider, key_label: keyLabel, model };
+    let res;
+    if (type) {
+      const probe = await window.HOST.testCandidate({ ...payload, type });
+      res = { ...probe, valid: probe.ok === true, reply_text: probe.text };
+    } else {
+      res = await window.HOST.testKey(payload);
+    }
     if (candidate && res) candidateTests.set(candidate, { provider, keyLabel, model, res });
     return { res, ms: Math.round(performance.now() - started) };
   }
@@ -334,6 +348,8 @@
   async function testWithUi({ btn, saveBtnId, outId, provider, keyLabel, model, candidate }) {
     const out = $(outId);
     const saveBtn = $(saveBtnId);
+    const picker = $(candidate ? 'me_probe' : 'am_probe');
+    if (picker) picker.disabled = true;
     if (saveBtn) saveBtn.disabled = true;
     const old = btn ? btn.textContent : '';
     if (btn) {
@@ -353,6 +369,7 @@
       }
       return null;
     } finally {
+      if (picker) picker.disabled = false;
       if (btn) {
         btn.disabled = false;
         btn.textContent = old;
@@ -967,9 +984,11 @@
       <label>Key</label><div id="am_key_slot"></div>
       ${pickerTpl('am')}
       <label>对外模型名</label><div id="am_name_box"></div>
+      ${isHubMode() ? '' : `<label for="am_probe">测试接口</label><div class="fields">${probeTypePicker('am_probe')}</div>`}
     `;
 
     mountUsableProviderPill($('am_prov_slot'), 'am_prov', amState.provId, (val) => onAddProvChange(String(val || '')));
+    if ($('am_probe')) $('am_probe').onchange = () => resetTestOut('am_test_out');
     toggle('am_test', !isHubMode());
     wirePicker('am', amState, amPickerHooks());
     drawAddKeySection();
@@ -1563,6 +1582,7 @@
       return;
     }
     const label = btn.textContent;
+    if ($('me_probe')) $('me_probe').disabled = true;
     edDlg.testing = true;
     btn.disabled = true;
     if (saveBtn) saveBtn.disabled = true;
@@ -1589,6 +1609,7 @@
       }
       drawEdHeader();
     } finally {
+      if ($('me_probe')) $('me_probe').disabled = false;
       edDlg.testing = false;
       btn.disabled = false;
       btn.textContent = label;
@@ -1603,7 +1624,7 @@
     box.innerHTML = `
       <label for="ed_m_name">对外模型名</label>
       <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="${edDlg.creating ? '填写对外模型名' : '留空则用第一个来源的上游模型 ID'}"></div>
-      <div class="dlg-secline"><span id="me_source_title">来源</span>${isHubMode() ? '' : '<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button>'}</div>
+      <div class="dlg-secline"><span id="me_source_title">来源</span>${isHubMode() ? '' : `<div class="fields"><label for="me_probe">测试接口</label>${probeTypePicker('me_probe', edDlg.orig)}<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button></div>`}</div>
       <div class="col-full">
         <p id="me_single_source" class="text-sm text-muted" hidden></p>
         <div class="table-wrap model-candidates-wrap"><table class="data-table data-table--compact sources-table">
@@ -1680,6 +1701,11 @@
     });
     clk($('me_add_key'), openEdAddKeyPanel);
     clk($('me_add_src'), openEdAddSourcePanel);
+    if ($('me_probe')) $('me_probe').onchange = () => {
+      resetTestOut('me_test_out');
+      for (const c of draft.candidates) candidateTests.delete(c);
+      drawEdCands();
+    };
     clk($('me_test_all'), () => testAllEdCandidates());
   }
 

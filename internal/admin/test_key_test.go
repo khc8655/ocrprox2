@@ -666,3 +666,28 @@ func TestResolveProbeTarget_SameURLDoesNotImplyAnthropic(t *testing.T) {
 		t.Errorf("explicit anthropic provider must use x-api-key + version: anth=%v headers=%v", isAnth2, headers2)
 	}
 }
+
+func TestModelButtonUsesSavedChatURL(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != "/custom/chat?mode=1" {
+			t.Errorf("test-key requested %q", r.RequestURI)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"你好"}}]}`))
+	}))
+	defer upstream.Close()
+	srv, source, _, mux, _ := newTestKeyServer(t, upstream.URL+"/v1/chat/completions")
+	srv.SetHTTPClient(upstream.Client())
+	snap, err := source.Current(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.Config.Providers["mock-prov"].EndpointURLs = map[string]string{"chat": "/custom/chat?mode=1"}
+	if _, err = source.SaveConfig(snap.Config); err != nil {
+		t.Fatal(err)
+	}
+	_, got := postTestKey(t, mux, `{"provider":"mock-prov","model":"zz_model"}`)
+	if !got.OK || got.ReplyText != "你好" {
+		t.Fatal("no test reply")
+	}
+}

@@ -526,6 +526,7 @@ func (s *LocalSource) mergeVaultConfig(vaultProviders map[string]*types.Provider
 			existingP.PresetVersion = vp.PresetVersion
 			existingP.BaseURL = vp.BaseURL
 			existingP.AnthropicBaseURL = vp.AnthropicBaseURL
+			existingP.AutoComplete, existingP.EndpointURLs = vp.AutoComplete, vp.EndpointURLs
 			if vp.APIType != "" {
 				existingP.APIType = vp.APIType
 			}
@@ -563,6 +564,7 @@ func (s *LocalSource) mergeVaultConfig(vaultProviders map[string]*types.Provider
 			existingP.PresetVersion = vp.PresetVersion
 			existingP.BaseURL = vp.BaseURL
 			existingP.AnthropicBaseURL = vp.AnthropicBaseURL
+			existingP.AutoComplete, existingP.EndpointURLs = vp.AutoComplete, vp.EndpointURLs
 			if vp.APIType != "" {
 				existingP.APIType = vp.APIType
 			}
@@ -989,6 +991,7 @@ func enforceVaultLock(target, source *types.ProxyConfig) error {
 			// Provider field lock: restore hub-managed fields from storage.
 			p.BaseURL = srcP.BaseURL
 			p.AnthropicBaseURL = srcP.AnthropicBaseURL
+			p.AutoComplete, p.EndpointURLs = srcP.AutoComplete, srcP.EndpointURLs
 			p.PresetID = srcP.PresetID
 			p.PresetVersion = srcP.PresetVersion
 			p.APIType = srcP.APIType

@@ -741,7 +741,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				targetURL, reqBytes, extraHeaders, buildErr = spec.BuildRequest(cand, normBody)
 			} else {
 				reqBytes, extraHeaders, _, buildErr = s.engine.PrepareRequest(spec.Endpoint, normBody, cand.Provider, cand.TargetModel, false)
-				targetURL = upstream.JoinUpstream(cand.Provider.BaseURL, strings.TrimPrefix(spec.Endpoint, "/v1/"))
+				targetURL = upstream.Resolve(cand.Provider, "", spec.Endpoint)
 			}
 			if buildErr != nil {
 				return
@@ -751,7 +751,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			}
 			if (options.MinimumVisionEffort || route.NoReasoning) && usesRouteOrder(route, strategy) &&
 				(strategy == "batch" || strategy == "least_busy") && spec.Category == "ocr" &&
-				strings.HasSuffix(strings.SplitN(targetURL, "?", 2)[0], "/chat/completions") {
+				!upstream.IsNativeOCR(cand.TargetModel, cand.Provider, spec.ReqModel) {
 				reqBytes = applyBatchThinking(reqBytes, cand, "/v1/chat/completions", route, s.reasoningCatalog())
 			}
 			reqBytes = applyVertexReasoning(reqBytes, cand, route)

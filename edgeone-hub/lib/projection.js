@@ -56,6 +56,8 @@ export function projectConfigForNode(node, config, presetsMap = {}) {
       api_type: pData.api_type || '',
       base_url: pData.base_url || '',
       anthropic_base_url: pData.anthropic_base_url || '',
+      auto_complete: pData.auto_complete,
+      endpoint_urls: pData.endpoint_urls,
       enabled: Boolean(pData.enabled),
       origin: 'vault',
       rule_hash: pData.rule_hash || '',

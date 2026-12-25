@@ -293,3 +293,5 @@ flowchart LR
 - [ ] **未引入任何禁用依赖**：`go.mod` 保持 `CGO_ENABLED=0` 纯标准库（无第三方重依赖，无 `magpie` 动态依赖）；
 - [ ] **单测带 `-race` 全绿**：本包 `go test -race ./...` 100% 通过且无并发竞争；
 - [ ] **UI 零内联样式（仅 W5）**：无 `style="`、无 `.drawer`、总大小 `≤ 384 KiB`（`393,216 bytes`）。
+
+供应商的 AutoComplete、EndpointURLs 与适配规则的 EndpointURLs 见[供应商接口地址](ADMIN_UI_BACKEND_CONTRACT.md#供应商接口地址)。

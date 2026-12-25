@@ -29,9 +29,11 @@ type ProxyConfig struct {
 
 // ProviderConfig 供应商配置（兼容 1 代字段 + Magpie 探活扩展）
 type ProviderConfig struct {
-	ID       string `json:"id,omitempty"`
-	Name     string `json:"name,omitempty"`
-	PresetID string `json:"preset_id,omitempty"`
+	AutoComplete *bool             `json:"auto_complete,omitempty"`
+	EndpointURLs map[string]string `json:"endpoint_urls,omitempty"`
+	ID           string            `json:"id,omitempty"`
+	Name         string            `json:"name,omitempty"`
+	PresetID     string            `json:"preset_id,omitempty"`
 	// PresetVersion 记录当前生效的 adapter_rules 来自哪个预设版本（与
 	// shared/presets/<id>.json 的 version 字段对应）。空串 = 版本未知（旧数据或
 	// 未绑定预设）。一键更新（POST /api/admin/providers/sync）用它判断本地供应商
@@ -165,6 +167,8 @@ type VaultClientConfig struct {
 
 // AdapterRules 声明式适配规则（兼容扁平 v2 结构与 1 代 shared/presets/*.json 嵌套结构）
 type AdapterRules struct {
+	AutoComplete            *bool             `json:"auto_complete,omitempty"`
+	EndpointURLs            map[string]string `json:"endpoint_urls,omitempty"`
 	AuthHeader              string            `json:"auth_header,omitempty"`   // 默认 "Authorization"
 	AuthPrefix              string            `json:"auth_prefix,omitempty"`   // 默认 "Bearer "；设为 "none" 表示无前缀裸 Key
 	ExtraHeaders            map[string]string `json:"extra_headers,omitempty"` // 静态注入头
@@ -199,6 +203,8 @@ func (r *AdapterRules) UnmarshalJSON(data []byte) error {
 	}
 
 	type flatAlias struct {
+		AutoComplete            *bool             `json:"auto_complete,omitempty"`
+		EndpointURLs            map[string]string `json:"endpoint_urls,omitempty"`
 		AuthHeader              string            `json:"auth_header,omitempty"`
 		AuthPrefix              string            `json:"auth_prefix,omitempty"`
 		ExtraHeaders            map[string]string `json:"extra_headers,omitempty"`
@@ -290,6 +296,8 @@ func (r *AdapterRules) UnmarshalJSON(data []byte) error {
 	r.NormalizeChoiceToString = aux.NormalizeChoiceToString
 	r.ReasoningFields = aux.ReasoningFields
 
+	r.AutoComplete = aux.AutoComplete
+	r.EndpointURLs = aux.EndpointURLs
 	if len(aux.ModelAliases) > 0 || len(aux.ModelAliasV1) > 0 || len(aux.CaseSensitiveModels) > 0 {
 		r.ModelAliases = make(map[string]string)
 		for k, v := range aux.CaseSensitiveModels {
@@ -499,4 +507,18 @@ type AdapterEngine interface {
 	PrepareRequest(endpoint string, reqBody []byte, provider *ProviderConfig, targetModel string, clientForcedStream bool) (mutatedBody []byte, extraHeaders map[string]string, upstreamStream bool, err error)
 	TransformNonStreamResponse(endpoint string, respBody []byte, provider *ProviderConfig, reqModel string) ([]byte, error)
 	WrapStreamTransformer(endpoint string, upstreamReader http.Flusher, provider *ProviderConfig, reqModel string)
+}
+
+// Endpoint returns an explicit provider override or its preset default.
+func (p *ProviderConfig) Endpoint(name string) string {
+	if p == nil {
+		return ""
+	}
+	if value := strings.TrimSpace(p.EndpointURLs[name]); value != "" {
+		return value
+	}
+	if p.AdapterRules != nil {
+		return strings.TrimSpace(p.AdapterRules.EndpointURLs[name])
+	}
+	return ""
 }

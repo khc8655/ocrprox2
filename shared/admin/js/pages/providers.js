@@ -55,6 +55,7 @@
       g(`ed_p_name_${pId}`),
       g(`ed_p_${pId}_base`),
       g(`ed_p_${pId}_ant`),
+      g(`ed_p_${pId}_auto`), endpointValues(`ed_p_${pId}`),
       ...providerAdvancedValues(`ed_p_${pId}`),
       String(p.enabled !== false),
       (p.api_keys || []).map((k) => [k.label || '', k.enabled !== false, k.weight || 1, k.max_rpm || 0]),
@@ -210,7 +211,7 @@
     const g = (id) => ($(id)?.value || '').trim();
     return Boolean(g('newProvName') || g('add_p_base') || g('add_p_ant') ||
       enteredProviderKeyDraft($('newProvApiKey')) || enteredProviderKeyDraft($('newProvKeyName')) ||
-      g('curlPasteInput') || providerAdvancedValues('add_p').some((value) => value && value !== '0') ||
+      Object.keys(endpointValues('add_p')).length || ($('add_p_auto') && !g('add_p_auto')) || g('curlPasteInput') || providerAdvancedValues('add_p').some((value) => value && value !== '0') ||
       ($('addProvProbeModels') && !g('addProvProbeModels')));
   }
 
@@ -308,6 +309,7 @@
         ${generic ? providerEndpointFields(`ed_p_${pId}`, p, lockAttr) : `
           ${providerAddressField(`ed_p_${pId}_base`, baseLabel, p.base_url, baseDefault, lockAttr)}
           ${(p.anthropic_base_url || antDefault) ? providerAddressField(`ed_p_${pId}_ant`, 'Anthropic 独立地址', p.anthropic_base_url, antDefault, lockAttr) : ''}`}
+        ${endpointOptions(`ed_p_${pId}`, p, lockAttr)}
         <div class="dlg-secline"><span id="pKeysSectionHead">Key 池</span><span class="fields">${isHubMode() ? '' : `<button class="btn btn--sm" id="btn_batch_test_keys_${pId}" type="button" title="逐把校验上游凭据">全部校验</button>`}<button class="btn btn--sm" id="btn_oauth_start_${pId}" type="button" ${showOAuth ? '' : 'hidden'}>OAuth 扫码登录</button></span></div>
         <div class="col-full">
           <div class="klist">
@@ -349,6 +351,7 @@
         ${providerAdvanced(`ed_p_${pId}`, p, { disabled: isVaultProv, allowAuth, id: pId })}
       </div>`;
 
+    mountEndpoints(`ed_p_${pId}`, p, isVaultProv, meta);
     mountProviderAdvanced(`ed_p_${pId}`, p, isVaultProv);
 
     const footLeft = $('providerDialogFootLeft');
@@ -1197,6 +1200,7 @@
   }
 
   async function checkProviderKey(pId, k, keyLabel, btn) {
+    if ($(`ed_p_${pId}_auto`)?.addressesChanged?.()) return toast('请先保存地址，再校验 Key', 'warn');
     if (btn) {
       btn.disabled = true;
       btn.textContent = '校验中…';
@@ -1214,6 +1218,7 @@
   // 每把 Key 独立校验。某把 Key 限流或无法确认时，继续校验其余 Key。
   async function checkProviderKeys(pId, btn, includeModels = false) {
     if (isHubMode() || btn?.disabled) return;
+    if ($(`ed_p_${pId}_auto`)?.addressesChanged?.()) return toast('请先保存地址，再校验 Key', 'warn');
     const keys = state.config?.providers?.[pId]?.api_keys || [];
     const total = keys.length;
     if (total === 0) {
@@ -1901,6 +1906,112 @@
       <dl class="provider-adaptation">${entries.map(([label, value]) => `<dt>${label}</dt><dd>${lineText(value)}</dd>`).join('')}</dl></details>`;
   }
 
+  const endpointNames = {
+    chat: 'Chat', messages: 'Messages', responses: 'Responses', embeddings: 'Embedding',
+    rerank: 'Rerank', ocr: 'OCR', models: '模型列表',
+  };
+
+  function endpointOptions(prefix, p, lock = '') {
+    const entries = Object.entries(endpointNames);
+    return `<label>自动补齐</label>
+      <div class="fields"><input type="hidden" id="${prefix}_auto"><span class="text-xs text-muted" id="${prefix}_hint"></span></div>
+      <label for="${prefix}_preview">请求地址</label>
+      <div class="endpoint-preview">
+        <select class="input" id="${prefix}_preview" aria-label="预览接口">${entries.map(([key,label]) =>
+          `<option value="${key}">${key === 'ocr' ? '原生 OCR' : label}</option>`).join('')}<option value="vision">视觉 OCR</option></select>
+        <output class="text-xs" id="${prefix}_resolved"></output>
+        <button class="btn btn--ghost btn--sm" type="button" id="${prefix}_copy">复制</button>
+      </div>
+      <div class="col-full notice-strip notice-strip--warn" id="${prefix}_warning" hidden></div>
+      <details class="adv-details">
+        <summary>独立接口地址<span class="text-xs text-muted" id="${prefix}_count"></span></summary>
+        <div class="adv-body form-2col">
+          <div class="col-full text-xs text-muted">填写完整 URL 或以 / 开头的路径，清空后恢复默认。地址只改变请求位置，不转换协议。视觉 OCR 未指定地址时使用 Chat。</div>
+          ${entries.map(([key, label]) => `<label for="${prefix}_url_${key}">${label}</label>
+            <div class="endpoint-row">
+              <input class="input input--code" data-address-text id="${prefix}_url_${key}" value="${eh(p.endpoint_urls?.[key] || '')}"${lock}>
+              <button type="button" class="btn btn--ghost btn--sm" id="${prefix}_reset_${key}"></button>
+            </div>`).join('')}
+        </div>
+      </details>`;
+  }
+
+  function endpointValues(prefix) {
+    return Object.fromEntries(Object.keys(endpointNames).map(key =>
+      [key, $(`${prefix}_url_${key}`)?.value.trim() || '']).filter(([, value]) => value));
+  }
+
+  function mountEndpoints(prefix, p, locked = false, meta = null) {
+    const field = name => $(`${prefix}_${name}`);
+    const select = field('preview');
+    const rules = Object.keys(p.adapter_rules || {}).length ? p.adapter_rules : (locked ? null : meta?.adapter_rules);
+    if ((!field('base').value && field('ant')?.value) || providerProtocols(p)[0] === 'anthropic') select.value = 'messages';
+    let resolved = '';
+    const snapshot = () => JSON.stringify([field('base').value, field('ant')?.value, field('auto').value, endpointValues(prefix)]);
+    let original;
+    const update = () => {
+      const base = field('base').value.trim();
+      const ant = field('ant')?.value.trim() || '';
+      const urls = endpointValues(prefix);
+      const cfg = {
+        id: p.id, base_url: base || ant, anthropic_base_url: ant,
+        endpoint_urls: urls, auto_complete: !!field('auto').value,
+        adapter_rules: rules,
+      };
+      const hosts = new Set();
+      for (const key of Object.keys(endpointNames)) {
+        const input = field('url_' + key);
+        const reset = field('reset_' + key);
+        const value = resolveEndpoint(cfg, key);
+        input.placeholder = scrubUiText(value || '默认');
+        reset.disabled = locked || !urls[key];
+        reset.textContent = urls[key] ? (locked ? '自定义' : '恢复默认') : cfg.adapter_rules?.endpoint_urls?.[key] ? '适配' : '默认';
+        if (value && cfg.base_url) {
+          try {
+            const target = new URL(value);
+            if (target.origin !== new URL(cfg.base_url).origin) hosts.add(target.origin);
+          } catch { /* the save action validates incomplete inputs */ }
+        }
+      }
+      const vision = select.value === 'vision';
+      const ocrOverride = urls.ocr || cfg.adapter_rules?.endpoint_urls?.ocr;
+      resolved = resolveEndpoint(cfg, vision ? (ocrOverride ? 'ocr' : 'chat') : select.value);
+      field('resolved').textContent = resolved ? scrubUiText(resolved) : cfg.base_url ? '请检查接口地址' : '请先填写接口地址';
+      field('copy').disabled = !resolved;
+      field('hint').textContent = cfg.auto_complete ? '自动识别标准接口后缀' : '未单独配置的接口直接使用所填地址';
+      field('warning').hidden = !hosts.size;
+      field('warning').textContent = hosts.size ? '跨域请求会将此供应商的 Key 发送至 ' + [...hosts].join('、') : '';
+      if (cfg.base_url.includes('aiplatform.googleapis.com')) {
+        field('hint').textContent = 'Vertex 原生接口由专用适配器转换，预览显示转换前的地址';
+      }
+      if (original && snapshot() !== original && prefix !== 'add_p') field('hint').textContent = '请先保存地址，再校验 Key';
+      const count = Object.keys(urls).length;
+      field('count').textContent = count ? `${count} 项自定义` : '';
+    };
+    const presetAuto = rules?.auto_complete;
+    field('auto').dataset.presetOff = presetAuto === false ? '1' : '';
+    mountFormSwitch(prefix + '_auto', p.auto_complete ?? presetAuto ?? true, '自动补齐', locked, update);
+    for (const key of Object.keys(endpointNames)) {
+      const input = field('url_' + key);
+      const show = () => { select.value = key; update(); };
+      input.addEventListener('focus', show);
+      input.addEventListener('input', show);
+      field('reset_' + key).onclick = () => {
+        input.value = '';
+        select.value = key;
+        update();
+        input.focus();
+      };
+    }
+    field('base').addEventListener('input', () => { select.value = 'chat'; update(); });
+    field('ant')?.addEventListener('input', () => { select.value = 'messages'; update(); });
+    select.onchange = update;
+    original = snapshot();
+    field('auto').addressesChanged = () => original !== snapshot();
+    field('copy').onclick = () => copyToClipboard(resolved, '请求地址已复制');
+    update();
+  }
+
   function providerAddressField(id, label, value, placeholder, lock = '') {
     return `<label for="${id}">${eh(label)}</label><div><input class="input input--code" id="${id}"
       data-address-text title="${eh(scrubUiText(value || ''))}" value="${eh(value || '')}" placeholder="${eh(placeholder || '')}"${lock}></div>`;
@@ -1929,6 +2040,18 @@
     const ant = $(`${prefix}_ant`)?.value.trim() || '';
     const previous = generic ? providerEndpointValues(provider)
       : { openai: provider.base_url || '', anthropic: provider.anthropic_base_url || '' };
+    const urls = endpointValues(prefix);
+    for (const [key, value] of Object.entries(urls)) {
+      if (/[\s#\\]/.test(value) || !resolveEndpoint({ base_url: base || ant, anthropic_base_url: ant, endpoint_urls: urls }, key)) {
+        toast(`${endpointNames[key]} 请填写完整 HTTP(S) 地址或以 / 开头的路径`, 'warn');
+        return false;
+      }
+    }
+    if (Object.keys(urls).length) provider.endpoint_urls = urls;
+    else delete provider.endpoint_urls;
+    const auto = $(`${prefix}_auto`);
+    if (Boolean(auto.value) === !auto.dataset.presetOff) delete provider.auto_complete;
+    else provider.auto_complete = Boolean(auto.value);
     if ((base || ant) && base === previous.openai && ant === previous.anthropic) return true;
     if (!base && (!generic || !ant)) {
       toast(generic ? '请至少填写一个接口地址' : '请填写供应商基础地址', 'warn');
@@ -1937,7 +2060,7 @@
     for (const value of [base, ant]) {
       if (!value) continue;
       try {
-        if (!['http:', 'https:'].includes(new URL(value).protocol)) throw new Error();
+        if (!/^https?:\/\//i.test(value) || /[\s#\\]/.test(value) || !resolveEndpoint({ base_url: value }, 'chat')) throw new Error();
       } catch (_) {
         toast('接口地址必须是完整的 HTTP 或 HTTPS URL', 'warn');
         return false;
@@ -2079,7 +2202,7 @@
       <div class="form-2col dialog-fields" id="newProvForm">
         <label for="newProvName">名称</label><div><input class="input" id="newProvName" autocomplete="off" required></div>
         ${providerEndpointFields('add_p', {})}
-        <div class="col-full text-xs text-muted">至少填写一个接口地址。</div>
+        ${endpointOptions('add_p', {})}
         <label for="newProvKeyName">Key 名称</label><div><input class="input" id="newProvKeyName" autocomplete="off" required></div>
         <label for="newProvApiKey">API Key</label><div><input class="input input--code privacy-mask" id="newProvApiKey" type="password" autocomplete="new-password" required></div>
         ${isHubMode() ? '' : '<label>模型列表</label><div class="fields"><input type="hidden" id="addProvProbeModels"><span class="text-xs text-muted">添加后从上游拉取</span></div>'}
@@ -2110,6 +2233,7 @@
       footRight.innerHTML = `<button class="btn btn--ghost" id="btnCancelAddProvider" type="button">取消</button>`
         + `<button class="btn btn--primary" id="btnConfirmAddProvider" type="button">${isHubMode() ? '添加' : '添加并校验'}</button>`;
     }
+    mountEndpoints('add_p', {});
     mountProviderAdvanced('add_p', {});
     if (!isHubMode()) mountFormSwitch('addProvProbeModels', true, '添加后从上游拉取模型列表');
     rejectMultilineKeyPaste($('newProvApiKey'));
@@ -2126,7 +2250,8 @@
       const parsed = parseCurl(event.target.value);
       if (!parsed?.base || !parsed.key) return;
       const endpoint = normalizeApiType(parsed.protocol) === 'anthropic-messages' ? 'add_p_ant' : 'add_p_base';
-      $(endpoint).value = parsed.base;
+      $(endpoint).value = parsed.url || parsed.base;
+      $(endpoint).dispatchEvent(new Event('input'));
       $('newProvApiKey').value = parsed.key;
       if (!$('newProvName').value.trim()) {
         try { $('newProvName').value = new URL(parsed.base).hostname; } catch (_) {}

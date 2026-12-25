@@ -154,9 +154,11 @@
     const type = String(provider.api_type || '').trim().toLowerCase();
     const hints = [type, ...(provider.protocols || [])].map((hint) => String(hint).trim().toLowerCase());
     const protocols = [];
-    if (hints.some((hint) => ['openai', 'openai-completions', 'chat', 'chat/completions', 'responses', 'google_openai', 'vertex_openai'].includes(hint))
+    if (provider.endpoint_urls?.chat || provider.endpoint_urls?.responses ||
+        provider.adapter_rules?.endpoint_urls?.chat || provider.adapter_rules?.endpoint_urls?.responses ||
+        hints.some((hint) => ['openai', 'openai-completions', 'chat', 'chat/completions', 'responses', 'google_openai', 'vertex_openai'].includes(hint))
         || ['gemini', 'vertex', 'vertexai'].includes(type)) protocols.push('openai');
-    if (String(provider.anthropic_base_url || '').trim()
+    if (provider.endpoint_urls?.messages || provider.adapter_rules?.endpoint_urls?.messages || String(provider.anthropic_base_url || '').trim()
         || hints.some((hint) => ['anthropic-messages', 'anthropic', 'messages'].includes(hint))) protocols.push('anthropic');
     if (hints.some((hint) => ['ocr', 'native_ocr', 'native'].includes(hint))) protocols.push('ocr');
     return protocols.length ? protocols : ['unknown'];
