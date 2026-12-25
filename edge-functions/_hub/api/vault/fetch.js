@@ -88,9 +88,8 @@ keys: matchedKeys,
 { status: 200, headers: { 'content-type': 'application/json' } }
 );
 }
-async function onRequest(context) {
+export async function handleRoute(context) {
 const kv = resolveKvBinding(context);
 const env = resolveEnv(context);
 return handleVaultFetchRequest(context.request, env, kv);
 }
-export { onRequest as handleRoute };

@@ -439,8 +439,7 @@ function hideRoutes(source) {
     // The fetch entry and the per-method aliases are unused once mirrored.
     .replace(/^(\/\/[^\n]*\n)?export default \{\n[\s\S]*?^\};\n?/m, '')
     .replace(/^export async function onRequest[A-Z]\w*\(context\) \{\n\s*return onRequest\(context\);\n\}\n\n?/gm, '')
-    .replace(/^export ((async )?function onRequest)/gm, '$1') +
-    '\nexport { onRequest as handleRoute };\n';
+    .replace(/^export (async )?function onRequest\(/gm, 'export $1function handleRoute(');
 }
 
 // Mirror a source tree into the edge bundle. Prunes destination files that no

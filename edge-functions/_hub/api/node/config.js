@@ -105,9 +105,8 @@ headers: {
 },
 });
 }
-async function onRequest(context) {
+export async function handleRoute(context) {
 const kv = resolveKvBinding(context);
 const env = resolveEnv(context);
 return handleNodeConfigRequest(context.request, env, kv);
 }
-export { onRequest as handleRoute };

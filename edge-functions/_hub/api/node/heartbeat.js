@@ -51,9 +51,8 @@ JSON.stringify({ ok: true, config_version: configVersion }),
 { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }
 );
 }
-async function onRequest(context) {
+export async function handleRoute(context) {
 const kv = resolveKvBinding(context);
 const env = resolveEnv(context);
 return handleHeartbeatRequest(context.request, env, kv);
 }
-export { onRequest as handleRoute };

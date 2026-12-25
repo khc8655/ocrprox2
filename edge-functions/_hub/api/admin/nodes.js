@@ -214,9 +214,8 @@ JSON.stringify({ ok: false, error: 'not_found' }),
 { status: 404, headers: { 'content-type': 'application/json' } }
 );
 }
-async function onRequest(context) {
+export async function handleRoute(context) {
 const kv = resolveKvBinding(context);
 const env = resolveEnv(context);
 return handleNodesRequest(context.request, env, kv, context.params);
 }
-export { onRequest as handleRoute };

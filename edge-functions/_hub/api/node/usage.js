@@ -38,7 +38,6 @@ return new Response(null, { status: 400 });
 await saveNodeUsage(node, await loadConfig(kv), kv, report);
 return new Response(null, { status: 204 });
 }
-async function onRequest(context) {
+export async function handleRoute(context) {
 return handleUsageRequest(context.request, resolveKvBinding(context));
 }
-export { onRequest as handleRoute };

@@ -3604,6 +3604,8 @@ test('mirrored handlers are not routes of their own, and stubs answer a throw wi
   const { readdirSync } = await import('node:fs');
   const mirror = join(dirname(fileURLToPath(import.meta.url)), '../../edge-functions/_hub');
   for (const file of readdirSync(mirror, { recursive: true }).filter((f) => String(f).endsWith('.js'))) {
+    // The platform registers a route for the name itself, exported or renamed.
+    assert.doesNotMatch(readFileSync(join(mirror, String(file)), 'utf8'), /function onRequest|onRequest as /, String(file));
     const mod = await import(join(mirror, String(file)));
     assert.deepEqual(Object.keys(mod).filter((k) => k === 'default' || k.startsWith('onRequest')), [], String(file));
   }

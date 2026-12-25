@@ -103,10 +103,9 @@ return jsonResponse({ ok: false, error: action ? 'not_found' : 'method_not_allow
 }
 return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405);
 }
-async function onRequest(context) {
+export async function handleRoute(context) {
 const kv = resolveKvBinding(context);
 const env = resolveEnv(context);
 const fetchImpl = context?.fetch?.bind(context) || env?.fetchImpl;
 return handleModelCatalogRequest(context.request, env, kv, fetchImpl);
 }
-export { onRequest as handleRoute };
