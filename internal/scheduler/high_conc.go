@@ -268,6 +268,22 @@ func (s *Scheduler) orderFast(candidates []*CandidateKey) []*CandidateKey {
 	return sorted
 }
 
+// withDimensions pins the vector length of an embedding request. Vectors of
+// different lengths cannot share an index, so the route's value replaces whatever
+// the client asked for. A body that is not a JSON object goes through unchanged.
+func withDimensions(body []byte, dimensions int) []byte {
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
+		return body
+	}
+	payload["dimensions"] = json.RawMessage(strconv.Itoa(dimensions))
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 // ResolveRoute resolves an AgentModelRoute from unified AgentModels first, falling back
 // seamlessly to legacy KBModels for the 4 fixed slots (chat, embedding, reranker, ocr).
 // For embedding/reranker, a concrete reqModel (e.g. "bge-m3") also filters matching
@@ -440,6 +456,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	// controls still sent them — the OCR vision branch rebuilds its own body, and the
 	// builder here now receives this normalized one.
 	normBody, _ := applyRouteNormalization(spec.RawBody, route.NoReasoning, route.ForceNonStream, false)
+	if spec.Category == "embedding" && route.Dimensions > 0 {
+		normBody = withDimensions(normBody, route.Dimensions)
+	}
 
 	fallbackStrat := spec.ForceStrategy
 	if fallbackStrat == "" {

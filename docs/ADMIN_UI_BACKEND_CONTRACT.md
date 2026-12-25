@@ -643,7 +643,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 #### 7.3.1.3 Full 导入路由 `POST /api/admin/routes/import`
 
-请求为 `{"template":"hub-name","name":"local-name"}`，`name` 省略时沿用模板名。Full 使用已配置的中枢与节点 Token 重新读取模板，按需获取缺失供应商或 Key，再原子保存为可编辑的本地路由。预览清单须包含供应商启用状态。导入保留候选顺序、显式 Key 绑定、策略和路由选项，不更改已有供应商字段或已有 Key 的启停。模板改名时，未显式指定的上游模型仍按原名称及供应商模型别名解析。
+请求为 `{"template":"hub-name","name":"local-name"}`，`name` 省略时沿用模板名。Full 使用已配置的中枢与节点 Token 重新读取模板，按需获取缺失供应商或 Key，再原子保存为可编辑的本地路由。预览清单须包含供应商启用状态。导入保留候选顺序、显式 Key 绑定、策略、路由选项和固定向量维度，不更改已有供应商字段或已有 Key 的启停。模板改名时，未显式指定的上游模型仍按原名称及供应商模型别名解析。
 
 成功返回 `{"ok":true,"name":"local-name","_version":138}`。本地已有同名模型、路由或固定通道返回 `409 route_exists`，并发改变配置返回 `409 version_conflict`。重新读取模板清单失败返回 `502 hub_manifest_failed`；拉取供应商配置或 Key 失败返回 `502 hub_provider_failed`，并在 `provider` 字段返回失败的供应商 ID。模板不可用或依赖无法满足返回错误，Full 本地配置整笔不写入。该端点仅 Full 管理员可用，响应不包含凭据。
 
@@ -653,6 +653,8 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 ### 7.3.3 模型路由
 
 #### 路由选项
+
+路由可选 `dimensions`（正整数）固定向量维度。`/v1/embeddings` 把它写入发往每个上游的请求，覆盖客户端传来的值；省略时请求原样透传。其他入口忽略该字段。控制台只在 `embedding` 路由显示「向量维度」。同一路由的来源还须是同一个向量模型，维度相同的不同模型结果不能混用。中枢投影、模板清单和 Full 导入保留该字段。
 
 路由可选 `routing_options` 对象。中枢投影、模板清单和 Full 导入保留该对象。
 

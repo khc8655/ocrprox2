@@ -84,6 +84,7 @@ routing_strategy: mRoute.routing_strategy || config.settings?.agent_routing_stra
 active_key: mRoute.active_key || '',
 no_reasoning: Boolean(mRoute.no_reasoning),
 force_non_stream: Boolean(mRoute.force_non_stream),
+...(mRoute.dimensions ? { dimensions: mRoute.dimensions } : {}),
 ...(mRoute.routing_options ? { routing_options: mRoute.routing_options } : {}),
 candidates,
 };

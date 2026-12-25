@@ -1637,6 +1637,8 @@
         <div class="fields mt-2"><span class="text-xs text-muted" id="ed_route_global"></span><button id="ed_route_reset" class="text-link" type="button">恢复跟随全局</button></div>
       </div>
       <div class="col-full" id="ed_route_options" hidden></div>
+      ${edDlg.orig === 'embedding' ? `<label for="ed_m_dims">向量维度${fieldHint('所有来源按这个维度返回，覆盖客户端传的值。改动后旧向量库需要重建；留空则跟随客户端', '向量维度')}</label>
+      <div><input class="input input--short" id="ed_m_dims" type="number" min="1" max="65536" step="1" value="${eh(draft.dimensions || '')}" placeholder="跟随客户端"></div>` : ''}
       <label id="ed_concurrent_label" hidden>关闭思考</label><div id="ed_concurrent_slot" hidden></div>
       <details class="adv-details" id="me_route_advanced"${draft.active_key || draft.no_reasoning || draft.force_non_stream ? ' open' : ''}>
         <summary>高级</summary>
@@ -1671,6 +1673,13 @@
       toggle('ed_m_noreas_slot', false);
     }
     renderEditRouteStrategy();
+    $('ed_m_dims')?.addEventListener('input', (event) => {
+      const input = event.target;
+      if (!input.validity.valid) return;
+      if (input.value) draft.dimensions = input.valueAsNumber;
+      else delete draft.dimensions;
+      syncRouteSave();
+    });
     wireEdCandBody($('me_cand_body'));
     $('ed_m_name').addEventListener('input', () => {
       syncRouteConcurrency();

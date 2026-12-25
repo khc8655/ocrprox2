@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -119,5 +120,24 @@ func TestGithubURLsLeaveOtherHostsAlone(t *testing.T) {
 		if got := githubURLs(raw, "https://ghfast.top"); len(got) != 1 || got[0] != raw {
 			t.Fatalf("%s -> %v", raw, got)
 		}
+	}
+}
+
+type stalledBody struct{ ctx context.Context }
+
+func (b stalledBody) Read([]byte) (int, error) { <-b.ctx.Done(); return 0, b.ctx.Err() }
+func (b stalledBody) Close() error             { return nil }
+
+func TestDownloadGivesUpOnAStalledSource(t *testing.T) {
+	old := downloadStallWindow
+	downloadStallWindow = 30 * time.Millisecond
+	defer func() { downloadStallWindow = old }()
+
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: stalledBody{r.Context()}}, nil
+	})}
+	_, status, problem := downloadVerified(context.Background(), client, "https://gh-proxy.com/x", filepath.Join(t.TempDir(), "bin"), "00")
+	if status != http.StatusBadGateway || !strings.Contains(problem, "下载停滞") {
+		t.Fatalf("%d %q", status, problem)
 	}
 }

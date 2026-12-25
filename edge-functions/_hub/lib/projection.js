@@ -92,6 +92,7 @@ candidates: validCandidates,
 };
 if (mRoute.no_reasoning) projectedRoute.no_reasoning = true;
 if (mRoute.force_non_stream) projectedRoute.force_non_stream = true;
+if (mRoute.dimensions) projectedRoute.dimensions = mRoute.dimensions;
 if (mRoute.routing_options) projectedRoute.routing_options = mRoute.routing_options;
 projectedModels[mName] = projectedRoute;
 }

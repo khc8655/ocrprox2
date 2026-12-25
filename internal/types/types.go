@@ -104,6 +104,9 @@ type AgentModelRoute struct {
 	NoReasoning     bool              `json:"no_reasoning,omitempty"`     // 强制剥离思考/推理参数（KB RAG chat 推荐开启）
 	ForceNonStream  bool              `json:"force_non_stream,omitempty"` // 强制改写 stream=false 非流式输出
 	Candidates      []*RouteCandidate `json:"candidates"`
+
+	// Dimensions 固定向量维度，只用于 /v1/embeddings：大于 0 时覆盖客户端传来的 dimensions。
+	Dimensions int `json:"dimensions,omitempty"`
 }
 
 type RouteOptions struct {

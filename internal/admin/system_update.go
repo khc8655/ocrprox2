@@ -5,13 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -290,12 +294,24 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tmpPath := exePath + ".upgrade.tmp"
+	// No total deadline for the binary: downloadVerified gives up on a source
+	// when it stops moving.
+	download := s.httpClient
+	if download == nil {
+		download = upstream.DefaultClient(0, s.allowPrivate)
+	}
 	actualSHA, status, problem := "", 0, ""
+	var failures []string
 	for _, source := range githubURLs(downloadURL, mirror) {
-		actualSHA, status, problem = downloadVerified(r.Context(), client, source, tmpPath, expectedSHA)
+		actualSHA, status, problem = downloadVerified(r.Context(), download, source, tmpPath, expectedSHA)
 		if problem == "" || status == http.StatusForbidden {
 			break
 		}
+		log.Printf("upgrade: %s: %s", sourceHost(source), problem)
+		failures = append(failures, sourceHost(source)+"："+problem)
+	}
+	if problem != "" && status != http.StatusForbidden {
+		problem = strings.Join(failures, "；")
 	}
 	if problem != "" {
 		_ = os.Remove(tmpPath)
@@ -347,16 +363,73 @@ func fetchSmall(ctx context.Context, client *http.Client, source string) ([]byte
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
+// A source is dropped when it moves less than downloadStallBytes in
+// downloadStallWindow, the same 10 KB/s over 20 s that install.sh uses.
+var (
+	downloadStallWindow       = 20 * time.Second
+	downloadStallBytes  int64 = 200 << 10
+)
+
+const downloadSourceLimit = 5 * time.Minute
+
+var errDownloadStalled = errors.New("下载停滞")
+
+func sourceHost(source string) string {
+	if u, err := url.Parse(source); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return source
+}
+
+type countingWriter struct{ n atomic.Int64 }
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.n.Add(int64(len(p)))
+	return len(p), nil
+}
+
 // downloadVerified stages source at tmpPath. A non-empty problem comes with the
 // status to answer; 403 means the staging file itself cannot be written.
-func downloadVerified(ctx context.Context, client *http.Client, source, tmpPath, expectedSHA string) (sum string, status int, problem string) {
+func downloadVerified(parent context.Context, client *http.Client, source, tmpPath, expectedSHA string) (sum string, status int, problem string) {
+	limited, stop := context.WithTimeout(parent, downloadSourceLimit)
+	defer stop()
+	ctx, cancel := context.WithCancelCause(limited)
+	defer cancel(nil)
+
+	received := &countingWriter{}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		tick := time.NewTicker(downloadStallWindow)
+		defer tick.Stop()
+		for last := int64(0); ; {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				n := received.n.Load()
+				if n-last < downloadStallBytes {
+					cancel(errDownloadStalled)
+					return
+				}
+				last = n
+			}
+		}
+	}()
+	why := func(err error) string {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
+		return fmt.Sprintf("%v（已下载 %d KB）", err, received.n.Load()>>10)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
 		return "", http.StatusInternalServerError, err.Error()
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", http.StatusBadGateway, "download binary failed: " + err.Error()
+		return "", http.StatusBadGateway, "download binary failed: " + why(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -377,10 +450,13 @@ func downloadVerified(ctx context.Context, client *http.Client, source, tmpPath,
 	}
 
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, 128<<20))
+	written, copyErr := io.Copy(io.MultiWriter(f, hasher, received), io.LimitReader(resp.Body, 128<<20))
 	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil || written < 1024 {
-		return "", http.StatusBadGateway, "failed writing downloaded binary"
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		return "", http.StatusBadGateway, "下载中断: " + why(err)
+	}
+	if written < 1024 {
+		return "", http.StatusBadGateway, fmt.Sprintf("返回内容只有 %d 字节", written)
 	}
 	sum = hex.EncodeToString(hasher.Sum(nil))
 	if sum != expectedSHA {

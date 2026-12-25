@@ -2258,6 +2258,7 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
             active_key: 'prov_alpha:alpha-k1',
             no_reasoning: true,
             force_non_stream: true,
+            dimensions: 2048,
             allow_key_fallback: true,
             candidates: [
               {
@@ -2286,11 +2287,12 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
         active_key: 'prov_alpha:alpha-k1',
         no_reasoning: true,
         force_non_stream: true,
+        dimensions: 2048,
         candidates: [
           { provider: 'prov_alpha', key_label: 'alpha-k1', target_model: 'alpha-prod', enabled: true, weight: 3, max_concurrency: 8 },
         ],
       },
-      'route metadata shape is exactly {routing_strategy, active_key, no_reasoning, force_non_stream, candidates}'
+      'route metadata shape is exactly {routing_strategy, active_key, no_reasoning, force_non_stream, dimensions, candidates}'
     );
 
     const scoped = await issueFullNode(kv, 'zz_route_meta', { providers: ['*'], models: ['*'] });
@@ -2313,7 +2315,7 @@ describe('12. Vault manifest agent_models (on-demand route templates)', () => {
       for (const route of Object.values(mf.agent_models)) {
         assert.deepEqual(
           Object.keys(route).sort(),
-          ['active_key', 'candidates', 'force_non_stream', 'no_reasoning', 'routing_strategy'],
+          ['active_key', 'candidates', 'dimensions', 'force_non_stream', 'no_reasoning', 'routing_strategy'],
           'routes expose exactly the metadata allowlist'
         );
         for (const cand of route.candidates) {

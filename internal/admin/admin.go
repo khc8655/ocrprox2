@@ -783,6 +783,9 @@ func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 				if inM.ActiveKey != "" {
 					exM.ActiveKey = inM.ActiveKey
 				}
+				if inM.Dimensions > 0 {
+					exM.Dimensions = inM.Dimensions
+				}
 				for _, inC := range inM.Candidates {
 					if inC == nil {
 						continue
