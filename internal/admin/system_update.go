@@ -399,8 +399,9 @@ func downloadVerified(parent context.Context, client *http.Client, source, tmpPa
 	received := &countingWriter{}
 	done := make(chan struct{})
 	defer close(done)
+	// Read the limits here: the watcher can outlive this call by a moment.
+	tick, minimum := time.NewTicker(downloadStallWindow), downloadStallBytes
 	go func() {
-		tick := time.NewTicker(downloadStallWindow)
 		defer tick.Stop()
 		for last := int64(0); ; {
 			select {
@@ -408,7 +409,7 @@ func downloadVerified(parent context.Context, client *http.Client, source, tmpPa
 				return
 			case <-tick.C:
 				n := received.n.Load()
-				if n-last < downloadStallBytes {
+				if n-last < minimum {
 					cancel(errDownloadStalled)
 					return
 				}
