@@ -17,7 +17,7 @@ import (
 // placed before the github.com URL. The prefix lives in a small file beside the
 // config, which install.sh and llmproxy-ctl read as well.
 
-var fallbackGithubMirrors = []string{"https://gh-proxy.com", "https://ghfast.top"}
+var fallbackGithubMirrors = []string{"https://hk.gh-proxy.org", "https://gh-proxy.com"}
 
 var githubMirrorPattern = regexp.MustCompile(`^https?://[A-Za-z0-9._~:/-]+$`)
 

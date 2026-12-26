@@ -186,7 +186,7 @@ show_help() {
     echo "  --role=<lite|full>         运行模式: lite (EdgeOne 内存中继) 或 full (全功能网关+后台) [默认: full]"
     echo "  --bin=<path>               使用本地指定的编译二进制文件"
     echo "  --version=<TAG>            指定下载的 GitHub Release 版本标签 [默认: latest]"
-    echo "  --mirror=<URL|off>         GitHub 下载加速镜像 (如 https://gh-proxy.com)；会记住并用于以后的升级，off 关闭"
+    echo "  --mirror=<URL|off>         GitHub 下载加速镜像 (如 https://hk.gh-proxy.org)；会记住并用于以后的升级，off 关闭"
     echo "  -p, --port=<PORT>          服务监听端口 [默认: 8787]"
     echo "      --bind=<local|public>  监听范围: local=仅 127.0.0.1 (默认); public=0.0.0.0 对外"
     echo "      --allow-private        允许上游地址是内网/本机 (默认禁止，SSRF 防护)"
@@ -237,9 +237,9 @@ save_mirror() {
 # 按尝试顺序列出一个 GitHub 文件的下载地址。开启加速时镜像在前，否则直连在前。
 github_urls() {
     local url="$1" mirror="${2%/}"
-    local list=("$url" "https://gh-proxy.com/$url" "https://ghfast.top/$url")
+    local list=("$url" "https://hk.gh-proxy.org/$url" "https://gh-proxy.com/$url")
     if [[ -n "$mirror" ]]; then
-        list=("$mirror/$url" "https://gh-proxy.com/$url" "https://ghfast.top/$url" "$url")
+        list=("$mirror/$url" "https://hk.gh-proxy.org/$url" "https://gh-proxy.com/$url" "$url")
     fi
     printf '%s\n' "${list[@]}" | awk '!seen[$0]++'
 }
@@ -567,7 +567,7 @@ resolve_binary() {
 
     if [[ "$sha_ok" != "true" ]]; then
         rm -f "$tmp_bin" "$tmp_sha"
-        error "无法获取官方 SHA256SUMS 校验清单，已中止安装。国内服务器请加 --mirror=https://gh-proxy.com 后重试"
+        error "无法获取官方 SHA256SUMS 校验清单，已中止安装。国内服务器请加 --mirror=https://hk.gh-proxy.org 后重试"
     fi
 
     local exp_sha
@@ -849,10 +849,10 @@ case "$1" in
         BIN_URL="https://github.com/${GITHUB_REPO}/releases/latest/download/${BIN_TARGET}"
         SHA_URL="https://github.com/${GITHUB_REPO}/releases/latest/download/SHA256SUMS"
         if [[ -n "$MIRROR" ]]; then
-            BIN_URLS=("$MIRROR/$BIN_URL" "https://gh-proxy.com/$BIN_URL" "https://ghfast.top/$BIN_URL" "$BIN_URL")
-            SHA_URLS=("$SHA_URL" "$MIRROR/$SHA_URL" "https://gh-proxy.com/$SHA_URL" "https://ghfast.top/$SHA_URL")
+            BIN_URLS=("$MIRROR/$BIN_URL" "https://hk.gh-proxy.org/$BIN_URL" "https://gh-proxy.com/$BIN_URL" "$BIN_URL")
+            SHA_URLS=("$SHA_URL" "$MIRROR/$SHA_URL" "https://hk.gh-proxy.org/$SHA_URL" "https://gh-proxy.com/$SHA_URL")
         else
-            BIN_URLS=("$BIN_URL" "https://gh-proxy.com/$BIN_URL" "https://ghfast.top/$BIN_URL")
+            BIN_URLS=("$BIN_URL" "https://hk.gh-proxy.org/$BIN_URL" "https://gh-proxy.com/$BIN_URL")
             SHA_URLS=("$SHA_URL")
         fi
 
@@ -866,7 +866,7 @@ case "$1" in
             fi
         done
         if [[ -z "$SHA_FROM" ]]; then
-            echo -e "${RED}错误: 无法获取 SHA256SUMS，已中止升级。国内服务器可执行: llmproxy-ctl upgrade --mirror=https://gh-proxy.com${NC}"
+            echo -e "${RED}错误: 无法获取 SHA256SUMS，已中止升级。国内服务器可执行: llmproxy-ctl upgrade --mirror=https://hk.gh-proxy.org${NC}"
             exit 1
         fi
         if [[ "$SHA_FROM" != "$SHA_URL" ]]; then

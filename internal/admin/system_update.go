@@ -296,10 +296,7 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request) {
 	tmpPath := exePath + ".upgrade.tmp"
 	// No total deadline for the binary: downloadVerified gives up on a source
 	// when it stops moving.
-	download := s.httpClient
-	if download == nil {
-		download = upstream.DefaultClient(0, s.allowPrivate)
-	}
+	download := s.downloadClient()
 	actualSHA, status, problem := "", 0, ""
 	var failures []string
 	for _, source := range githubURLs(downloadURL, mirror) {
@@ -361,6 +358,16 @@ func fetchSmall(ctx context.Context, client *http.Client, source string) ([]byte
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+}
+
+// downloadClient has no total timeout. s.httpClient always exists and gives up
+// after 15 seconds, which is too short for a binary on a slow link; only a
+// client injected with SetHTTPClient replaces the one made here.
+func (s *Server) downloadClient() *http.Client {
+	if s.httpClientInjected {
+		return s.httpClient
+	}
+	return upstream.DefaultClient(0, s.allowPrivate)
 }
 
 // A source is dropped when it moves less than downloadStallBytes in

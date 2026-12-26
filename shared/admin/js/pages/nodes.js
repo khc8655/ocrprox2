@@ -345,7 +345,7 @@
       // matching release asset, verify nothing is required beyond the binary, run it.
       // Previously this assumed the binary was already in the current directory.
       const archDetect = `ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')`;
-      const fetch = `mkdir -p ./llmproxy-data && cd ./llmproxy-data && curl -fL --retry 2 -o llmproxy "${opts.mirror === 'ghfast' ? 'https://gh-proxy.com/' : ''}https://github.com/khc8655/ocrprox2/releases/latest/download/llmproxy-linux-\${ARCH}" && chmod +x ./llmproxy`;
+      const fetch = `mkdir -p ./llmproxy-data && cd ./llmproxy-data && curl -fL --retry 2 -o llmproxy "${opts.mirror === 'ghfast' ? 'https://hk.gh-proxy.org/' : ''}https://github.com/khc8655/ocrprox2/releases/latest/download/llmproxy-linux-\${ARCH}" && chmod +x ./llmproxy`;
       if (role === 'full') {
         const fullAddr = opts.bind === 'public' ? `[::]:${port}` : `127.0.0.1:${port}`;
         return `${archDetect} && ${fetch} && ADMIN_PASSWORD="${adminPass}" CONFIG_DIR="$(pwd)/cfg" LLMPROXY_ROLE=full LLMPROXY_HUB_URL="${cleanHub}" LLMPROXY_NODE_TOKEN="${token}"${clientKey ? ` LLMPROXY_CLIENT_KEY="${clientKey}"` : ''}${opts.allowPrivate ? ' ALLOW_PRIVATE_IPS=true' : ''} ./llmproxy --addr="${fullAddr}"`;
@@ -365,7 +365,7 @@
     if (opts.scriptSource === 'ghraw') {
       scriptUrl = 'https://raw.githubusercontent.com/khc8655/ocrprox2/main/install.sh';
     } else if (opts.scriptSource === 'ghfast') {
-      scriptUrl = 'https://gh-proxy.com/https://raw.githubusercontent.com/khc8655/ocrprox2/main/install.sh';
+      scriptUrl = 'https://hk.gh-proxy.org/https://raw.githubusercontent.com/khc8655/ocrprox2/main/install.sh';
     }
 
     const flags = [
@@ -378,7 +378,7 @@
     flags.push(`-p ${port}`);
     flags.push(bindFlag);
     if (privateFlag) flags.push(privateFlag);
-    if (opts.mirror === 'ghfast') flags.push('--mirror="https://gh-proxy.com"');
+    if (opts.mirror === 'ghfast') flags.push('--mirror="https://hk.gh-proxy.org"');
     if (opts.autoYes) flags.push('-y');
     return `curl -fsSL ${scriptUrl} | sudo bash -s -- ${flags.join(' ')}`;
   }
@@ -535,7 +535,7 @@
     };
     mountCmdPill('[data-cmd-source-slot]', [
       { value: 'hub', label: 'Hub 同域 /install.sh (推荐)' },
-      { value: 'ghfast', label: 'gh-proxy.com 加速' },
+      { value: 'ghfast', label: 'hk.gh-proxy.org 加速' },
       { value: 'ghraw', label: 'GitHub Raw 直连' },
     ], panelState.scriptSource, (v) => { panelState.scriptSource = v; refresh(); });
     mountCmdPill('[data-cmd-bind-slot]', [

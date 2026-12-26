@@ -52,13 +52,13 @@ func TestUpgradeThroughMirrorWhenGitHubIsUnreachable(t *testing.T) {
 	srv.SetGithubMirrorFile(filepath.Join(dir, "github_mirror"))
 
 	var asked []string
-	srv.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	srv.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		target := r.URL.String()
 		asked = append(asked, target)
 		body := func(b string) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(b))}, nil
 		}
-		if !strings.HasPrefix(target, "https://ghfast.top/") && !strings.HasPrefix(target, "https://gh-proxy.com/") {
+		if !strings.HasPrefix(target, "https://gh-proxy.com/") && !strings.HasPrefix(target, "https://hk.gh-proxy.org/") {
 			return nil, errors.New("unreachable")
 		}
 		switch {
@@ -66,12 +66,12 @@ func TestUpgradeThroughMirrorWhenGitHubIsUnreachable(t *testing.T) {
 			return body(`{"version":"v99999999-01"}`)
 		case strings.HasSuffix(target, "/SHA256SUMS"):
 			return body(sums)
-		case strings.HasPrefix(target, "https://gh-proxy.com/"):
+		case strings.HasPrefix(target, "https://hk.gh-proxy.org/"):
 			return body(strings.Repeat("s", 4096))
 		default:
 			return body(string(binary))
 		}
-	})}
+	})})
 
 	call := func(path, payload string) (int, map[string]any) {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
@@ -95,7 +95,7 @@ func TestUpgradeThroughMirrorWhenGitHubIsUnreachable(t *testing.T) {
 		t.Fatalf("asked a mirror while off: %v", asked)
 	}
 
-	if code, out := call("/api/admin/system/mirror", `{"enabled":true}`); code != 200 || out["github_mirror"] != "https://gh-proxy.com" {
+	if code, out := call("/api/admin/system/mirror", `{"enabled":true}`); code != 200 || out["github_mirror"] != "https://hk.gh-proxy.org" {
 		t.Fatalf("enable: %d %v", code, out)
 	}
 	code, out := call("/api/admin/system/upgrade", "")
@@ -105,7 +105,7 @@ func TestUpgradeThroughMirrorWhenGitHubIsUnreachable(t *testing.T) {
 	if got, _ := os.ReadFile(exe); !bytes.Equal(got, binary) {
 		t.Fatal("binary not replaced by the verified download")
 	}
-	if from, _ := out["checksum_from"].(string); !strings.HasPrefix(from, "https://gh-proxy.com/") {
+	if from, _ := out["checksum_from"].(string); !strings.HasPrefix(from, "https://hk.gh-proxy.org/") {
 		t.Fatalf("checksum_from = %q", from)
 	}
 	<-restarted
@@ -117,7 +117,7 @@ func TestUpgradeThroughMirrorWhenGitHubIsUnreachable(t *testing.T) {
 
 func TestGithubURLsLeaveOtherHostsAlone(t *testing.T) {
 	for _, raw := range []string{"http://127.0.0.1:1/asset", "https://api.github.com/repos/a/b"} {
-		if got := githubURLs(raw, "https://ghfast.top"); len(got) != 1 || got[0] != raw {
+		if got := githubURLs(raw, "https://gh-proxy.com"); len(got) != 1 || got[0] != raw {
 			t.Fatalf("%s -> %v", raw, got)
 		}
 	}
@@ -136,8 +136,24 @@ func TestDownloadGivesUpOnAStalledSource(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: stalledBody{r.Context()}}, nil
 	})}
-	_, status, problem := downloadVerified(context.Background(), client, "https://gh-proxy.com/x", filepath.Join(t.TempDir(), "bin"), "00")
+	_, status, problem := downloadVerified(context.Background(), client, "https://hk.gh-proxy.org/x", filepath.Join(t.TempDir(), "bin"), "00")
 	if status != http.StatusBadGateway || !strings.Contains(problem, "下载停滞") {
 		t.Fatalf("%d %q", status, problem)
+	}
+}
+
+// The binary download must not inherit the console's 15s client.
+func TestDownloadClientHasNoTotalTimeout(t *testing.T) {
+	s := NewServer(nil, nil, nil, nil)
+	for _, allow := range []bool{false, true} {
+		s.SetAllowPrivate(allow)
+		if got := s.downloadClient().Timeout; got != 0 {
+			t.Fatalf("allowPrivate=%v: total timeout %v", allow, got)
+		}
+	}
+	injected := &http.Client{Timeout: time.Second}
+	s.SetHTTPClient(injected)
+	if s.downloadClient() != injected {
+		t.Fatal("an injected client must be used")
 	}
 }
