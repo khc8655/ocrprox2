@@ -1154,12 +1154,44 @@
     return upstreamOf(c, edDlg.orig || '');
   }
 
+  // 单 Key 并发按「供应商 + 上游模型」存在节点的供应商上，只有高并发调度使用。
+  // 编辑中的改动先放在 edDlg.limits，随模型一起保存；0 表示清除。
+  function savedConcurrency(c) {
+    return Number(state.config?.providers?.[c.provider]?.model_concurrency?.[edUpstreamOf(c)]) || 0;
+  }
+
+  function modelConcurrency(c) {
+    return edDlg.limits[JSON.stringify([c.provider, edUpstreamOf(c)])] ?? savedConcurrency(c);
+  }
+
+  function setModelConcurrency(c, value) {
+    const key = JSON.stringify([c.provider, edUpstreamOf(c)]);
+    if (value === savedConcurrency(c)) delete edDlg.limits[key];
+    else edDlg.limits[key] = value;
+  }
+
+  function applyModelLimits(config, limits) {
+    const changes = Object.entries(limits || {});
+    if (!changes.length) return config;
+    const providers = { ...config.providers };
+    for (const [key, value] of changes) {
+      const [id, model] = JSON.parse(key);
+      if (!providers[id]) continue;
+      const map = { ...providers[id].model_concurrency };
+      if (value) map[model] = value;
+      else delete map[model];
+      providers[id] = { ...providers[id], model_concurrency: map };
+      if (!Object.keys(map).length) delete providers[id].model_concurrency;
+    }
+    return { ...config, providers };
+  }
+
   function isEdDirty() {
     if (!edDlg.draft) return false;
     const nameVal = String($('ed_m_name')?.value ?? '').trim();
     const pendingSources = $('me_add_box')?.hidden === false &&
       (edAdd.pickedModels.size > 0 || $('me_ac_manual_text')?.value.trim());
-    return Boolean(pendingSources || edDlg.keyDraft?.picked.size) || routeEditorSnapshot(nameVal, edDlg.draft) !== edDlg.snapshot;
+    return Boolean(pendingSources || edDlg.keyDraft?.picked.size || Object.keys(edDlg.limits).length) || routeEditorSnapshot(nameVal, edDlg.draft) !== edDlg.snapshot;
   }
 
   function routeEditorSnapshot(name, draft) {
@@ -1223,7 +1255,21 @@
     toggle(summary, Boolean(source));
     toggle('me_add_key', Boolean(source));
     toggle('me_add_src', !source);
-    toggle('me_route_advanced', !source || canChoose);
+    // 单 Key 的普通模型本来没有「高级」，这里只为节点上的并发设置显示它。
+    const advanced = !source || canChoose;
+    const showConcurrency = !isHubMode() && Boolean(source);
+    toggle('me_route_advanced', advanced || showConcurrency);
+    const nonstream = $('ed_m_nonstream').closest('.fields');
+    toggle(nonstream, advanced);
+    toggle(nonstream.previousElementSibling, advanced);
+    toggle('ed_m_conc_label', showConcurrency);
+    toggle('ed_m_conc_slot', showConcurrency);
+    if (showConcurrency) {
+      const input = $('ed_m_conc');
+      const value = modelConcurrency(source);
+      if (document.activeElement !== input) input.value = value || '';
+      if (value) $('me_route_advanced').open = true;
+    }
     toggle('ed_route_label', canChoose);
     toggle('ed_route_strategies', canChoose);
     toggle('ed_route_options', canChoose && Boolean(routePurpose(routeStrategy(draft))));
@@ -1256,7 +1302,9 @@
     }
     const ocrLimit = !isHubMode() && $('ed_m_name')?.value.trim() === 'ocr'
       ? ` · OCR 预读上限 ${state.config?.settings?.ocr_max_inflight || DEFAULT_OCR_INFLIGHT}` : '';
-    note.textContent = `按供应商总 RPM 与 Key 限额调度${ocrLimit}`;
+    const fill = !isHubMode() && enabled.some((candidate) => modelConcurrency(candidate))
+      ? '设了并发的来源按顺序先打满。' : '';
+    note.textContent = `${fill}按供应商总 RPM 与 Key 限额调度${ocrLimit}`;
   }
 
   function renderEditRouteStrategy() {
@@ -1376,14 +1424,14 @@
 
   // 路由来源的限流只读展示：供应商总 RPM 由供应商「高级」设置，Key 限额在 Key 编辑里设置。
   // 旧配置留下的来源并发上限仍会生效，所以照实显示，不提供修改。
-  function sourceLimitText(candidate) {
+  function sourceLimitText(candidate, modelLimit = 0) {
     const provider = state.config?.providers?.[candidate.provider];
     const rpm = Number(provider?.rpm_per_key) || 0;
     const key = (provider?.api_keys || []).find((k) => k && (k.label || k.id) === candidate.key_label);
     const keyRpm = Number(key?.max_rpm) || 0;
-    const conc = Number(candidate.max_concurrency) || 0;
-    return [rpm ? `${rpm} 次/分` : '不限', keyRpm ? `Key ${keyRpm} 次/分` : '', conc ? `并发 ${conc}` : '']
-      .filter(Boolean).join(' · ');
+    const conc = modelLimit || Number(candidate.max_concurrency) || 0;
+    return [rpm ? `${rpm} 次/分` : '', keyRpm ? `Key ${keyRpm} 次/分` : '', conc ? `并发 ${conc}` : '']
+      .filter(Boolean).join(' · ') || '不限';
   }
 
   function sourceTableColumns(strategy, candidates, ordinary) {
@@ -1406,8 +1454,9 @@
     toggle('ed_concurrent_label', concurrent);
     toggle('ed_concurrent_slot', concurrent);
     $(concurrent ? 'ed_concurrent_slot' : 'ed_m_noreas_slot').appendChild(edDlg.reasoningControl);
-    toggle('ed_m_noreas_label', !concurrent && !isVectorRoute());
-    toggle('ed_m_noreas_slot', !concurrent && !isVectorRoute());
+    const noreas = !concurrent && !isVectorRoute() && !(ordinary && !hasDispatchChoice(draft));
+    toggle('ed_m_noreas_label', noreas);
+    toggle('ed_m_noreas_slot', noreas);
     const leading = showOrder ? '<th scope="col" class="route-order-head">顺序</th>' : '';
     const table = body.closest('table');
     table.classList.toggle('sources-table', !ordinary);
@@ -1415,7 +1464,7 @@
     table.classList.toggle('model-keys-table', ordinary);
     $('me_cand_head').innerHTML = ordinary
       ? '<tr><th class="cell-flex" scope="col">Key</th><th scope="col">状态</th><th class="model-key-actions-head" scope="col">操作</th></tr>'
-      : `<tr>${leading}<th class="cell-flex" scope="col">来源</th><th class="cell-key" scope="col">Key</th>${showConcurrency ? '<th class="model-limit-head" scope="col">限流</th>' : ''}<th class="model-status-head" scope="col">状态</th><th class="model-key-actions-head" scope="col">操作</th></tr>`;
+      : `<tr>${leading}<th class="cell-flex" scope="col">来源</th><th class="cell-key" scope="col">Key</th>${showConcurrency ? '<th class="model-limit-head" scope="col">限流/并发</th>' : ''}<th class="model-status-head" scope="col">状态</th><th class="model-key-actions-head" scope="col">操作</th></tr>`;
     syncRouteConcurrency();
     if (cands.length === 0) {
       body.innerHTML = `<tr><td colspan="${ordinary ? 3 : 4 + Number(showOrder) + Number(showConcurrency)}" class="text-muted">${ordinary ? '还没有绑定 Key' : '还没有来源'}</td></tr>`;
@@ -1456,12 +1505,13 @@
       }
       actions.appendChild(buildMenu([
         !ordinary && { label: '更换 Key', onClick: () => openEdReplaceKey(candidate) },
+        !ordinary && full && strategy === 'batch' && { label: '设置并发', onClick: () => openEdConcurrency(candidate) },
         { label: ordinary ? '移除 Key' : '移除来源', danger: true, onClick: () => removeEdCand(i) },
       ], { label: ordinary ? `Key ${candidate.key_label} 的更多操作` : `来源 ${i + 1} 的更多操作` }));
       if (ordinary) return;
       if (showConcurrency) {
         const cell = $(`me_cand_conc_${i}`);
-        cell.textContent = cell.title = sourceLimitText(candidate);
+        cell.textContent = cell.title = sourceLimitText(candidate, full && strategy === 'batch' ? modelConcurrency(candidate) : 0);
       }
 
     });
@@ -1648,6 +1698,8 @@
             <div class="fields" id="ed_m_noreas_control"><input type="hidden" id="ed_m_noreas"></div>
           </div>
           ${modelSwitchRow('ed_m_nonstream', '强制非流式', '以非流式模式请求上游')}
+          <label for="ed_m_conc" id="ed_m_conc_label" hidden>单 Key 并发${fieldHint('高并发调度时先打满这么多请求，再分给其他来源。用到这个供应商和上游模型的高并发路由都生效；留空不限', '单 Key 并发')}</label>
+          <div id="ed_m_conc_slot" hidden><input class="input input--short" id="ed_m_conc" type="number" min="1" max="1000" step="1" placeholder="不限"></div>
         </div>
       </details>
     `;
@@ -1680,6 +1732,13 @@
       else delete draft.dimensions;
       syncRouteSave();
     });
+    $('ed_m_conc').addEventListener('input', (event) => {
+      const input = event.target;
+      const source = edOrdinarySource();
+      if (!source || !input.validity.valid) return;
+      setModelConcurrency(source, Number(input.value) || 0);
+      syncRouteSave();
+    });
     wireEdCandBody($('me_cand_body'));
     $('ed_m_name').addEventListener('input', () => {
       syncRouteConcurrency();
@@ -1706,7 +1765,7 @@
     // 旧路由第一次保存时记下类型，此后不再按来源推断。
     if (!clone.kind && isRouteModel(clone, mName)) clone.kind = 'route';
     const sourceGroups = modelSourceGroups(clone.candidates, mName);
-    edDlg = { orig: mName, draft: clone, snapshot: '', startedWithOptions: Boolean(clone.routing_options), creating,
+    edDlg = { orig: mName, draft: clone, limits: {}, snapshot: '', startedWithOptions: Boolean(clone.routing_options), creating,
       singleSource: sourceGroups.length === 1 ? sourceGroups[0] : null,
       mergeSourceStamp: creating ? null : mergeSourceStamp(m) };
     $('modelEditDialog').inert = false;
@@ -2005,6 +2064,38 @@
     (picker.btn.disabled ? cancel : picker.btn).focus();
   }
 
+  function openEdConcurrency(candidate) {
+    if (edAdd.pickedModels.size || edAdd.keyLabels.size || $('me_ac_manual_text')?.value.trim()) {
+      return toast('请先完成或取消正在添加的来源', 'warn');
+    }
+    closeEdAddSourcePanel();
+    const box = $('me_add_box');
+    toggle(box, true);
+    box.innerHTML = '<div class="gcard gcard--padded"><div class="clip-text" id="me_conc_title"></div>'
+      + '<div class="fields mt-2"><input class="input input--short" id="me_conc_value" type="number" min="1" max="1000" step="1" placeholder="不限" aria-label="单 Key 并发">'
+      + '<span class="text-xs text-muted">单 Key 同时请求数。用到这个模型的高并发路由都会先打满它。</span></div>'
+      + '<div class="fields mt-3"><button class="btn btn--ghost" type="button" id="me_conc_cancel">取消</button>'
+      + '<button class="btn btn--primary" type="button" id="me_conc_ok">确定</button></div></div>';
+    const title = $('me_conc_title');
+    title.title = title.textContent = '设置并发：' + providerNameOf(candidate.provider) + ' / ' + edUpstreamOf(candidate);
+    const input = $('me_conc_value');
+    input.value = modelConcurrency(candidate) || '';
+    function closeAndFocus() {
+      closeEdAddSourcePanel();
+      const i = edDlg.draft.candidates.indexOf(candidate);
+      if (i >= 0) $('me_cand_actions_' + i)?.querySelector('.menu-btn')?.focus();
+    }
+    clk($('me_conc_cancel'), closeAndFocus);
+    clk($('me_conc_ok'), () => {
+      if (!input.checkValidity()) return input.reportValidity();
+      setModelConcurrency(candidate, Number(input.value) || 0);
+      drawEdCands();
+      syncRouteSave();
+      closeAndFocus();
+    });
+    input.focus();
+  }
+
   // ---- 编辑弹框的保存 / 删除 ----
 
   function mergeSourceStamp(route) {
@@ -2024,7 +2115,7 @@
         mergeSourceStamp(base.agent_models[orig]) !== editor.mergeSourceStamp) {
       return toast('源模型已变更或目标已移除；没有保存。请重新打开模型，核对来源后再合并。', 'warn');
     }
-    const next = structuredClone(base);
+    const next = applyModelLimits(structuredClone(base), editor.limits);
     for (const model of Object.values(next.agent_models)) if (model) delete model._keySel;
     const group = next.agent_models[name];
     const candidates = group.candidates ||= [];
@@ -2119,7 +2210,7 @@
       if (routeNameTaken(typedName)) return toast('已存在同名模型或路由，请换个名称', 'warn');
       normCands(draft.candidates);
       const current = state.config;
-      const next = { ...current, agent_models: { ...current?.agent_models, [typedName]: draft } };
+      const next = applyModelLimits({ ...current, agent_models: { ...current?.agent_models, [typedName]: draft } }, edDlg.limits);
       state.config = next;
       edDlg.saving = true;
       syncRouteSave();
@@ -2138,6 +2229,7 @@
     }
     state.config = state.config || { providers: {}, agent_models: {} };
     state.config.agent_models = state.config.agent_models || {};
+    state.config = applyModelLimits(state.config, edDlg.limits);
     draft.enabled = draft.enabled !== false;
     normCands(draft.candidates);
 
@@ -2160,6 +2252,7 @@
       key: finalName,
       value: draft,
       removeKey: finalName !== orig ? orig : null,
+      limits: edDlg.limits,
     });
     edDlg.saving = false;
     if (ok) {

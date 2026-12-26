@@ -729,6 +729,9 @@ func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 			if inP.AdapterRules != nil {
 				exP.AdapterRules = inP.AdapterRules
 			}
+			if inP.ModelConcurrency != nil {
+				exP.ModelConcurrency = inP.ModelConcurrency
+			}
 			if inP.ModelAliases != nil {
 				if exP.ModelAliases == nil {
 					exP.ModelAliases = make(map[string]string)

@@ -196,8 +196,19 @@ test('route sources always show a read-only limit column from provider and Key R
     {showOrder:false,showConcurrency:false},
   ]);
   const limits = vm.runInContext(`state = {config:{providers:{p:{rpm_per_key:2, api_keys:[{label:'k', max_rpm:5}]}, q:{}}}};
-    JSON.stringify([sourceLimitText({provider:'p', key_label:'k'}), sourceLimitText({provider:'q'}), sourceLimitText({provider:'q', max_concurrency:4})])`, ctx);
-  assert.deepEqual(JSON.parse(limits), ['2 次/分 · Key 5 次/分', '不限', '不限 · 并发 4']);
+    JSON.stringify([sourceLimitText({provider:'p', key_label:'k'}), sourceLimitText({provider:'q'}), sourceLimitText({provider:'q', max_concurrency:4}), sourceLimitText({provider:'p', key_label:'k'}, 10)])`, ctx);
+  assert.deepEqual(JSON.parse(limits), ['2 次/分 · Key 5 次/分', '不限', '并发 4', '2 次/分 · Key 5 次/分 · 并发 10']);
+});
+
+test('model concurrency changes are applied per provider and upstream model', () => {
+  const ctx = vm.createContext({window:{addEventListener(){}}});
+  vm.runInContext(src,ctx);
+  const result = JSON.parse(vm.runInContext(`JSON.stringify((() => {
+    const config = {providers:{p:{model_concurrency:{keep:3, gone:2}}, q:{model_concurrency:{only:1}}}};
+    const next = applyModelLimits(config, {'["p","m"]':10, '["p","gone"]':0, '["q","only"]':0, '["missing","m"]':4});
+    return {next: next.providers, before: config.providers.p.model_concurrency};
+  })())`, ctx));
+  assert.deepEqual(result, {next:{p:{model_concurrency:{keep:3, m:10}}, q:{}}, before:{keep:3, gone:2}});
 });
 
 test('route reorder moves the exact source without losing Key bindings', () => {

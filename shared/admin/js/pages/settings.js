@@ -725,7 +725,7 @@
       }
     }
     cfg[bag] = section;
-    return cfg;
+    return edit.limits ? applyModelLimits(cfg, edit.limits) : cfg;
   }
 
   // --- Common Helper: Persist Config ---

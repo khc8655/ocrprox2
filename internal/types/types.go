@@ -53,6 +53,10 @@ type ProviderConfig struct {
 	APIKeys          []*KeyEntry       `json:"api_keys"`
 	ModelAliases     map[string]string `json:"model_aliases,omitempty"`
 	AdapterRules     *AdapterRules     `json:"adapter_rules,omitempty"`
+
+	// ModelConcurrency 按上游模型设置单把 Key 的并发。高并发路由先按列表顺序打满
+	// 设了值的来源，再分给其他来源。节点本地设置，从中枢重新拉取时保留。
+	ModelConcurrency map[string]int `json:"model_concurrency,omitempty"`
 }
 
 // KeyEntry 单把 API Key 或 OAuth 凭证条目
