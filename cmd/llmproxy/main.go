@@ -39,9 +39,9 @@ var (
 	// Release metadata. scripts/build-release.mjs overrides these via -ldflags;
 	// the literals below are the fallback for plain `go build` and must be kept
 	// in sync with version.json (guarded by npm run verify:release).
-	version    = "v20261226-02"
+	version    = "v20261226-03"
 	commit     = "dev"
-	AppVersion = "3.6.31"
+	AppVersion = "3.6.32"
 
 	// Buffer pool for reusable request byte buffers (zero allocations on hot path)
 	bufferPool = sync.Pool{
