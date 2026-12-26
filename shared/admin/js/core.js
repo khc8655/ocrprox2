@@ -381,17 +381,17 @@
   // grouped under "高级策略" because they need operator judgement (weights, latency
   // profiles, pinned keys) that the common case does not.
   const ROUTE_PURPOSES = [
-    { value: 'sticky_failover', label: '粘性', detail: '同一会话优先复用 Key，失败后切换' },
-    { value: 'least_busy', label: '并发', detail: '优先交给负载较低的来源，适合批量请求' },
+    { value: 'sticky_failover', label: '会话', detail: '同一会话优先复用 Key，失败后切换' },
+    { value: 'batch', label: '高并发', detail: '多个来源分担请求，适合批量请求' },
   ];
   const isRoutePurpose = (value) => ROUTE_PURPOSES.some((purpose) => purpose.value === value);
   const STRATEGY_LABELS = {
-    sticky_failover: '粘性',
+    sticky_failover: '会话',
     ordered: '顺序',
     round_robin: '轮流',
-    batch: '高并发轮流',
+    batch: '高并发',
     weighted: '按权重比例分摊',
-    least_busy: '并发',
+    least_busy: '高并发（旧）',
     fast: '速度优先',
     manual: '手动严格直通',
   };

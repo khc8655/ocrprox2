@@ -130,12 +130,19 @@
     }
   }
 
-  // Brand pill version: shows the gateway's build version (e.g. v20261123-02)
-  // next to the role badge. Full reads GET /api/admin/system/version; the hub has
-  // no such endpoint, so the span simply stays empty there (no error surfaced).
+  // Brand pill version: the build version (e.g. v20261123-02) next to the role
+  // badge. Full reads GET /api/admin/system/version; the Hub takes it from
+  // /healthz, so both consoles show the same form.
   function setBrandVersion(v) {
     const el = $('brandVersion');
     if (el && v && v.ok && v.current_version) el.textContent = String(v.current_version);
+  }
+
+  async function loadHubVersion() {
+    try {
+      const health = await (await fetch('/healthz', { cache: 'no-store' })).json();
+      setBrandVersion({ ok: true, current_version: health.version });
+    } catch (_) {}
   }
 
   function setupCapabilities() {
@@ -144,6 +151,7 @@
 
     const brandRole = $('brandRole');
     if (brandRole) brandRole.textContent = isHub ? 'Hub' : 'Full';
+    if (isHub) loadHubVersion();
 
     const navModels = $('navModels');
     const navNodes = $('navNodes');

@@ -391,7 +391,7 @@
       <div id="settingsContent">
         <div class="sect-head" id="settingsSectHubLite" hidden>
           <h2>Lite 节点</h2>
-          <p>保存后随配置下发给所有 Lite 节点，节点下次同步时生效。</p>
+          <p>保存后随配置下发给所有 Lite 节点，节点下次同步时生效。Full 节点用自己设置页里的值。</p>
         </div>
         <div id="settingsGrpAccess" hidden>
           <div class="glabel"><span>接入</span></div>
@@ -399,7 +399,7 @@
         </div>
 
         <div id="settingsGrpRouting">
-          <div class="glabel"><span>路由</span></div>
+          <div class="glabel"><span>分配</span></div>
           <div class="gcard" id="routingPolicyRows"></div>
         </div>
 
@@ -441,9 +441,10 @@
           <details class="adv-details settings-advanced">
             <summary id="settingsAdvancedRouting">高级调度设置</summary>
             <div class="adv-body">
+              <div class="glabel"><span>失败时</span></div>
               <div class="gcard" id="cooldownRows"></div>
               <div id="settingsGrpGuards">
-                <div class="glabel"><span>并发护栏</span></div>
+                <div class="glabel"><span>并发上限</span></div>
                 <div class="gcard" id="concurrencyGuardRows"></div>
               </div>
             </div>

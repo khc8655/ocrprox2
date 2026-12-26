@@ -591,7 +591,7 @@
         sub: date ? `成功率 ${successRate(totals.success, totals.requests)} · 失败 ${totals.failed}` : '暂无日报' },
       { label: 'Token', value: date ? fmtCompactTokens(totals.input + totals.output) : '—',
         sub: `输入 ${fmtCompactTokens(totals.input)} · 输出 ${fmtCompactTokens(totals.output)}` },
-      { label: '上报节点', value: `${totals.reports} / ${nodes.length}`, sub: silent.length ? `未上报：${silent.join('、')}` : '全部已上报' },
+      { label: '上报节点', value: `${totals.reports} / ${nodes.length}`, sub: silent.length ? `未上报：${silent.join('、')}` : nodes.length ? '全部已上报' : '还没有节点' },
       { label: '异常 Key', value: failures.length, sub: `下发 ${keys} 把`, bad: failures.length > 0 },
     ];
     kpiGrid.innerHTML = kpis.map((k) => `<div class="kpi-card"><span class="kpi-label">${eh(k.label)}</span><span class="kpi-value${k.bad ? ' overview-fail' : ''}">${eh(String(k.value))}</span><span class="kpi-sub" title="${eh(k.sub)}">${lineText(k.sub)}</span></div>`).join('');

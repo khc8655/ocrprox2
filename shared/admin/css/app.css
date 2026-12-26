@@ -1521,6 +1521,9 @@ button.row {
   margin-top: var(--gap-1);
 }
 
+/* 路由选项自成一块渲染，但要和外层表单共用列宽。 */
+#ed_route_options:not([hidden]), #ed_route_options > .route-options { display: contents; }
+
 .dlg-secline:first-child {
   border-top: 0;
   padding-top: 0;

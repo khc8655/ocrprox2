@@ -1286,24 +1286,23 @@
     toggle(summary, Boolean(source));
     toggle('me_add_key', Boolean(source));
     toggle('me_add_src', !source);
-    // 单 Key 的普通模型本来没有「高级」，这里只为节点上的并发设置显示它。
-    const advanced = !source || canChoose;
+    // 单 Key 的普通模型没有可改写的请求项，只有节点上的并发设置。向量和重排没有流式。
+    const nonstream = (!source || canChoose) && !isVectorRoute();
     const showConcurrency = !isHubMode() && Boolean(source);
-    toggle('me_route_advanced', advanced || showConcurrency);
-    const nonstream = $('ed_m_nonstream').closest('.fields');
-    toggle(nonstream, advanced);
-    toggle(nonstream.previousElementSibling, advanced);
+    toggle('ed_m_nonstream_label', nonstream);
+    toggle('ed_m_nonstream_slot', nonstream);
+    toggle('ed_group_limit', showConcurrency);
     toggle('ed_m_conc_label', showConcurrency);
     toggle('ed_m_conc_slot', showConcurrency);
     if (showConcurrency) {
       const input = $('ed_m_conc');
       const value = modelConcurrency(source);
       if (document.activeElement !== input) input.value = value || '';
-      if (value) $('me_route_advanced').open = true;
     }
     toggle('ed_route_label', canChoose);
     toggle('ed_route_strategies', canChoose);
     toggle('ed_route_options', canChoose && Boolean(routePurpose(routeStrategy(draft))));
+    syncEditGroups();
   }
 
   function syncRouteSave() {
@@ -1332,7 +1331,7 @@
       return;
     }
     const ocrLimit = !isHubMode() && $('ed_m_name')?.value.trim() === 'ocr'
-      ? ` · OCR 预读上限 ${state.config?.settings?.ocr_max_inflight || DEFAULT_OCR_INFLIGHT}` : '';
+      ? ` · OCR 接口并发 ${state.config?.settings?.ocr_max_inflight || DEFAULT_OCR_INFLIGHT}` : '';
     const fill = !isHubMode() && enabled.some((candidate) => modelConcurrency(candidate))
       ? '设了并发的来源按顺序先打满。' : '';
     note.textContent = `${fill}按供应商总 RPM 与 Key 限额调度${ocrLimit}`;
@@ -1360,6 +1359,29 @@
     return ['embedding', 'reranker'].includes(edDlg.orig);
   }
 
+  // 切换等待不填时实际用的值：向量和重排固定 20 秒，其余跟随设置页的对话切换等待。
+  function switchWaitDefault() {
+    return isVectorRoute() ? 20 : Number(state.config?.settings?.agent_first_byte_timeout_sec) || 120;
+  }
+
+  function switchWaitHint() {
+    if (isVectorRoute()) return '超过这个时间没返回就换另一家供应商。不填为 20 秒；只剩一家时仍等满。';
+    const rule = '有后备来源时，流式等首段内容，非流式等完整响应。不填跟随设置页的对话切换等待。';
+    return edDlg.orig === 'ocr' ? `${rule}只对对话接口的调用生效，/v1/ocr 固定等 60 秒。` : rule;
+  }
+
+  // 分组标题和识图开关的显隐：组里一项都不显示时标题也收起。
+  function syncEditGroups() {
+    const draft = edDlg.draft;
+    const canChoose = hasDispatchChoice(draft);
+    const vision = canChoose && !isVectorRoute() && routePurpose(routeStrategy(draft)) === 'batch';
+    toggle('ed_route_vision_label', vision);
+    toggle('ed_route_vision_slot', vision);
+    toggle('ed_group_route', canChoose);
+    toggle('ed_group_rewrite', ['ed_route_vision_label', 'ed_m_dims_label', 'ed_concurrent_label', 'ed_m_noreas_label', 'ed_m_nonstream_label']
+      .some((id) => $(id) && !$(id).hidden));
+  }
+
   function renderRouteOptions(strategy, purpose) {
     const box = $('ed_route_options');
     const draft = edDlg.draft;
@@ -1382,18 +1404,13 @@
       ${purpose === 'ordered' ? '<label>分配顺序</label><div id="ed_route_distribution"></div>' : ''}
       <label>智能粘性</label>
       <div class="fields"><input type="hidden" id="ed_route_sticky"><div id="ed_route_affinity"></div></div>
+      <div class="dlg-secline">失败时</div>
       ${modelSwitchRow('ed_route_failover', '故障切换', '来源失败后尝试下一个可用来源')}
-      ${purpose === 'batch' && !isVectorRoute() ? modelSwitchRow('ed_route_vision', '最低识图思考', '使用目录已确认支持的最低档位') : ''}
-      <details class="adv-details">
-        <summary>等待与限流</summary>
-        <div class="form-2col adv-body">
-          <label>被限流时</label><div id="ed_route_rate"></div>
-          <label for="ed_route_timeout" title="${isVectorRoute() ? '超过这个时间没返回就换另一家供应商。不填为 20 秒；只剩一家时仍等满。' : '聊天等推理入口有可用后备来源时，流式等首段内容，非流式等完整响应。独立 OCR 使用自己的时限。'}">切换等待</label><div class="fields">
-            <input class="input input--short" id="ed_route_timeout" type="number" min="1" max="300" step="1"
-              value="${eh(options.first_byte_timeout_sec || '')}" placeholder="${isVectorRoute() ? '20' : '默认'}"> <span class="text-xs text-muted">秒</span>
-          </div>
-        </div>
-      </details>
+      <label for="ed_route_timeout">切换等待${fieldHint(switchWaitHint(), '切换等待')}</label><div class="fields">
+        <input class="input input--short" id="ed_route_timeout" type="number" min="1" max="300" step="1"
+          value="${eh(options.first_byte_timeout_sec || '')}" placeholder="${switchWaitDefault()}"> <span class="text-xs text-muted">秒</span>
+      </div>
+      <label>被限流时</label><div id="ed_route_rate"></div>
     </div>`;
     if (purpose === 'ordered') {
       $('ed_route_distribution').appendChild(makeSegPicker({
@@ -1424,6 +1441,7 @@
       setOption('disable_failover', enabled ? undefined : true);
     });
     if (purpose === 'batch' && !isVectorRoute()) {
+      $('ed_route_vision_slot').innerHTML = '<input type="hidden" id="ed_route_vision">';
       mountFormSwitch('ed_route_vision', Boolean(options.minimum_vision_effort), '最低识图思考', false,
         (enabled) => setOption('minimum_vision_effort', enabled));
     }
@@ -1488,6 +1506,7 @@
     const noreas = !concurrent && !isVectorRoute() && !(ordinary && !hasDispatchChoice(draft));
     toggle('ed_m_noreas_label', noreas);
     toggle('ed_m_noreas_slot', noreas);
+    syncEditGroups();
     const leading = showOrder ? '<th scope="col" class="route-order-head">顺序</th>' : '';
     const table = body.closest('table');
     table.classList.toggle('sources-table', !ordinary);
@@ -1719,30 +1738,31 @@
         </div>
         <div class="mt-2" id="me_add_box" hidden></div>
       </div>
+      <div class="dlg-secline" id="ed_group_route" hidden>分配</div>
       <label id="ed_route_label" hidden>调度策略</label>
       <div id="ed_route_strategies" hidden>
         <div class="route-strategies" role="group" aria-labelledby="ed_route_label">
           ${MODEL_ROUTE_PURPOSES.map(({ value, label, detail }) => `<button class="route-strategy" type="button" data-strategy="${value}" aria-pressed="false"><strong>${label}</strong><span>${detail}</span></button>`).join('')}
         </div>
-        <div id="ed_route_legacy" class="text-xs text-muted mt-2" hidden><span id="ed_route_legacy_text"></span><p>选择上面的用途可迁移配置。</p></div>
+        <div id="ed_route_legacy" class="text-xs text-muted mt-2" hidden><span id="ed_route_legacy_text"></span><p>选择上面的策略可迁移配置。</p></div>
         <div class="fields mt-2"><span class="text-xs text-muted" id="ed_route_global"></span><button id="ed_route_reset" class="text-link" type="button">恢复跟随全局</button></div>
       </div>
       <div class="col-full" id="ed_route_options" hidden></div>
-      ${edDlg.orig === 'embedding' ? `<label for="ed_m_dims">向量维度${fieldHint('所有来源按这个维度返回，覆盖客户端传的值。改动后旧向量库需要重建；留空则跟随客户端', '向量维度')}</label>
+      <div class="dlg-secline" id="ed_group_rewrite">请求改写</div>
+      <label id="ed_route_vision_label" hidden>最低识图思考${fieldHint('使用目录已确认支持的最低档位', '最低识图思考')}</label>
+      <div class="fields" id="ed_route_vision_slot" hidden></div>
+      ${edDlg.orig === 'embedding' ? `<label id="ed_m_dims_label" for="ed_m_dims">向量维度${fieldHint('所有来源按这个维度返回，覆盖客户端传的值。改动后旧向量库需要重建；留空则跟随客户端', '向量维度')}</label>
       <div><input class="input input--short" id="ed_m_dims" type="number" min="1" max="65536" step="1" value="${eh(draft.dimensions || '')}" placeholder="跟随客户端"></div>` : ''}
       <label id="ed_concurrent_label" hidden>关闭思考</label><div id="ed_concurrent_slot" hidden></div>
-      <details class="adv-details" id="me_route_advanced"${draft.active_key || draft.no_reasoning || draft.force_non_stream ? ' open' : ''}>
-        <summary>高级</summary>
-        <div class="form-2col adv-body">
-          <label id="ed_m_noreas_label">剥离思考${fieldHint('移除请求里的思考参数', '剥离思考')}</label>
-          <div id="ed_m_noreas_slot">
-            <div class="fields" id="ed_m_noreas_control"><input type="hidden" id="ed_m_noreas"></div>
-          </div>
-          ${modelSwitchRow('ed_m_nonstream', '强制非流式', '以非流式模式请求上游')}
-          <label for="ed_m_conc" id="ed_m_conc_label" hidden>单 Key 并发${fieldHint('高并发调度时先打满这么多请求，再分给其他来源。用到这个供应商和上游模型的高并发路由都生效；留空不限', '单 Key 并发')}</label>
-          <div id="ed_m_conc_slot" hidden><input class="input input--short" id="ed_m_conc" type="number" min="1" max="1000" step="1" placeholder="不限"></div>
-        </div>
-      </details>
+      <label id="ed_m_noreas_label">剥离思考${fieldHint('移除请求里的思考参数', '剥离思考')}</label>
+      <div id="ed_m_noreas_slot">
+        <div class="fields" id="ed_m_noreas_control"><input type="hidden" id="ed_m_noreas"></div>
+      </div>
+      <label id="ed_m_nonstream_label">强制非流式${fieldHint('以非流式模式请求上游', '强制非流式')}</label>
+      <div class="fields" id="ed_m_nonstream_slot"><input type="hidden" id="ed_m_nonstream"></div>
+      <div class="dlg-secline" id="ed_group_limit" hidden>并发上限</div>
+      <label for="ed_m_conc" id="ed_m_conc_label" hidden>单 Key 并发${fieldHint('高并发调度时先打满这么多请求，再分给其他来源。所有用到这个供应商和上游模型的高并发路由共用；留空不限', '单 Key 并发')}</label>
+      <div id="ed_m_conc_slot" hidden><input class="input input--short" id="ed_m_conc" type="number" min="1" max="1000" step="1" placeholder="不限"></div>
     `;
     $('ed_route_strategies').querySelectorAll('button[data-strategy]').forEach((button) => {
       clk(button, () => {

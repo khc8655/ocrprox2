@@ -125,7 +125,7 @@
     if (!hint) return;
     const legacy = value && !isRoutePurpose(value);
     toggle(hint, Boolean(legacy));
-    hint.title = hint.textContent = legacy ? `当前策略：${strategyLabel(value)}。选择上方用途可迁移。` : '';
+    hint.title = hint.textContent = legacy ? `当前策略：${strategyLabel(value)}。选择上方策略可迁移。` : '';
   }
 
   function applySettingsSections() {
@@ -146,18 +146,18 @@
     const routingRows = $('routingPolicyRows');
     if (routingRows && !routingRows.childElementCount) {
       routingRows.innerHTML = [
-        settingRow('路由默认用途', '粘性优先复用会话缓存，并发优先把请求交给负载较低的来源。', `<div id="cfgRoutingStrategySlot"></div><span class="text-xs text-muted" id="cfgRoutingLegacy" hidden></span>`),
+        settingRow('默认调度策略', '没有单独指定策略的模型和路由用这个。会话优先复用会话缓存，高并发让多个来源分担请求。', `<div id="cfgRoutingStrategySlot"></div><span class="text-xs text-muted" id="cfgRoutingLegacy" hidden></span>`),
       ].join('');
       const cooldownRows = $('cooldownRows');
       cooldownRows.insertAdjacentHTML('beforeend', [
-        settingRow('故障切换等待', '有后备来源时，流式等首段内容，非流式等完整响应。超时后按路由顺序切换。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
+        settingRow('对话切换等待', '对话请求有后备来源时，流式等首段内容，非流式等完整响应，超时换来源。路由里填了以路由为准。向量、重排和 OCR 接口不用这个值。', `<div id="cfgFirstByteTimeoutSlot"></div>`),
         settingRow('429 限流', 'Key 被上游限流（HTTP 429）后暂停调度的时长。', `<div id="cfgCooldown429Slot"></div>`),
         settingRow('5xx 错误', '上游返回 5xx 服务端异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldown5xxSlot"></div>`),
         settingRow('网络超时', '网络异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldownNetSlot"></div>`),
         settingRow('401 / 403', '鉴权失败时封禁该 Key 的时长。', `<div id="cfgCooldownAuthSlot"></div>`),
       ].join(''));
       if (!hub) {
-        routingRows.insertAdjacentHTML('beforeend', settingRow('正在冷却', '',
+        cooldownRows.insertAdjacentHTML('afterbegin', settingRow('正在冷却', '',
           `<span class="text-muted text-xs tabular" id="coolingKeyCount">0 把 Key</span><button class="btn" id="btnClearAllCooldowns" type="button" disabled>全部解除</button>`));
         clk($('btnClearAllCooldowns'), clearSettingsCooldowns);
       }
@@ -192,8 +192,8 @@
     const guardRows = $('concurrencyGuardRows');
     if (guardRows && !guardRows.childElementCount) {
       guardRows.innerHTML = [
-        settingRow('OCR 预读并发', '1~64；大图预读并发上限，防止内存溢出（Lite 节点自动忽略）。', `<div id="cfgOcrInflightSlot"></div>`),
-        settingRow('固定通道并发', '1~256；固定通道整体最大并发请求数（Lite 节点自动忽略）。', `<div id="cfgKbConcurrencySlot"></div>`),
+        settingRow('OCR 接口并发', '1~64；/v1/ocr 同时处理的请求数，超出排队。不限制对话接口。', `<div id="cfgOcrInflightSlot"></div>`),
+        settingRow('OCR · 向量 · 重排总并发', '1~256；/v1/ocr、/v1/embeddings、/v1/rerank 合计同时处理的请求数，超出排队。不限制对话接口。', `<div id="cfgKbConcurrencySlot"></div>`),
       ].join('');
       mountSegControl($('cfgOcrInflightSlot'), {
         id: 'cfgOcrInflight',
@@ -597,9 +597,9 @@
     if (cdNet.error) return toast(cdNet.error, 'err');
     const cdAuth = parseBoundedInt('cfgCooldownAuth', '鉴权失败冷却', 0, 604800, 86400);
     if (cdAuth.error) return toast(cdAuth.error, 'err');
-    const ocrInf = parseBoundedInt('cfgOcrInflight', 'OCR 预读并发上限', 1, 64, Number(DEFAULT_OCR_INFLIGHT));
+    const ocrInf = parseBoundedInt('cfgOcrInflight', 'OCR 接口并发', 1, 64, Number(DEFAULT_OCR_INFLIGHT));
     if (ocrInf.error) return toast(ocrInf.error, 'err');
-    const kbConc = parseBoundedInt('cfgKbConcurrency', '固定通道全局并发上限', 1, 256, 16);
+    const kbConc = parseBoundedInt('cfgKbConcurrency', 'OCR · 向量 · 重排总并发', 1, 256, 16);
     if (kbConc.error) return toast(kbConc.error, 'err');
 
     if (window.HOST.capabilities.vaultClient && (changed('cfgVaultUrl') || changed('cfgVaultToken'))) {

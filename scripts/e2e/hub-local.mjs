@@ -87,7 +87,8 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname === '/healthz') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok', role: 'hub', kv_bound: true, local: true, version: 'local-shim' }));
+      const { version } = JSON.parse(readFileSync(join(projectRoot, 'version.json'), 'utf8'));
+      res.end(JSON.stringify({ status: 'ok', role: 'hub', kv_bound: true, local: true, version }));
       return;
     }
     if (url.pathname === '/install.sh') {
