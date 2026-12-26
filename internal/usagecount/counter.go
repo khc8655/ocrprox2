@@ -2,7 +2,9 @@
 package usagecount
 
 import (
+	"cmp"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -57,6 +59,40 @@ type KeyStat struct {
 	Provider string `json:"provider"`
 	Label    string `json:"label"`
 	AttemptStat
+	KeyFailure
+}
+
+// KeyFailure says why a Key failed that day, for the Hub's provider list.
+type KeyFailure struct {
+	Reason   string `json:"reason,omitempty"`
+	Status   int    `json:"status,omitempty"`
+	FailedAt int64  `json:"failed_at,omitempty"`
+}
+
+// keyFault reports reasons that stay until someone fixes the Key.
+func keyFault(reason string) bool { return reason == "auth_invalid" || reason == "quota_exhausted" }
+
+// note keeps the latest failure, except that a Key fault outlives later noise.
+func (f *KeyFailure) note(status int, reason string, at int64) {
+	if keyFault(f.Reason) && !keyFault(reason) {
+		return
+	}
+	*f = KeyFailure{Reason: reason, Status: status, FailedAt: at}
+}
+
+// SourceStat counts the attempts sent to one upstream model of a provider.
+type SourceStat struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Calls    int64  `json:"calls"`
+	Failed   int64  `json:"failed,omitempty"`
+}
+
+// Attempt is one request sent to a Hub-managed Key.
+type Attempt struct {
+	Provider, Key, Model, Reason string
+	Status                       int
+	At                           int64
 }
 
 type Report struct {
@@ -71,12 +107,15 @@ type Report struct {
 	ModelStats map[string]ModelStat   `json:"model_stats"`
 	Providers  map[string]AttemptStat `json:"providers"`
 	Keys       []KeyStat              `json:"keys"`
+	Sources    []SourceStat           `json:"sources,omitempty"` // the busiest three
 }
 
 const (
 	maxTrackedModels    = 50
 	maxTrackedProviders = 32
 	maxTrackedKeys      = 128
+	maxTrackedSources   = 128
+	reportedSources     = 3
 )
 
 type Bucket struct {
@@ -84,31 +123,35 @@ type Bucket struct {
 	total     ModelStat
 	models    map[string]ModelStat
 	providers map[string]AttemptStat
-	keys      map[[2]string]AttemptStat
+	keys      map[[2]string]KeyStat
+	sources   map[[2]string]SourceStat
 }
 
 func NewBucket(day time.Time) *Bucket {
 	return &Bucket{
 		day: DayStart(day), models: make(map[string]ModelStat),
-		providers: make(map[string]AttemptStat), keys: make(map[[2]string]AttemptStat),
+		providers: make(map[string]AttemptStat), keys: make(map[[2]string]KeyStat),
+		sources: make(map[[2]string]SourceStat),
 	}
 }
 
-// Record counts one client request and its successful attribution. Failed
-// attempts are recorded separately so a recovered retry does not count as a
-// failed client request or inflate the total request and token counts.
-func (b *Bucket) Record(model, provider, key string, status, in, out int) {
+// Record counts one client request and, when it succeeded, the attempt that
+// served it. Failed attempts are recorded separately so a recovered retry does
+// not count as a failed client request or inflate the request and token counts.
+func (b *Bucket) Record(model string, winner Attempt, in, out int) {
+	status := winner.Status
 	b.total.add(status, in, out)
 	if prior, exists := b.models[model]; model != "" && len(model) <= 96 && (exists || len(b.models) < maxTrackedModels) {
 		prior.add(status, in, out)
 		b.models[model] = prior
 	}
 	if status >= 200 && status < 300 {
-		b.RecordAttempt(provider, key, status)
+		b.RecordAttempt(winner)
 	}
 }
 
-func (b *Bucket) RecordAttempt(provider, key string, status int) {
+func (b *Bucket) RecordAttempt(a Attempt) {
+	provider, key, status := a.Provider, a.Key, a.Status
 	if provider == "" || len(provider) > 64 {
 		return
 	}
@@ -116,10 +159,24 @@ func (b *Bucket) RecordAttempt(provider, key string, status int) {
 		prior.add(status)
 		b.providers[provider] = prior
 	}
+	failed := status < 200 || status >= 300
 	id := [2]string{provider, key}
 	if prior, exists := b.keys[id]; key != "" && len(key) <= 96 && (exists || len(b.keys) < maxTrackedKeys) {
+		prior.Provider, prior.Label = provider, key
 		prior.add(status)
+		if failed {
+			prior.note(status, a.Reason, a.At)
+		}
 		b.keys[id] = prior
+	}
+	source := [2]string{provider, a.Model}
+	if prior, exists := b.sources[source]; a.Model != "" && len(a.Model) <= 96 && (exists || len(b.sources) < maxTrackedSources) {
+		prior.Provider, prior.Model = provider, a.Model
+		prior.Calls++
+		if failed {
+			prior.Failed++
+		}
+		b.sources[source] = prior
 	}
 }
 
@@ -129,9 +186,13 @@ func (b *Bucket) Report() Report {
 		Failed: b.total.Failed, InTokens: b.total.InTokens, OutTokens: b.total.OutTokens,
 		ModelStats: maps.Clone(b.models), Providers: maps.Clone(b.providers),
 	}
-	for id, count := range b.keys {
-		r.Keys = append(r.Keys, KeyStat{Provider: id[0], Label: id[1], AttemptStat: count})
+	for _, key := range b.keys {
+		r.Keys = append(r.Keys, key)
 	}
+	r.Sources = slices.SortedFunc(maps.Values(b.sources), func(x, y SourceStat) int {
+		return cmp.Or(cmp.Compare(y.Calls, x.Calls), cmp.Compare(x.Provider, y.Provider), cmp.Compare(x.Model, y.Model))
+	})
+	r.Sources = r.Sources[:min(len(r.Sources), reportedSources)]
 	return r
 }
 
@@ -177,14 +238,16 @@ func (c *Counter) RecordRequest(trace types.RequestTrace) {
 	for _, attempt := range trace.Tries {
 		if attempt.Status >= 400 && attempt.Provider != "" {
 			resolved = true
-			b.RecordAttempt(attempt.Provider, attempt.KeyID, attempt.Status)
+			b.RecordAttempt(Attempt{Provider: attempt.Provider, Key: attempt.KeyID, Model: attempt.Model,
+				Reason: attempt.Reason, Status: attempt.Status, At: trace.Timestamp})
 		}
 	}
 	// An unresolved model name can come from arbitrary client input.
 	if !resolved {
 		model = ""
 	}
-	b.Record(model, trace.WinnerProvider, trace.WinnerKey, trace.Status, trace.InTokens, trace.OutTokens)
+	b.Record(model, Attempt{Provider: trace.WinnerProvider, Key: trace.WinnerKey, Model: trace.ServedModel,
+		Status: trace.Status, At: trace.Timestamp}, trace.InTokens, trace.OutTokens)
 }
 
 func (c *Counter) prune(today time.Time) {

@@ -641,6 +641,31 @@ func (s *Scheduler) ocrRPMReadyAt(candidates []*CandidateKey, now time.Time) tim
 	return earliest
 }
 
+// otherProviderReady reports whether a later candidate from another provider can
+// take this request now.
+func (s *Scheduler) otherProviderReady(rest []*CandidateKey, provider string, rejected map[string]bool) bool {
+	for _, next := range rest {
+		if next.Provider.ID != provider && !rejected[next.Provider.ID] && s.isCandidateHealthy(next) {
+			return true
+		}
+	}
+	return false
+}
+
+// otherProvidersFirst moves the candidates after from that belong to provider
+// behind the others: a slow provider is usually slow on its sibling keys too.
+func otherProvidersFirst(candidates []*CandidateKey, from int, provider string) []*CandidateKey {
+	ordered := append(make([]*CandidateKey, 0, len(candidates)), candidates[:from]...)
+	for _, same := range []bool{false, true} {
+		for _, candidate := range candidates[from:] {
+			if (candidate.Provider.ID == provider) == same {
+				ordered = append(ordered, candidate)
+			}
+		}
+	}
+	return ordered
+}
+
 func routeFirstByteSeconds(route *types.AgentModelRoute, fallback int) int {
 	if seconds := route.Options().FirstByteTimeoutSec; seconds > 0 {
 		return min(seconds, 300)

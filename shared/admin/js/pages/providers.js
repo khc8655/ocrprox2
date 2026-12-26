@@ -491,6 +491,9 @@
     const refs = routesUsingKey(pId, keyLabel);
     const lastUsed = isHubMode() && hubUsageWord(pId, lastUsedDateForProvider(pId, keyLabel), keyLabel);
 
+    const failureNotes = (isHubMode() ? hubKeyFailures() : [])
+      .filter((failure) => failure.provider === pId && failure.label === keyLabel)
+      .map((failure) => dotWord(failure.fault ? 'err' : 'warn', `${failure.node}：${keyFailureText(failure)} · ${keyFailureTime(failure)}`)).join('');
     row.innerHTML = `
       <span class="k-enable-cell"></span>
       <div class="krow-info">
@@ -510,6 +513,7 @@
         <button class="btn btn--sm btn--ghost btn_test_k" type="button" title="校验这把上游凭据">校验</button>
         <span class="key-menu-slot"></span>
       </div>
+      ${failureNotes ? `<div class="krow-fault">${failureNotes}</div>` : ''}
     `;
     row.dataset.keyIdx = String(idx);
     row.dataset.cdSec = String(cdInfo.sec);
@@ -1563,7 +1567,7 @@
         state.nodes = res.nodes.map((node) => {
           const prior = previous.get(node.id);
           if (usage || cachedNodesUsage?.revision !== revision || !prior?.usage?.date) return node;
-          return { ...node, usage: prior.usage, provider_use: prior.provider_use, key_use: prior.key_use,
+          return { ...node, usage: prior.usage, provider_use: prior.provider_use, key_use: prior.key_use, key_failures: prior.key_failures,
             last_binary_version: !node.last_seen || prior.usage.updated_at >= node.last_seen ? prior.last_binary_version : node.last_binary_version };
         });
         setHubLoad('hubNodesLoad', 'ready');
@@ -1644,11 +1648,22 @@
       keySegs: keys.map((key) => (off || key.enabled === false ? 'off' : 'ok')) };
     if (off) return view;
     if (hub) {
+      const failures = hubKeyFailures().filter((failure) => failure.provider === pId);
+      const failing = new Set(failures.map((failure) => failure.label));
+      keys.forEach((key, index) => {
+        const own = failures.filter((failure) => failure.label === (key.label || key.id));
+        if (own.length) view.keySegs[index] = own.some((failure) => failure.fault) ? 'err' : 'warn';
+      });
       view.status = lastUsed
         ? { dot: 'ok', label: lastUsedWord(lastUsed) }
         : { dot: 'off', label: reportDay ? '无成功记录' : '暂无日报' };
       view.statusTitle = [reportDay && `最新日报 ${reportDay}`, lastUsed && `最近成功 ${lastUsed}`,
         hubUsageWord(pId, lastUsed)].filter(Boolean).join(' · ');
+      if (failing.size) {
+        view.rank = 1;
+        view.status = { dot: failures.some((failure) => failure.fault) ? 'err' : 'warn', label: `${failing.size} 把异常` };
+        view.statusTitle = failures.map((failure) => `${failure.label}：${keyFailureText(failure)} · ${failure.node}`).join('\n');
+      }
       return view;
     }
 
@@ -1732,6 +1747,14 @@
     if (d === 0) return '今天用过';
     if (d === 1) return '昨天用过';
     return `${d} 天前用过`;
+  }
+
+  function openProviderFromStats(pId) {
+    if (!state.config?.providers?.[pId]) return;
+    switchTab('providers');
+    state.activeEditorKey = `p_${pId}`;
+    state.creatingProvider = false;
+    syncProviderDialogs();
   }
 
   function buildProviderList(views) {

@@ -65,6 +65,27 @@ function normalizeAccessURL(raw) {
   }
 }
 
+const findKey = (provider, label) => (provider?.api_keys || []).find((key) => (key?.label || key?.id) === label);
+
+// Stored beside a failure so that replacing the secret clears it. Never sent out.
+function keyMark(secret) {
+  let hash = 2166136261;
+  for (const char of String(secret)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return hash >>> 0;
+}
+
+// The failures that still apply: the Key exists and holds the same secret.
+export function openKeyFailures(failures, config) {
+  const open = Object.create(null);
+  for (const [id, labels] of Object.entries(failures || {})) {
+    for (const [label, { mark, ...failure }] of Object.entries(labels)) {
+      const key = findKey(config.providers?.[id], label);
+      if (key && keyMark(key.key) === mark) (open[id] ||= Object.create(null))[label] = failure;
+    }
+  }
+  return open;
+}
+
 // Each node writes its own KV entry. Reports cannot overwrite the node list,
 // config edits, or another node's counters.
 export async function saveNodeUsage(node, config, kv, report) {
@@ -111,28 +132,48 @@ export async function saveNodeUsage(node, config, kv, report) {
     const kept = Object.entries(previous).filter(([label, last]) => last >= cutoff && known.has(label));
     if (kept.length) keyUse[id] = Object.assign(Object.create(null), Object.fromEntries(kept));
   }
+  // A failing Key stays listed across days until it works again.
+  const keyFailures = Object.create(null);
+  for (const [id, previous] of Object.entries(old?.key_failures || {})) {
+    const kept = Object.entries(previous).filter(([label, failure]) => failure.date >= cutoff && findKey(getProvider(id), label));
+    if (kept.length) keyFailures[id] = Object.assign(Object.create(null), Object.fromEntries(kept));
+  }
   const keyStats = [];
   for (const entry of Array.isArray(report.keys) ? report.keys.slice(0, 128) : []) {
     const id = entry?.provider;
     const label = entry?.label;
     const stats = attemptStat(entry);
     const provider = getProvider(id);
-    if (!provider || (!stats.successes && !stats.failed) || !safeName(label, 96) ||
-      !(provider.api_keys || []).some((key) => (key?.label || key?.id) === label)) continue;
+    const key = findKey(provider, label);
+    if (!key || (!stats.successes && !stats.failed) || !safeName(label, 96)) continue;
     if (stats.successes) {
       keyUse[id] ||= Object.create(null);
       keyUse[id][label] = date;
     }
     keyStats.push({ provider: id, label, ...stats });
+    const reason = /^[a-z_]{1,32}$/.test(entry.reason) ? entry.reason : '';
+    // Retries that later succeed are normal; a rejected or never working Key is not.
+    if (stats.failed && (!stats.successes || reason === 'auth_invalid' || reason === 'quota_exhausted')) {
+      keyFailures[id] ||= Object.create(null);
+      keyFailures[id][label] = { reason, status: count(entry.status), failed: stats.failed,
+        at: count(entry.failed_at), date, mark: keyMark(key.key) };
+    } else if (stats.successes && keyFailures[id]) {
+      delete keyFailures[id][label];
+    }
   }
+  const sources = (Array.isArray(report.sources) ? report.sources.slice(0, 3) : [])
+    .filter((source) => getProvider(source?.provider) && safeName(source.model, 96) && count(source.calls))
+    .map((source) => ({ provider: source.provider, model: source.model, calls: source.calls,
+      failed: Math.min(count(source.failed), source.calls) }));
 
   const usage = {
     date, requests, successes: count(report.successes), failed: count(report.failed),
     in_tokens: count(report.in_tokens), out_tokens: count(report.out_tokens),
-    model_stats: modelStats, providers: providerStats, keys: keyStats, updated_at: new Date().toISOString(),
+    model_stats: modelStats, providers: providerStats, keys: keyStats, sources, updated_at: new Date().toISOString(),
     ...(accessURL || previousURL ? { access_url: accessURL || previousURL } : {}),
   };
   const version = typeof report.version === 'string' && /^v[0-9][0-9A-Za-z.-]{0,30}$/.test(report.version)
     ? report.version : '';
-  await kv.put(PREFIX + node.id, JSON.stringify({ usage, provider_use: providerUse, key_use: keyUse, version }));
+  await kv.put(PREFIX + node.id,
+    JSON.stringify({ usage, provider_use: providerUse, key_use: keyUse, key_failures: keyFailures, version }));
 }

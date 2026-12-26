@@ -134,6 +134,31 @@
   // 推理结果只属于编辑器里测试的供应商、上游模型和 Key 绑定。
   const candidateTests = new WeakMap();
 
+  // 来源最后一次被调用：当天显示时分，跨天显示月日。
+  function lastCallWord(at, now = new Date()) {
+    const date = new Date(at * 1000);
+    const p = (n) => String(n).padStart(2, '0');
+    return date.toDateString() === now.toDateString()
+      ? `${p(date.getHours())}时${p(date.getMinutes())}分`
+      : `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+
+  function lastCallStatus(candidate) {
+    const call = edDlg.lastCalls?.get(JSON.stringify([candidate.provider, candidate.key_label, edUpstreamOf(candidate)]));
+    if (!call) return '';
+    return dotWord(call.ok ? 'ok' : 'err', lastCallWord(call.at), `最后一次调用${call.ok ? '成功' : '失败'}`);
+  }
+
+  async function loadLastCalls(editor) {
+    if (isHubMode()) return;
+    try {
+      const usage = await window.HOST.getUsage('today', Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai');
+      if (edDlg !== editor || !usage?.last_calls) return;
+      editor.lastCalls = new Map(usage.last_calls.map((call) => [JSON.stringify([call.provider, call.key_id, call.model]), call]));
+      drawEdCands();
+    } catch (_) {}
+  }
+
   function candStatusHtml(c) {
     if (c.enabled === false) return dotWord('off', '已停用');
     const test = candidateTests.get(c);
@@ -152,7 +177,7 @@
     const cd = candCooldownSec(pId, k.label || k.id || '');
     if (cd > 0) return dotWord('warn', `冷却 ${formatCooldown(cd)}`, '候选绑定 Key 正在冷却');
     if (keyHealthFlag(k) === false) return dotWord('err', 'Key 无效');
-    return dotWord('warn', '未测试');
+    return lastCallStatus(c) || dotWord('warn', '未测试');
   }
 
   function ordinaryKeyStatus(candidate, live) {
@@ -181,6 +206,8 @@
     if (test?.provider === candidate.provider && test.keyLabel === key.label && test.model === model) {
       return candStatusHtml(candidate);
     }
+    const called = lastCallStatus(candidate);
+    if (called) return called;
     return keyHealthFlag(key) === true ? dotWord('ok', 'Key 已验证') : dotWord('off', '未测试');
   }
 
@@ -354,7 +381,7 @@
     return { res, ms: Math.round(performance.now() - started) };
   }
 
-  async function testWithUi({ btn, saveBtnId, outId, provider, keyLabel, model, candidate }) {
+  async function testWithUi({ btn, saveBtnId, outId, provider, keyLabel, model, candidate, stale = () => false }) {
     const out = $(outId);
     const saveBtn = $(saveBtnId);
     const pickerId = candidate ? 'me_probe' : 'am_probe';
@@ -368,10 +395,11 @@
     busyTest(out, `正在用 ${providerNameOf(provider)}${keyLabel ? ` / ${keyLabel}` : ''} 请求 ${model} …`);
     try {
       const { res, ms } = await testOnce({ provider, keyLabel, model, candidate });
+      if (stale()) return null;
       if (out && out.isConnected) paintTest(out, res, ms, provider, keyLabel, model);
       return res;
     } catch (err) {
-      if (out && out.isConnected) {
+      if (out && out.isConnected && !stale()) {
         out.hidden = false;
         out.className = 'm-test-out m-test-out--err';
         out.textContent = `测试异常：${scrubUiText(err && err.message ? err.message : String(err))}`;
@@ -383,7 +411,7 @@
         btn.disabled = false;
         btn.textContent = old;
       }
-      if (saveBtn) saveBtn.disabled = saveBtnId === 'btnSaveAddModel' && amState.pickedModels.size === 0;
+      if (saveBtn && !stale()) saveBtn.disabled = saveBtnId === 'btnSaveAddModel' && amState.pickedModels.size === 0;
     }
   }
 
@@ -1213,7 +1241,7 @@
   }
 
   async function requestCloseEditDialog() {
-    if (edDlg.testing || edDlg.saving) return;
+    if (edDlg.saving) return;
     if (isEdDirty()) {
       const ok = await confirmDialog({
         title: '放弃修改？',
@@ -1223,6 +1251,9 @@
       });
       if (!ok) return;
     }
+    // 测试中关闭即停止：已发出的请求跑完后结果丢弃，后面的不再发。
+    edDlg.cancelled = edDlg.testing;
+    edDlg.testing = false;
     closeDialog('modelEditDialog');
   }
 
@@ -1357,9 +1388,9 @@
         <summary>等待与限流</summary>
         <div class="form-2col adv-body">
           <label>被限流时</label><div id="ed_route_rate"></div>
-          <label for="ed_route_timeout" title="聊天等推理入口有可用后备来源时，流式等首段内容，非流式等完整响应。独立 OCR、向量和重排使用各自的时限。">切换等待</label><div class="fields">
+          <label for="ed_route_timeout" title="${isVectorRoute() ? '超过这个时间没返回就换另一家供应商。不填为 20 秒；只剩一家时仍等满。' : '聊天等推理入口有可用后备来源时，流式等首段内容，非流式等完整响应。独立 OCR 使用自己的时限。'}">切换等待</label><div class="fields">
             <input class="input input--short" id="ed_route_timeout" type="number" min="1" max="300" step="1"
-              value="${eh(options.first_byte_timeout_sec || '')}" placeholder="默认"> <span class="text-xs text-muted">秒</span>
+              value="${eh(options.first_byte_timeout_sec || '')}" placeholder="${isVectorRoute() ? '20' : '默认'}"> <span class="text-xs text-muted">秒</span>
           </div>
         </div>
       </details>
@@ -1583,9 +1614,11 @@
     const c = edDlg.draft.candidates[i];
     if (!c?.provider || !c.key_label) return;
     if (edDlg.testing || edDlg.saving) return;
-    edDlg.testing = true;
+    const editor = edDlg;
+    editor.testing = true;
     try {
       const res = await testWithUi({
+        stale: () => editor.cancelled,
         btn,
         saveBtnId: 'btnSaveEditModel',
         outId: 'me_test_out',
@@ -1600,8 +1633,10 @@
         drawEdHeader();
       }
     } finally {
-      edDlg.testing = false;
-      syncRouteSave();
+      if (!editor.cancelled) {
+        editor.testing = false;
+        syncRouteSave();
+      }
     }
   }
 
@@ -1623,20 +1658,23 @@
     }
     const label = btn.textContent;
     setProbeDisabled('me_probe', true);
-    edDlg.testing = true;
+    const editor = edDlg;
+    editor.testing = true;
     btn.disabled = true;
     if (saveBtn) saveBtn.disabled = true;
     let okCount = 0;
     try {
-      for (let i = 0; i < edDlg.draft.candidates.length; i++) {
-        const c = edDlg.draft.candidates[i];
+      for (let i = 0; i < editor.draft.candidates.length && !editor.cancelled; i++) {
+        const c = editor.draft.candidates[i];
         if (!c?.provider || !c.key_label) continue;
         btn.textContent = `测试中 ${i + 1}/${cands.length}`;
-        busyTest(out, `[${i + 1}/${cands.length}] 正在测试 ${providerNameOf(c.provider)} / ${edUpstreamOf(c)} …`);
+        busyTest(out, `[${i + 1}/${cands.length}] 正在测试 ${providerNameOf(c.provider)} / ${edUpstreamOf(c)} …（关闭窗口即停止）`);
         try {
           const { res } = await testOnce({ provider: c.provider, keyLabel: String(c.key_label || ''), model: edUpstreamOf(c), candidate: c });
+          if (editor.cancelled) return;
           if (res && res.valid === true) okCount++;
         } catch (err) {
+          if (editor.cancelled) return;
           toast(`来源 ${c.provider} 测试异常: ${scrubUiText(err?.message || String(err))}`, 'err');
         }
         const cell = $(`me_cand_st_${i}`);
@@ -1649,11 +1687,14 @@
       }
       drawEdHeader();
     } finally {
-      setProbeDisabled('me_probe', false);
-      edDlg.testing = false;
-      btn.disabled = false;
-      btn.textContent = label;
-      syncRouteSave();
+      // 取消后弹框可能已经为别的模型重新打开，不再碰它的控件。
+      if (!editor.cancelled) {
+        setProbeDisabled('me_probe', false);
+        editor.testing = false;
+        btn.disabled = false;
+        btn.textContent = label;
+        syncRouteSave();
+      }
     }
   }
 
@@ -1774,6 +1815,7 @@
     edDlg.snapshot = routeEditorSnapshot(mName, edDlg.draft);
     drawEdHeader();
     openDialog('modelEditDialog', { focus: 'ed_m_name' });
+    if (!creating) loadLastCalls(edDlg);
   }
 
   // 普通模型加 Key：复用已绑定的供应商和上游模型，不拉取模型、不转换成路由。

@@ -832,7 +832,9 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 	heatDayMap := make(map[string]*HeatmapDay)
 	var earliestTs int64
 
+	calls := lastCalls{}
 	m.forEachRecordSince(min(cutoff, heatmapCutoff), func(r UsageRecord) {
+		calls.add(r) // every retained record, whatever the period
 		t := time.Unix(r.Timestamp, 0).In(loc)
 		if r.Timestamp >= heatmapCutoff && r.Timestamp < tomorrow {
 			dayKey := t.Format("2006-01-02")
@@ -1397,6 +1399,7 @@ func (m *Manager) QueryUsage(period string, tzName string) (map[string]any, erro
 		"model_list": modelList,
 		"providers":  provMap,
 		"keys":       keyList,
+		"last_calls": calls.list(),
 		"endpoints":  endpointList,
 	}, nil
 }

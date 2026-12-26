@@ -44,11 +44,13 @@ func (m *Manager) DailyUsage(day time.Time, cfg *types.ProxyConfig) usagecount.R
 		for _, attempt := range r.FailedTries {
 			if attempt.Status >= 400 {
 				provider, label := attribution(attempt.Provider, attempt.KeyID)
-				b.RecordAttempt(provider, label, attempt.Status)
+				b.RecordAttempt(usagecount.Attempt{Provider: provider, Key: label, Model: attempt.Model,
+					Reason: attempt.Reason, Status: attempt.Status, At: r.Timestamp})
 			}
 		}
 		provider, label := attribution(r.Provider, r.KeyID)
-		b.Record(model, provider, label, r.Status, r.InTokens, r.OutTokens)
+		b.Record(model, usagecount.Attempt{Provider: provider, Key: label, Model: r.ServedModel,
+			Status: r.Status, At: r.Timestamp}, r.InTokens, r.OutTokens)
 	})
 	return b.Report()
 }

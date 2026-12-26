@@ -8,7 +8,7 @@ rotateNodeToken,
 reissueNodeToken,
 deleteNode,
 } from '../../lib/nodes.js';
-import { deleteNodeUsage, loadNodeUsage } from '../../lib/node-usage.js';
+import { deleteNodeUsage, loadNodeUsage, openKeyFailures } from '../../lib/node-usage.js';
 export async function handleNodesRequest(request, env, kv, params) {
 const authErr = checkAdminAuth(request, env);
 if (authErr) return authErr;
@@ -34,6 +34,7 @@ const hubUrl = `${url.protocol}//${url.host}`;
 if (method === 'GET' && !targetId) {
 const nodes = await listNodes(kv);
 if (url.searchParams.get('usage') === '1') {
+const config = await loadConfig(kv);
 await Promise.all(nodes.map(async (node) => {
 const daily = await loadNodeUsage(kv, node.id);
 if (!daily?.usage) return;
@@ -44,6 +45,7 @@ for (const [id, date] of Object.entries(daily.provider_use || {})) {
 if (!Object.hasOwn(node.provider_use, id) || date > node.provider_use[id]) node.provider_use[id] = date;
 }
 node.key_use = daily.key_use;
+node.key_failures = openKeyFailures(daily.key_failures, config);
 if (daily.version && (!node.last_seen || daily.usage.updated_at >= node.last_seen)) node.last_binary_version = daily.version;
 }));
 }

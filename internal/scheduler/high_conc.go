@@ -498,8 +498,14 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 	if timeoutSec <= 0 {
 		timeoutSec = 60
 	}
-	client := s.getClient(timeoutSec)
 	options := route.Options()
+	// Vector and rerank answers take about a second, so a route may give up on a
+	// slow source early and ask another provider. Other categories keep their limit.
+	var switchWait int
+	if (spec.Category == "embedding" || spec.Category == "reranker") && !options.DisableFailover {
+		switchWait = min(options.FirstByteTimeoutSec, 300)
+	}
+	client := s.getClient(max(timeoutSec, switchWait))
 
 	var (
 		tries          []types.Try
@@ -781,7 +787,15 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			}
 			reqBytes = applyVertexReasoning(reqBytes, cand, route)
 
-			attemptCtx, cancelAttempt := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+			attemptSec, switching := timeoutSec, false
+			if switchWait > 0 {
+				if s.otherProviderReady(candidates[i+1:], cand.Provider.ID, rejectedProviders) {
+					attemptSec, switching = switchWait, true
+				} else {
+					attemptSec = max(timeoutSec, switchWait)
+				}
+			}
+			attemptCtx, cancelAttempt := context.WithTimeout(ctx, time.Duration(attemptSec)*time.Second)
 			defer cancelAttempt()
 			upReq, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodPost, targetURL, bytes.NewReader(reqBytes))
 			if reqErr != nil {
@@ -817,6 +831,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				}
 				if !connected.Load() && kind != FailureKindClientAbort && ctx.Err() == nil {
 					s.skipUnreachableProvider(candidates[i+1:], cand.Provider.ID, rejectedProviders, durNetwork)
+				}
+				if switching && kind == FailureKindTimeout {
+					candidates = otherProvidersFirst(candidates, i+1, cand.Provider.ID)
 				}
 				reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 				tries = append(tries, types.Try{
@@ -908,6 +925,9 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				if kind == FailureKindTimeout {
 					lastStatus = http.StatusGatewayTimeout
 					cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
+				}
+				if switching && kind == FailureKindTimeout {
+					candidates = otherProvidersFirst(candidates, i+1, cand.Provider.ID)
 				}
 				reason, errType := ClassifyFailure(lastStatus, []byte(lastErrSnippet), kind)
 				tries = append(tries, types.Try{

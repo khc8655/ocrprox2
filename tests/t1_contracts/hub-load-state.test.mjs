@@ -63,6 +63,15 @@ test('Hub overview: a failed report refresh keeps the last valid rows; bare poll
   assert.equal($('btnStatsRefresh').textContent, '刷新');
 });
 
+test('Hub node list: a bare poll keeps the reported usage and failing Keys', async () => {
+  const { ctx, nodes, state } = fixture();
+  const report = { id:'zz_node', usage:{date:'2026-01-02', requests:7}, key_failures:{p:{k:{reason:'auth_invalid'}}} };
+  const first = ctx.loadData(loaded); nodes[0].resolve(list(report)); await first;
+  const poll = ctx.loadNodesData({usage:false, force:true});
+  nodes[1].resolve(list({id:'zz_node'})); await poll;
+  assert.deepEqual(state.nodes[0].key_failures, report.key_failures);
+});
+
 test('Hub node list: non-OK and malformed data are errors; keep stale snapshots; skip painting over dialog', async () => {
   const {ctx, nodes, state, painted} = fixture();
   state.activeTab = 'nodes';

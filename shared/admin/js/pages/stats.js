@@ -436,77 +436,137 @@
     return String(v);
   }
 
-  function fmtPct(x) {
-    return `${Math.round(x * 10) / 10}%`;
-  }
-
-  // 占比条：纯 SVG（尺寸用 SVG 属性，颜色走既有 chart-rect 类，无内联样式）。
-  function statsShareBarHtml(pct) {
-    const w = Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
-    const fillW = pct > 0 ? Math.max(1.5, w) : 0;
-    return `<svg viewBox="0 0 100 8" preserveAspectRatio="none" width="100%" height="8" role="img" aria-label="占比 ${fmtPct(pct)}"><rect x="0" y="1" width="100" height="6" rx="3" class="chart-rect--out"></rect><rect x="0" y="1" width="${fillW}" height="6" rx="3" class="chart-rect--in"></rect></svg>`;
-  }
-
-  function computeHubStats() {
-    const cfg = state.config || {};
-    const providers = Object.values(cfg.providers || {});
-    const date = hubReportDay();
-    const totals = { calls: 0, success: 0, failed: 0, input: 0, output: 0, syncs: 0, hits: 0, reports: 0 };
-    const modelUsage = new Map();
-    const nodeRows = [];
-
-    for (const node of state.nodes) {
-      totals.syncs += Number(node.sync_count) || 0;
-      totals.hits += Number(node.hit_304_count) || 0;
+  // 节点上报的异常 Key：被拒绝、额度用尽，或当天一次都没成功。Key 恢复或更换后自动消失。
+  function hubKeyFailures() {
+    const out = [];
+    for (const node of state.nodes || []) {
       if (node.enabled === false) continue;
-      const usage = node.usage?.date === date || !date ? node.usage : null;
-      const row = { node, calls: null, top: '', max: 0 };
-      nodeRows.push(row);
-      if (!usage) continue;
-      if (usage.date) totals.reports++;
-      totals.input += Number(usage.in_tokens) || 0;
-      totals.output += Number(usage.out_tokens) || 0;
-      let callsFromModels = 0;
-      for (const [name, model] of Object.entries(usage.model_stats || usage.models || {})) {
-        const calls = Number(model?.calls ?? model?.requests ?? model) || 0;
-        if (calls <= 0) continue;
-        callsFromModels += calls;
-        const agg = modelUsage.get(name) || { nodes: 0, requests: 0, success: 0, failed: 0, inTok: 0, outTok: 0, exact: false };
-        agg.nodes++;
-        agg.requests += calls;
-        if (model && typeof model === 'object') {
-          agg.success += Number(model.successes ?? model.success) || 0;
-          agg.failed += Number(model.failed) || 0;
-          agg.inTok += Number(model.in_tokens ?? model.input_tokens) || 0;
-          agg.outTok += Number(model.out_tokens ?? model.output_tokens) || 0;
-          agg.exact = true;
-        }
-        modelUsage.set(name, agg);
-        if (calls > row.max) {
-          row.max = calls;
-          row.top = name;
+      for (const [provider, labels] of Object.entries(node.key_failures || {})) {
+        for (const [label, failure] of Object.entries(labels)) {
+          const key = state.config?.providers?.[provider]?.api_keys?.find((k) => k && (k.label || k.id) === label);
+          if (!key || key.enabled === false) continue;
+          out.push({ ...failure, provider, label, node: node.name || node.id,
+            fault: failure.reason === 'auth_invalid' || failure.reason === 'quota_exhausted' });
         }
       }
-      row.calls = Number(usage.date ? usage.requests : usage.requests || callsFromModels) || 0;
-      totals.calls += row.calls;
+    }
+    return out.sort((a, b) => b.fault - a.fault || (b.at || 0) - (a.at || 0));
+  }
+
+  function keyFailureText(failure) {
+    const reason = failure.reason ? reasonLabel(failure.reason) : '请求失败';
+    return failure.status ? `${reason}（${failure.status}）` : reason;
+  }
+
+  function keyFailureTime(failure) {
+    if (!failure.at) return failure.date || '';
+    return new Date(failure.at * 1000).toLocaleString([], {
+      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+    });
+  }
+
+  // 概览里选中的节点；空值时取请求最多的那台。
+  let hubNodeID = '';
+
+  function computeHubStats() {
+    const date = hubReportDay();
+    const totals = { success: 0, failed: 0, requests: 0, input: 0, output: 0, reports: 0 };
+    const nodes = [];
+    for (const node of state.nodes) {
+      if (node.enabled === false) continue;
+      const usage = date && node.usage?.date === date ? node.usage : null;
+      nodes.push({ node, usage });
+      if (!usage) continue;
+      totals.reports++;
+      totals.requests += Number(usage.requests) || 0;
       totals.success += Number(usage.successes) || 0;
       totals.failed += Number(usage.failed) || 0;
+      totals.input += Number(usage.in_tokens) || 0;
+      totals.output += Number(usage.out_tokens) || 0;
     }
-    return {
-      date, totals,
-      models: [...modelUsage.entries()].sort((a, b) => b[1].requests - a[1].requests),
-      nodeRows: nodeRows.sort((a, b) => (b.calls ?? -1) - (a.calls ?? -1)),
-      providers: providers.length,
-      keys: providers.reduce((sum, p) => sum + (p?.api_keys || []).length, 0),
-      configured: Object.keys(cfg.agent_models || {}).length,
-    };
+    nodes.sort((a, b) => Boolean(b.usage) - Boolean(a.usage) ||
+      (Number(b.usage?.requests) || 0) - (Number(a.usage?.requests) || 0));
+    const keys = Object.values(state.config?.providers || {}).filter((provider) => provider && provider.enabled !== false)
+      .reduce((sum, provider) => sum + (provider.api_keys || []).filter((key) => key && key.enabled !== false).length, 0);
+    return { date, totals, nodes, keys, failures: hubKeyFailures() };
+  }
+
+  // 一台节点用过的对外模型，按请求数排名。
+  function rankModels(usage) {
+    return Object.entries(usage?.model_stats || {})
+      .map(([name, stat]) => ({ name, calls: Number(stat?.calls) || 0, success: Number(stat?.successes) || 0,
+        failed: Number(stat?.failed) || 0, tokens: (Number(stat?.in_tokens) || 0) + (Number(stat?.out_tokens) || 0) }))
+      .filter((model) => model.calls > 0)
+      .sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name));
+  }
+
+  // 占比条用 SVG 属性定宽，页面不写内联样式。
+  function shareBar(value, max) {
+    const width = max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
+    return `<svg class="share-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+      <rect class="share-bar-track" width="100" height="6" rx="3"></rect><rect class="share-bar-fill" width="${width}" height="6" rx="3"></rect></svg>`;
+  }
+
+  function successRate(success, total) {
+    return total > 0 ? `${Math.floor((success / total) * 1000) / 10}%` : '—';
+  }
+
+  function nodeCardHtml({ node, usage }, selected, failures) {
+    const bad = failures.filter((failure) => failure.node === (node.name || node.id)).length;
+    const models = rankModels(usage);
+    const max = models[0]?.calls || 0;
+    const body = !usage ? `<span class="node-card-empty">未上报${node.usage?.date ? `，最后一次 ${eh(node.usage.date)}` : ''}</span>`
+      : !models.length ? '<span class="node-card-empty">当天没有请求</span>'
+        : models.slice(0, 3).map((model) => `<span class="node-card-model">${lineText(model.name)}${shareBar(model.calls, max)}<span class="tabular">${model.calls.toLocaleString()}</span></span>`).join('') +
+          (models.length > 3 ? `<span class="node-card-more">另有 ${models.length - 3} 个模型</span>` : '');
+    return `<button class="node-card" type="button" data-node="${eh(node.id)}" aria-pressed="${selected}">
+      <span class="node-card-head"><span class="dot dot--${!usage ? 'warn' : 'ok'}" aria-hidden="true"></span><strong>${lineText(node.name || node.id)}</strong>
+        ${bad ? `<span class="pill pill--red">${bad} 把 Key 异常</span>` : ''}</span>
+      <span class="node-card-total"><span class="tabular">${usage ? (Number(usage.requests) || 0).toLocaleString() : '—'}</span> 次请求</span>
+      <span class="node-card-models">${body}</span>
+    </button>`;
+  }
+
+  function nodeDetailHtml({ node, usage }) {
+    const models = rankModels(usage);
+    const max = models[0]?.calls || 0;
+    const sources = usage?.sources || [];
+    const sourceMax = sources[0]?.calls || 0;
+    const requests = Number(usage?.requests) || 0;
+    const metric = (label, value) => `<div><span class="kpi-label">${label}</span><strong class="kpi-value">${value}</strong></div>`;
+    const info = [
+      ['版本', node.last_binary_version || '—'],
+      ['角色', node.role === 'full' ? 'Full' : 'Lite'],
+      ['日报', usage ? `${usage.date} · ${fmtTime(usage.updated_at)}收到` : '未上报'],
+      ['配置访问', node.last_config_at ? `${fmtTime(node.last_config_at)} · ${Number(node.sync_count) || 0} 次` : '暂无记录'],
+      ['访问地址', node.usage?.access_url || '—'],
+    ];
+    return `<div class="node-detail-head"><h2>${lineText(node.name || node.id)}</h2>
+        <dl class="node-info">${info.map(([label, value]) => `<div><dt>${label}</dt><dd>${lineText(value)}</dd></div>`).join('')}</dl></div>
+      <div class="node-metrics">
+        ${metric('请求', usage ? requests.toLocaleString() : '—')}
+        ${metric('成功率', usage ? successRate(Number(usage.successes) || 0, requests) : '—')}
+        ${metric('输入 Token', usage ? fmtCompactTokens(usage.in_tokens) : '—')}
+        ${metric('输出 Token', usage ? fmtCompactTokens(usage.out_tokens) : '—')}
+      </div>
+      <div class="node-columns">
+        <section><h3>模型排名</h3>${models.length ? `<table class="rank-table"><thead><tr><th>#</th><th>模型</th><th></th><th>请求</th><th>成功率</th><th>Token</th></tr></thead>
+          <tbody>${models.map((model, i) => `<tr><td>${i + 1}</td><td>${lineText(model.name)}</td><td>${shareBar(model.calls, max)}</td>
+            <td>${model.calls.toLocaleString()}</td><td class="${model.failed > model.calls * 0.05 ? 'overview-fail' : ''}">${successRate(model.success, model.calls)}</td><td>${fmtCompactTokens(model.tokens)}</td></tr>`).join('')}</tbody></table>`
+          : '<p class="node-card-empty">没有模型数据</p>'}</section>
+        <section><h3>常用上游（前三）</h3>${sources.length ? sources.map((source) => `<div class="source-row">
+            <span>${lineText(`${providerNameOf(source.provider)} · ${source.model}`)}</span>
+            <span class="tabular">${Number(source.calls).toLocaleString()}${source.failed ? ` <em>失败 ${Number(source.failed)}</em>` : ''}</span>
+            ${shareBar(source.calls, sourceMax)}</div>`).join('') : '<p class="node-card-empty">节点版本较旧或当天没有请求</p>'}</section>
+      </div>`;
   }
 
   function renderStatsView() {
     const kpiGrid = $('statsKpiGrid');
-    const modelBody = $('statsModelUsageBody');
     const nodeBody = $('statsNodeDistBody');
-    if (!kpiGrid || !modelBody || !nodeBody) return;
+    const detail = $('statsNodeDetail');
+    const keyBody = $('statsKeyFailureBody');
+    if (!kpiGrid || !nodeBody || !detail || !keyBody) return;
     const revision = window.HOST.sessionRevision;
     const sources = [['配置', state.hubConfigLoad], ['节点日报', state.hubReportsLoad]];
     const missing = sources.some(([, source]) => source?.revision !== revision || !source?.hasData);
@@ -520,36 +580,45 @@
     $('hubOverviewBox').hidden = missing;
     button.textContent = failed.length ? '重试' : '刷新';
     if (missing) {
-      kpiGrid.textContent = modelBody.textContent = nodeBody.textContent = $('statsTokensTotal').textContent = '';
+      kpiGrid.textContent = nodeBody.textContent = detail.textContent = keyBody.textContent = '';
       setStatus(failed.length ? `${failed.join('、')}加载失败，请重试` : '正在加载概览…');
       return;
     }
-    const agg = computeHubStats();
-    const { totals, date } = agg;
+    const { totals, date, nodes, keys, failures } = computeHubStats();
+    const silent = nodes.filter((row) => !row.usage).map((row) => row.node.name || row.node.id);
     const kpis = [
-      { label: '日报覆盖', value: `${totals.reports} / ${agg.nodeRows.length}`,
-        sub: `${agg.nodeRows.length - totals.reports} 台未报本期` },
-      { label: date ? '日报调用' : '历史调用', value: date || totals.calls ? totals.calls : '—',
-        sub: date ? `成功 ${totals.success} · 失败 ${totals.failed}${totals.calls ? ` · ${fmtPct(totals.success / totals.calls * 100)}` : ''}` : '暂无日报' },
-      { label: '下发规模', value: agg.providers, sub: `${agg.keys} 把 Key · ${agg.configured} 个模型` },
-      { label: '配置访问', value: totals.syncs, sub: `304 命中 ${totals.hits} 次` },
+      { label: '请求', value: date ? totals.requests.toLocaleString() : '—',
+        sub: date ? `成功率 ${successRate(totals.success, totals.requests)} · 失败 ${totals.failed}` : '暂无日报' },
+      { label: 'Token', value: date ? fmtCompactTokens(totals.input + totals.output) : '—',
+        sub: `输入 ${fmtCompactTokens(totals.input)} · 输出 ${fmtCompactTokens(totals.output)}` },
+      { label: '上报节点', value: `${totals.reports} / ${nodes.length}`, sub: silent.length ? `未上报：${silent.join('、')}` : '全部已上报' },
+      { label: '异常 Key', value: failures.length, sub: `下发 ${keys} 把`, bad: failures.length > 0 },
     ];
-    $('statsTokensTotal').textContent = date ? `总 Token（输入 / 输出） ${fmtCompactTokens(totals.input)} / ${fmtCompactTokens(totals.output)}` : '';
-    kpiGrid.innerHTML = kpis.map((k) => `<div class="kpi-card"><span class="kpi-label">${eh(k.label)}</span><span class="kpi-value">${k.value}</span><span class="kpi-sub">${eh(k.sub)}</span></div>`).join('');
+    kpiGrid.innerHTML = kpis.map((k) => `<div class="kpi-card"><span class="kpi-label">${eh(k.label)}</span><span class="kpi-value${k.bad ? ' overview-fail' : ''}">${eh(String(k.value))}</span><span class="kpi-sub" title="${eh(k.sub)}">${lineText(k.sub)}</span></div>`).join('');
 
-    // —— 模型使用分布 ——
-    if (agg.models.length === 0) {
-      modelBody.innerHTML = '<tr><td colspan="6" class="text-muted">本期暂无模型使用数据。</td></tr>';
-    } else {
-      modelBody.innerHTML = agg.models.map(([model, m]) => {
-        const pct = totals.calls > 0 ? (m.requests / totals.calls) * 100 : 0;
-        const rateTxt = m.exact && (m.success + m.failed) > 0 ? fmtPct((m.success / (m.success + m.failed)) * 100) : '—';
-        const tokTxt = m.exact ? `${fmtCompactTokens(m.inTok)} / ${fmtCompactTokens(m.outTok)}` : '—';
-        return `<tr><td>${lineText(model)}</td><td class="tabular r">${m.nodes}</td><td class="tabular r">${m.requests}</td><td class="tabular r">${rateTxt}</td><td class="tabular r">${tokTxt}</td><td>${statsShareBarHtml(pct)}</td></tr>`;
-      }).join('');
-    }
+    const selected = nodes.find((row) => row.node.id === hubNodeID) || nodes[0];
+    nodeBody.innerHTML = nodes.map((row) => nodeCardHtml(row, row === selected, failures)).join('')
+      || '<p class="node-card-empty">暂无启用的节点。</p>';
+    detail.hidden = !selected;
+    detail.innerHTML = selected ? nodeDetailHtml(selected) : '';
+    nodeBody.onclick = (event) => {
+      const card = event.target.closest('button[data-node]');
+      if (!card) return;
+      hubNodeID = card.dataset.node;
+      renderStatsView();
+      nodeBody.querySelector(`button[data-node="${CSS.escape(hubNodeID)}"]`)?.focus();
+    };
 
-    nodeBody.innerHTML = agg.nodeRows.map(({ node, calls, top }) => `<tr><td>${lineText(node.name || node.id)}</td><td>${eh(node.usage?.date || '—')}</td><td class="tabular r">${calls ?? '—'}</td><td>${lineText(top || '—')}</td><td class="tabular r">${eh(fmtTime(node.usage?.date ? node.usage.updated_at : '') || '—')}</td></tr>`).join('')
-      || '<tr><td colspan="5" class="text-muted">暂无启用的节点。</td></tr>';
-    setStatus(failed.length ? `${failed.join('、')}刷新失败，显示上次数据` : loading ? '正在刷新，显示上次数据' : date ? `最新日报 · ${date}` : '暂无日报');
+    keyBody.innerHTML = failures.length ? failures.map((failure) => `<button class="key-fault" type="button" data-provider="${eh(failure.provider)}">
+      <span class="dot dot--${failure.fault ? 'err' : 'warn'}" aria-hidden="true"></span>
+      <span class="key-fault-name">${lineText(`${providerNameOf(failure.provider)} · ${failure.label}`)}</span>
+      <span class="key-fault-reason">${lineText(keyFailureText(failure))}</span>
+      <span class="key-fault-meta">${lineText(`${failure.node} · 失败 ${Number(failure.failed) || 0} 次 · ${keyFailureTime(failure)}`)}</span>
+      <span class="key-fault-go" aria-hidden="true">›</span></button>`).join('')
+      : `<p class="key-fault key-fault--none">下发的 ${keys} 把 Key 没有异常上报。</p>`;
+    keyBody.onclick = (event) => {
+      const row = event.target.closest('button[data-provider]');
+      if (row) openProviderFromStats(row.dataset.provider);
+    };
+    setStatus(failed.length ? `${failed.join('、')}刷新失败，显示上次数据` : loading ? '正在刷新，显示上次数据' : date ? `${date} 的数据 · 节点每天上报前一天` : '暂无日报');
   }

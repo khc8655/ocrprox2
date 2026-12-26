@@ -125,17 +125,21 @@ Hub 与 Full 的静态管理页可通过 HTTP 条件请求重新验证。Full �
 
 ---
 
+### 三.0 Full 用量里的最后调用时间
+
+`GET /api/admin/usage` 的响应带 `last_calls`：账本里每个「供应商 + Key 标签 + 上游模型」最近一次尝试的 `{provider,key_id,model,at,ok}`，不受 `period` 限制。模型编辑框用它在来源状态里显示最后调用时间（当天为时分，跨天为月日）。
+
 ### 三.1 节点日报 `POST /api/node/usage`
 
 Full 与 Lite 使用节点 Bearer Token，在北京时间零点后上报前一个自然日的用量摘要。日报独立于配置租约和转发请求。Full 启动后能从本机保留的用量账本补报前一天。Lite 的计数只保存在内存，进程重启会丢失未上报数据。失败在当天内退避重试。
 
 供应商及模型范围仅用于 Lite 拉配置。Full 凭有效节点 Token 按需拉取 Hub 共享供应商、Key 和路由模板。本地项不进入共享配置，模板候选仍须通过启用状态和 Key 绑定检查。
 
-请求是 JSON，提交 `date`（YYYY-MM-DD）、`version`、总请求 / 成败 / Token 计数、`model_stats`（对外模型名 → 计数）、`providers`（供应商 ID → `{successes,failed,rate_limited}`）和 `keys`（`{provider,label,successes,failed,rate_limited}`）。总量与模型按客户端请求结果计数，供应商与 Key 的失败按可归属的尝试计数，429 是失败的子集。Full 只为 Hub 同步的供应商和 Key 提交归属信息。日报不含 Key 值、请求内容、响应内容、请求头或本地 Key 标签。Hub 按令牌定位节点，并将供应商和 Key 归属限制在Lite 节点授权范围及 Hub 当前配置。
+请求是 JSON，提交 `date`（YYYY-MM-DD）、`version`、总请求 / 成败 / Token 计数、`model_stats`（对外模型名 → 计数）、`providers`（供应商 ID → `{successes,failed,rate_limited}`）、`keys`（`{provider,label,successes,failed,rate_limited,reason,status,failed_at}`）和 `sources`（当天尝试次数最多的三个 `{provider,model,calls,failed}`，`model` 为上游模型 ID）。`reason` 取失败原因枚举，`status` 是上游状态码，`failed_at` 是 Unix 秒；`auth_invalid` 和 `quota_exhausted` 不会被同一天后来的其他失败盖掉。总量与模型按客户端请求结果计数，供应商与 Key 的失败按可归属的尝试计数，429 是失败的子集。Full 只为 Hub 同步的供应商和 Key 提交归属信息。日报不含 Key 值、请求内容、响应内容、请求头或本地 Key 标签。Hub 按令牌定位节点，并将供应商和 Key 归属限制在Lite 节点授权范围及 Hub 当前配置。
 
 Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优先）或 Full 管理控制台认证后访问的地址得出。只接受 HTTP(S) 的站点地址或 `/v1` 基础地址，统一记为 `/v1`，禁止用户信息、查询参数和片段。Hub 在节点详情显示最近上报的地址，旧日报省略该字段可继续使用。
 
-`last_config_at` 记录最近的配置访问，`usage.updated_at` 记录收到日报的时间。`last_seen` 保留为旧节点的联系时间，不能作为实时在线状态。Hub 独立存储各节点最近一天的快照，同一节点同一日期的重试不会累加次数。节点详情和 Hub 概览使用 `usage.date` 标记统计日期。供应商和 Key 的最近成功使用日期分别由 `provider_use` 和 `key_use` 提供。读取节点时带 `?usage=1` 才加载日报记录。响应成功为 204，吊销或无效 Token 返回 401。旧节点的心跳和配置同步附带用量仍可被 Hub 接收。
+`last_config_at` 记录最近的配置访问，`usage.updated_at` 记录收到日报的时间。`last_seen` 保留为旧节点的联系时间，不能作为实时在线状态。Hub 独立存储各节点最近一天的快照，同一节点同一日期的重试不会累加次数。节点详情和 Hub 概览使用 `usage.date` 标记统计日期。Hub 另按节点跨天保存异常 Key：当天有失败且一次都没成功，或原因是 `auth_invalid` / `quota_exhausted`。之后的日报里该 Key 只有成功或可重试的失败时清除，Key 在 Hub 上换了密钥或被删除时不再返回，超过 30 天丢弃。`?usage=1` 在节点上以 `key_failures`（供应商 → 标签 → `{reason,status,failed,at,date}`）返回。供应商和 Key 的最近成功使用日期分别由 `provider_use` 和 `key_use` 提供。读取节点时带 `?usage=1` 才加载日报记录。响应成功为 204，吊销或无效 Token 返回 401。旧节点的心跳和配置同步附带用量仍可被 Hub 接收。
 
 ## 四、 数据面与健康检查契约（Go Lite & Full 节点）
 
@@ -665,7 +669,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 | `affinity` | 可选 `auto`、`off`、`session`、`turn`。会话策略默认开启，高并发默认逐请求调度。按会话哈希的策略对相同会话和来源配置计算稳定的首选来源。其他策略的 `auto` 可复用会话和可缓存前缀。一轮之内按消息历史或 `X-Turn-Id` 识别 |
 | `disable_failover` | 默认开启故障切换。设为 `true` 时只尝试第一个符合冷却、并发和限流条件的上游 |
 | `rate_limit_policy` | `keep` 保持次序，`last` 把返回真实限流的来源向后排。默认保持次序 |
-| `first_byte_timeout_sec` | 推理入口有可用后备来源时的切换等待。流式等首段有效内容，非流式等完整响应。省略使用入口默认值。独立 OCR、向量和重排入口始终使用各通道自己的单次请求时限 |
+| `first_byte_timeout_sec` | 有可用后备来源时的切换等待。推理入口：流式等首段有效内容，非流式等完整响应，省略使用入口默认值。`/v1/embeddings` 和 `/v1/rerank`：单次尝试超过该时间就换到另一家供应商（同一供应商的其余 Key 排到后面），只有别家当前可用时才缩短；没有别家时按 20 秒（设了更大值则按设值）。省略为 20 秒，行为不变。超时的 Key 按网络错误冷却。`disable_failover` 时不生效。独立 OCR 始终使用自己的单次请求时限 |
 | `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考清理调用者的思考参数，包括 `enable_thinking` 与 `chat_template_kwargs.enable_thinking`。适配规则显式写入的 `enable_thinking: false` 优先生效。支持 `none` 的高并发来源也可明确禁用，其它来源取决于厂商默认行为 |
 
 `routing_strategy` 支持 `sticky_failover`（按会话哈希选首个来源）、`ordered`（按显式来源顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。按会话哈希时，运维设置的 `active_key` 优先。无会话标识时按来源顺序或模型的最近成功来源处理。普通用户 ID 只标识用户，会话从显式会话 ID 或初始消息识别。

@@ -3540,6 +3540,31 @@ test('daily usage accepts completed days for both roles, scopes Key metadata, an
       assert.deepEqual(node.usage.keys, [...knownKeys, {provider: 'outside', label: 'zz_named_key', successes: 1, failed: 0, rate_limited: 0}]);
     }
   }
+
+  // Failing Keys stay listed until they work again or their secret is replaced.
+  const full = async () => (await handleNodesRequest(makeAdminReq('GET', '/api/admin/nodes?usage=1'), TEST_ENV, kv)
+    .then(r => r.json())).nodes.find(node => node.role === 'full');
+  const at = 1795000000;
+  const failing = {...data, requests: 5,
+    sources: [{provider: 'known', model: 'zz-upstream', calls: 4, failed: 9}, {provider: 'zz_local', model: 'x', calls: 9}],
+    keys: [{provider: 'known', label: 'zz_named_key', successes: 2, failed: 1, reason: 'rate_limited'},
+      {provider: 'known', label: 'zz_failed_only', successes: 3, failed: 2, reason: 'auth_invalid', status: 401, failed_at: at}]};
+  const flagged = {known: {zz_failed_only: {reason: 'auth_invalid', status: 401, failed: 2, at, date: day}}};
+  assert.equal((await send(issued[1].node_token, failing)).status, 204);
+  assert.deepEqual((await full()).key_failures, flagged, 'a rejected Key is listed, a retried 429 is not');
+  assert.deepEqual((await full()).usage.sources, [{provider: 'known', model: 'zz-upstream', calls: 4, failed: 4}]);
+  await send(issued[1].node_token, {...data, requests: 6, keys: []});
+  assert.deepEqual((await full()).key_failures, flagged, 'an unused Key keeps its record');
+  await send(issued[1].node_token, {...data, requests: 7, keys: [{provider: 'known', label: 'zz_failed_only', successes: 1}]});
+  assert.deepEqual((await full()).key_failures, {});
+  await send(issued[1].node_token, {...failing, requests: 8});
+  const replaced = structuredClone(provider);
+  for (const key of replaced.api_keys) key.key = 'zz-replaced-' + key.label;
+  const current = await handleConfigRequest(makeAdminReq('GET', '/api/config'), TEST_ENV, kv).then(r => r.json());
+  assert.equal((await handleConfigRequest(makeAdminReq('POST', '/api/config', {
+    _version: current._version ?? current.config?._version, providers: { known: replaced, outside: provider },
+  }), TEST_ENV, kv)).status, 200);
+  assert.deepEqual((await full()).key_failures, {}, 'a replaced secret is no longer the one that failed');
 });
 
 test('node telemetry cannot restore rotated credentials or overwrite concurrent issues', async () => {

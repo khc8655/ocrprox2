@@ -1038,6 +1038,65 @@ button.row {
   background-color: var(--hover);
 }
 
+/* Hub 概览：节点卡片、选中节点的统计、异常 Key 清单。 */
+.node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: var(--gap-3); }
+.node-card { display: flex; flex-direction: column; gap: var(--gap-2); min-width: 0; padding: var(--gap-4); text-align: left; font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-box); cursor: pointer; }
+.node-card:hover { border-color: var(--muted); }
+.node-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.node-card-head { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; }
+.node-card-head strong { flex: 1; min-width: 0; font-weight: 600; }
+.node-card-total { color: var(--muted); font-size: var(--fs-note); }
+.node-card-total .tabular { color: var(--fg); font-size: var(--fs-metric); font-weight: 600; margin-inline-end: 2px; }
+.node-card-models { display: flex; flex-direction: column; gap: 6px; min-height: 66px; }
+.node-card-model { display: grid; grid-template-columns: minmax(0, 6rem) minmax(0, 1fr) 3.5rem; align-items: center; gap: var(--gap-2); font-size: var(--fs-note); }
+.node-card-model > .tabular { text-align: right; color: var(--fg-2); }
+.node-card-empty, .node-card-more { margin: 0; color: var(--muted); font-size: var(--fs-note); }
+
+.share-bar { display: block; width: 100%; height: 6px; }
+.share-bar-track { fill: var(--line); }
+.share-bar-fill { fill: var(--accent); }
+
+.node-detail { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-box); overflow: hidden; }
+.node-detail-head { padding: var(--gap-4) var(--gap-5); border-bottom: 1px solid var(--line); }
+.node-detail-head h2 { margin: 0 0 var(--gap-2); font-size: var(--fs-metric); font-weight: 600; }
+.node-info { display: flex; flex-wrap: wrap; gap: var(--gap-2) var(--gap-5); margin: 0; font-size: var(--fs-note); }
+.node-info > div { display: flex; gap: 6px; min-width: 0; }
+.node-info dt { color: var(--muted); }
+.node-info dd { margin: 0; min-width: 0; color: var(--fg); }
+.node-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.node-metrics > div { display: flex; flex-direction: column; gap: 4px; padding: var(--gap-3) var(--gap-5); }
+.node-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.node-columns > section { min-width: 0; padding: var(--gap-4) var(--gap-5); overflow-x: auto; }
+.node-columns > section + section { border-inline-start: 1px solid var(--line); }
+.node-columns h3 { margin: 0 0 var(--gap-3); font-size: var(--fs-body); font-weight: 500; color: var(--fg-2); }
+.rank-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.rank-table th { font-size: var(--fs-note); font-weight: 400; color: var(--muted); text-align: right; padding: 0 0 6px var(--gap-3); white-space: nowrap; }
+.rank-table td { padding: 7px 0 7px var(--gap-3); border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.rank-table th:first-child, .rank-table td:first-child { width: 1.5rem; padding-left: 0; text-align: left; color: var(--muted); }
+.rank-table th:nth-child(2), .rank-table td:nth-child(2) { text-align: left; max-width: 10rem; overflow: hidden; }
+.rank-table td:nth-child(3) { width: 40%; min-width: 4rem; }
+.source-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 6px var(--gap-3); padding: 7px 0; border-top: 1px solid var(--line); }
+.source-row:first-of-type { border-top: 0; padding-top: 0; }
+.source-row .share-bar { grid-column: 1 / -1; }
+.source-row em { font-style: normal; color: var(--err); margin-inline-start: 4px; }
+
+.key-fault { display: grid; grid-template-columns: max-content minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) max-content; align-items: center; gap: var(--gap-3); width: 100%; margin: 0; padding: var(--gap-3) var(--gap-4); text-align: left; font: inherit; color: var(--fg); background: none; border: 0; border-top: 1px solid var(--line); cursor: pointer; }
+.key-fault:first-child { border-top: 0; }
+.key-fault:hover { background: var(--accent-soft); }
+.key-fault-name { font-weight: 500; min-width: 0; }
+.key-fault-reason { color: var(--err); min-width: 0; }
+.key-fault-meta { color: var(--muted); font-size: var(--fs-note); text-align: right; min-width: 0; }
+.key-fault-go { color: var(--muted); }
+.key-fault--none { display: block; color: var(--muted); cursor: default; }
+.key-fault--none:hover { background: none; }
+
+@media (max-width: 768px) {
+  .node-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .node-columns { grid-template-columns: minmax(0, 1fr); }
+  .node-columns > section + section { border-inline-start: 0; border-top: 1px solid var(--line); }
+  .key-fault { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+  .key-fault-reason, .key-fault-meta { grid-column: 2; text-align: left; }
+}
 .data-table--compact { min-width: var(--overview-log-min); table-layout: fixed; }
 .data-table--compact th:not(.cell-flex) { width: var(--table-metric-w); }
 .data-table--compact th.cell-action { width: var(--table-action-w); }
@@ -3161,6 +3220,9 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
 .krow-info .key-cell .btn { flex-shrink: 0; }
 .krow-st { font-size: var(--fs-note); gap: var(--gap-1); }
 .krow-st > :is(.dot, button) { flex-shrink: 0; }
+
+/* 节点上报的异常说明另起一行，不挤占 Key 名称。 */
+.krow-fault { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: var(--gap-2); font-size: var(--fs-note); }
 
 .krow-a {
   display: flex;
