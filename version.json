@@ -1,11 +1,11 @@
 {
-  "version": "v20261226-06",
-  "semver": "3.6.35",
-  "release_date": "2026-12-26",
+  "version": "v20261228-01",
+  "semver": "3.6.36",
+  "release_date": "2026-12-28",
   "commit": "release",
-  "title": "LLMProxy2 3.6.35 — 修复网页升级超时",
+  "title": "LLMProxy2 3.6.36 — 高并发分配顺序",
   "changelog": [
-    "网页在线升级下载二进制不再受 15 秒总时长限制。",
-    "GitHub 加速默认源改为 hk.gh-proxy.org，备用 gh-proxy.com。"
+    "高并发的路由和多 Key 模型可以选分配顺序：轮流（默认）或顺序。",
+    "并发设置只表示每个来源的上限。之前靠并发让来源先打满的路由，需要把分配顺序选为「顺序」。"
   ]
 }
