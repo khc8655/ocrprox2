@@ -435,7 +435,11 @@ func (s *Scheduler) orderRouteCandidates(candidates []*CandidateKey, route *type
 
 	switch strategy {
 	case "batch", "round_robin":
-		candidates = s.fillThenRotate(candidates, model)
+		if strategy == "batch" && route.Options().Distribution == "ordered" {
+			candidates = s.partitionFreeCandidates(candidates) // route order, full ones last
+		} else {
+			candidates = s.rotateSources(candidates, model)
+		}
 	case "least_busy":
 		candidates = s.orderLeastBusy(candidates, model)
 	case "weighted":
@@ -448,24 +452,6 @@ func (s *Scheduler) orderRouteCandidates(candidates []*CandidateKey, route *type
 		candidates = reordered
 	}
 	return s.applyRateLimitOrder(candidates, route, model)
-}
-
-// fillThenRotate keeps the sources that have a model concurrency in route order
-// at the front, so each fills up before the next, and rotates the rest behind
-// them. Full ones move to the back.
-func (s *Scheduler) fillThenRotate(candidates []*CandidateKey, model string) []*CandidateKey {
-	var fill, rest []*CandidateKey
-	for _, candidate := range candidates {
-		if candidate.fill {
-			fill = append(fill, candidate)
-		} else {
-			rest = append(rest, candidate)
-		}
-	}
-	if len(fill) == 0 {
-		return s.rotateSources(candidates, model)
-	}
-	return s.partitionFreeCandidates(append(fill, s.rotateSources(rest, model)...))
 }
 
 func (s *Scheduler) rotateSources(candidates []*CandidateKey, model string) []*CandidateKey {

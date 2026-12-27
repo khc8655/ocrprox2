@@ -54,8 +54,8 @@ type ProviderConfig struct {
 	ModelAliases     map[string]string `json:"model_aliases,omitempty"`
 	AdapterRules     *AdapterRules     `json:"adapter_rules,omitempty"`
 
-	// ModelConcurrency 按上游模型设置单把 Key 的并发。高并发路由先按列表顺序打满
-	// 设了值的来源，再分给其他来源。节点本地设置，从中枢重新拉取时保留。
+	// ModelConcurrency 按上游模型设置单把 Key 的并发上限，高并发路由使用：满了的来源
+	// 排到后面。节点本地设置，从中枢重新拉取时保留。
 	ModelConcurrency map[string]int `json:"model_concurrency,omitempty"`
 }
 
@@ -119,6 +119,8 @@ type RouteOptions struct {
 	RateLimitPolicy     string `json:"rate_limit_policy,omitempty"`
 	FirstByteTimeoutSec int    `json:"first_byte_timeout_sec,omitempty"`
 	MinimumVisionEffort bool   `json:"minimum_vision_effort,omitempty"`
+	// Distribution 高并发路由的分配顺序：空为轮流，"ordered" 按列表顺序。
+	Distribution string `json:"distribution,omitempty"`
 }
 
 func (r *AgentModelRoute) Options() RouteOptions {

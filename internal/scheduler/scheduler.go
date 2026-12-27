@@ -213,7 +213,6 @@ type CandidateKey struct {
 	KeyTag      string // e.g. "minimax:hk-01"
 	Weight      int    // routing weight (default 1)
 	MaxConc     int    // soft concurrency cap per candidate (0 = unlimited)
-	fill        bool   // takes requests up to MaxConc before the rotating sources
 	// ReasoningEffort is the operator's per-candidate thinking level ("" = follow
 	// the client). applyCandidateReasoning turns it into the dialect's wire knob.
 	ReasoningEffort string
@@ -386,7 +385,7 @@ func (s *Scheduler) orderCandidates(
 		for _, candidate := range candidates {
 			candidate.lane = candidate.KeyTag + "|model:" + candidate.TargetModel
 			if n := candidate.Provider.ModelConcurrency[candidate.TargetModel]; n > 0 {
-				candidate.MaxConc, candidate.fill = n, true
+				candidate.MaxConc = n
 			}
 		}
 	}

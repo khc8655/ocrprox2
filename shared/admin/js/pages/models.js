@@ -112,7 +112,7 @@
 
   const MODEL_ROUTE_PURPOSES = [
     { value: 'ordered', label: '会话', detail: '按顺序、轮流或速度使用多个来源' },
-    { value: 'batch', label: '高并发', detail: '不同上游模型轮流接单，适合 OCR 等批量请求' },
+    { value: 'batch', label: '高并发', detail: '多个来源分担请求，适合 OCR 等批量请求' },
   ];
 
   function routePurpose(strategy) {
@@ -1232,6 +1232,7 @@
       copy.routing_options.disable_failover = Boolean(copy.routing_options.disable_failover);
       copy.routing_options.minimum_vision_effort = Boolean(copy.routing_options.minimum_vision_effort);
       copy.routing_options.rate_limit_policy ||= '';
+      copy.routing_options.distribution ||= '';
       copy.routing_options.first_byte_timeout_sec ||= 0;
     }
     return JSON.stringify({ name: name.trim(), draft: copy }, (_, value) => {
@@ -1332,9 +1333,11 @@
     }
     const ocrLimit = !isHubMode() && $('ed_m_name')?.value.trim() === 'ocr'
       ? ` · OCR 接口并发 ${state.config?.settings?.ocr_max_inflight || DEFAULT_OCR_INFLIGHT}` : '';
-    const fill = !isHubMode() && enabled.some((candidate) => modelConcurrency(candidate))
-      ? '设了并发的来源按顺序先打满。' : '';
-    note.textContent = `${fill}按供应商总 RPM 与 Key 限额调度${ocrLimit}`;
+    const capped = !isHubMode() && enabled.some((candidate) => modelConcurrency(candidate));
+    const order = draft.routing_options?.distribution === 'ordered'
+      ? (capped ? '按列表顺序分配，达到并发的来源跳到下一个。' : '按列表顺序分配，前面的失败才用后面的。')
+      : (capped ? '各来源轮流，达到并发的来源跳过。' : '各来源轮流。');
+    note.textContent = `${order}按供应商总 RPM 与 Key 限额调度${ocrLimit}`;
   }
 
   function renderEditRouteStrategy() {
@@ -1401,7 +1404,7 @@
       if (!edDlg.startedWithOptions && !Object.keys(next).length) delete draft.routing_options;
     };
     box.innerHTML = `<div class="form-2col route-options">
-      ${purpose === 'ordered' ? '<label>分配顺序</label><div id="ed_route_distribution"></div>' : ''}
+      <label>分配顺序</label><div id="ed_route_distribution"></div>
       <label>智能粘性</label>
       <div class="fields"><input type="hidden" id="ed_route_sticky"><div id="ed_route_affinity"></div></div>
       <div class="dlg-secline">失败时</div>
@@ -1422,6 +1425,17 @@
         ],
         value: strategy, custom: false,
         onChange: (value, changed) => { if (changed) setEditRouteStrategy(value); },
+      }).el);
+    } else {
+      $('ed_route_distribution').appendChild(makeSegPicker({
+        presets: [{ value: 'rotate', label: '轮流' }, { value: 'ordered', label: '顺序' }],
+        value: options.distribution === 'ordered' ? 'ordered' : 'rotate', custom: false,
+        onChange: (value, changed) => {
+          if (!changed) return;
+          setOption('distribution', value === 'ordered' ? 'ordered' : undefined);
+          syncRouteConcurrency();
+          drawEdCands();
+        },
       }).el);
     }
     const affinity = $('ed_route_affinity');
@@ -1761,7 +1775,7 @@
       <label id="ed_m_nonstream_label">强制非流式${fieldHint('以非流式模式请求上游', '强制非流式')}</label>
       <div class="fields" id="ed_m_nonstream_slot"><input type="hidden" id="ed_m_nonstream"></div>
       <div class="dlg-secline" id="ed_group_limit" hidden>并发上限</div>
-      <label for="ed_m_conc" id="ed_m_conc_label" hidden>单 Key 并发${fieldHint('高并发调度时先打满这么多请求，再分给其他来源。所有用到这个供应商和上游模型的高并发路由共用；留空不限', '单 Key 并发')}</label>
+      <label for="ed_m_conc" id="ed_m_conc_label" hidden>单 Key 并发${fieldHint('高并发调度时单把 Key 同时最多处理这么多请求，满了分给其他来源。所有用到这个供应商和上游模型的高并发路由共用；留空不限', '单 Key 并发')}</label>
       <div id="ed_m_conc_slot" hidden><input class="input input--short" id="ed_m_conc" type="number" min="1" max="1000" step="1" placeholder="不限"></div>
     `;
     $('ed_route_strategies').querySelectorAll('button[data-strategy]').forEach((button) => {
@@ -2135,7 +2149,7 @@
     toggle(box, true);
     box.innerHTML = '<div class="gcard gcard--padded"><div class="clip-text" id="me_conc_title"></div>'
       + '<div class="fields mt-2"><input class="input input--short" id="me_conc_value" type="number" min="1" max="1000" step="1" placeholder="不限" aria-label="单 Key 并发">'
-      + '<span class="text-xs text-muted">单 Key 同时请求数。用到这个模型的高并发路由都会先打满它。</span></div>'
+      + '<span class="text-xs text-muted">单 Key 同时请求数上限。用到这个模型的高并发路由共用。</span></div>'
       + '<div class="fields mt-3"><button class="btn btn--ghost" type="button" id="me_conc_cancel">取消</button>'
       + '<button class="btn btn--primary" type="button" id="me_conc_ok">确定</button></div></div>';
     const title = $('me_conc_title');
