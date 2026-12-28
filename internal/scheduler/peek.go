@@ -80,6 +80,7 @@ type streamPeekOptions struct {
 	releaseAt         time.Time
 	releaseLifecycle  func([]byte) error
 	thoughtMarker     string
+	liveThinking      bool // see streamOpening
 }
 
 func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions) (*PeekResult, error) {
@@ -155,7 +156,7 @@ func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions)
 
 	var currentLine bytes.Buffer
 	var event string
-	opening := streamOpening{thoughtMarker: options.thoughtMarker}
+	opening := streamOpening{thoughtMarker: options.thoughtMarker, liveThinking: options.liveThinking}
 	var sawLifecycle, released bool
 	publish := func() error {
 		err := options.releaseLifecycle(buffered.Bytes())
@@ -167,7 +168,8 @@ func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions)
 	atEOF := func() (*PeekResult, error) {
 		allBytes := buffered.Bytes()
 		if !released && looksLikeBareJSON(allBytes) {
-			frame := inspectStreamEvent("", allBytes, &opening)
+			// A whole JSON reply was never shown live, so thinking alone is still no answer.
+			frame := inspectStreamEvent("", allBytes, &streamOpening{thoughtMarker: options.thoughtMarker})
 			if frame.failure != nil {
 				return &PeekResult{IsError: true, ErrorSnippet: frame.failure.message}, frame.failure
 			}

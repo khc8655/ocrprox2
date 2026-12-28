@@ -1252,7 +1252,7 @@ func (s *Scheduler) Dispatch(
 			wantsHour := collectHour && order.Home != routeCandidateID(cand)
 			// Case A: Streaming request (either client requested stream, or provider is StreamOnly)
 			if clientStream || upstreamStream {
-				var peekOptions streamPeekOptions
+				peekOptions := streamPeekOptions{liveThinking: clientStream}
 				rules := adapters.ResolveAdapterRules(cand.Provider)
 				if rules != nil {
 					peekOptions.thoughtMarker = rules.ThoughtTagMarker
@@ -1559,7 +1559,8 @@ func (s *Scheduler) Dispatch(
 				}
 
 				downBytes := releasedBytes
-				completion := streamCompletion{usage: usageTracker}
+				completion := streamCompletion{usage: usageTracker,
+					answer: &streamOpening{thoughtMarker: peekOptions.thoughtMarker}}
 				var hour *StreamUsageTracker
 				if wantsHour {
 					hour = usageTracker
@@ -1626,6 +1627,12 @@ func (s *Scheduler) Dispatch(
 							stream.fail(endpoint, lastStatus, "upstream_error", obs.ScrubStringWithSecrets(lastErrSnippet, usedSecrets...))
 						}
 					}
+				case completion.unanswered():
+					// The client has the whole reply already, so there is nothing to
+					// switch or append; the source still takes the failure.
+					streamErr = errNoAnswer
+					recordStreamFailure(streamErr, streamErr.Error(), FailureKindBadResponse, false)
+					s.forgetStreamAffinity(reqModel, ident, route, strategy, cand, reqStart)
 				default:
 					lastStatus = http.StatusOK
 					s.latency.Record(routeCandidateID(cand), time.Since(sendStart).Milliseconds())

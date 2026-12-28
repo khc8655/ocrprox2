@@ -12,6 +12,7 @@ import (
 )
 
 var errTruncatedStream = errors.New("upstream stream ended before its completion event")
+var errNoAnswer = errors.New("upstream stream ended with reasoning but no answer or tool call")
 
 type streamFailure struct {
 	status  int
@@ -100,12 +101,15 @@ func inspectStreamEvent(event string, payload []byte, opening *streamOpening) st
 			result.content = result.content || responseHasStreamOutput(frame.Response)
 		}
 	case "content_block_start", "content_block_delta":
-		result.content = opening != nil && (hasStreamContent(frame.ContentBlock) || hasStreamContent(frame.Delta))
+		result.content = opening != nil && (hasStreamContent(frame.ContentBlock) || hasStreamContent(frame.Delta) ||
+			opening.liveThinking && (hasThinking(frame.ContentBlock) || hasThinking(frame.Delta)))
 	case "response.output_item.added", "response.output_item.done":
 		result.content = opening != nil && hasStreamContent(frame.Item)
 	case "response.output_text.delta", "response.refusal.delta", "response.function_call_arguments.delta",
 		"response.custom_tool_call_input.delta", "response.output_audio.delta", "response.audio.delta":
 		result.content = opening != nil && strings.TrimSpace(jsonString(frame.Delta)) != ""
+	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
+		result.content = opening != nil && opening.liveThinking && strings.TrimSpace(jsonString(frame.Delta)) != ""
 	}
 	return result
 }
@@ -190,11 +194,36 @@ func hasStreamContent(raw json.RawMessage) bool {
 		hasStreamOutputParts(output.Content))
 }
 
+// hasThinking reports reasoning text a client can be shown. Signatures, empty
+// thinking blocks and redacted blocks carry nothing to read.
+func hasThinking(raw json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	for _, key := range []string{"reasoning_content", "reasoning", "reasoning_details", "thinking"} {
+		value := bytes.TrimSpace(fields[key])
+		if len(value) != 0 && value[0] == '"' {
+			if strings.TrimSpace(jsonString(value)) != "" {
+				return true
+			}
+		} else if hasChatValue(value) {
+			return true
+		}
+	}
+	_, thought := chatContent(fields["content"])
+	return thought
+}
+
 // Track adapted thought tags across frames without transforming the buffered
 // upstream bytes. The selected attempt still uses the normal output filter.
 type streamOpening struct {
 	thoughtMarker string
-	splitters     map[int]*adapters.ThoughtStreamSplitter
+	// liveThinking releases the stream on the first reasoning text, for a client
+	// that is reading it as it comes. Every other caller waits for an answer, so
+	// a reply that only thought can still move to another source.
+	liveThinking bool
+	splitters    map[int]*adapters.ThoughtStreamSplitter
 }
 
 func (s *streamOpening) chatOutput(raw json.RawMessage, index int, finished bool) bool {
@@ -222,12 +251,18 @@ func (s *streamOpening) chatOutput(raw json.RawMessage, index int, finished bool
 		splitter = adapters.NewThoughtStreamSplitter(s.thoughtMarker)
 		s.splitters[index] = splitter
 	}
+	var thought string
 	if splitter != nil {
-		_, text = splitter.Feed(text)
+		thought, text = splitter.Feed(text)
 		if finished {
-			_, tail := splitter.Flush()
+			held, tail := splitter.Flush()
+			thought += held
 			text += tail
 		}
+	}
+	if s.liveThinking && (hasThinking(raw) || strings.TrimSpace(thought) != "" ||
+		output.ExtraContent.Google.Thought && strings.TrimSpace(text) != "") {
+		return true
 	}
 	return output.hasOutputPart() || (!output.ExtraContent.Google.Thought &&
 		(strings.TrimSpace(text) != "" || hasStreamOutputParts(output.Content)))
@@ -259,7 +294,14 @@ type streamCompletion struct {
 	pendingStop bool
 	terminal    bool
 	failure     *streamFailure
+	// answer is set for a stream released on its thinking: it keeps looking for
+	// the answer, so that one which never came still counts against the source.
+	answer   *streamOpening
+	answered bool
+	name     string // any event name, for frames that carry their type only there
 }
+
+func (s *streamCompletion) unanswered() bool { return s.answer != nil && !s.answered }
 
 func (s *streamCompletion) Write(p []byte) (int, error) {
 	const maxInspectLine = MaxPeekBufferBytes
@@ -303,10 +345,13 @@ func (s *streamCompletion) inspectLine(line []byte) {
 	line = bytes.TrimSpace(line)
 	switch {
 	case len(line) == 0:
-		s.event = ""
+		s.event, s.name = "", ""
 		s.terminal = s.terminal || s.pendingStop
 	case bytes.HasPrefix(line, []byte("event:")):
 		event := bytes.TrimSpace(line[len("event:"):])
+		if s.unanswered() {
+			s.name = string(event)
+		}
 		switch string(event) {
 		case "error", "response.failed", "message_stop", "response.completed", "response.incomplete":
 			s.event = string(event)
@@ -321,7 +366,16 @@ func (s *streamCompletion) inspectLine(line []byte) {
 		if s.hourUsage != nil {
 			s.hourUsage.parseHourUsage(payload)
 		}
-		frame := inspectStreamEvent(s.event, payload, nil)
+		event := s.event
+		var opening *streamOpening
+		if s.unanswered() {
+			opening = s.answer
+			if event == "" {
+				event = s.name
+			}
+		}
+		frame := inspectStreamEvent(event, payload, opening)
+		s.answered = s.answered || frame.content
 		s.ended = s.ended || frame.end
 		s.pendingStop = s.pendingStop || frame.terminal
 		s.failure = frame.failure

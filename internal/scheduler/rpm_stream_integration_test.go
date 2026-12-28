@@ -179,21 +179,22 @@ func TestStreamFailuresAndDailyReports(t *testing.T) {
 		upStatus    int
 		wantSwitch  bool
 		cutSocket   bool
+		thoughtOnly bool // forwarded as it came, so there is no switching
 	}{
-		{"empty", lead + done, http.StatusBadGateway, true, false},
-		{"empty EOF", lead, http.StatusBadGateway, true, false},
-		{"thinking only", hidden + done, http.StatusBadGateway, true, false},
-		{"tagged thinking only", tagged + done, http.StatusBadGateway, true, false},
-		{"thinking with blank text", hidden + "data: {\"choices\":[{\"delta\":{\"content\":\" \\n\"}}]}\n\n" + done, http.StatusBadGateway, true, false},
-		{"empty tool placeholder", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\"}}]}}]}\n\n" + done, http.StatusBadGateway, true, false},
-		{"symbolic limit before content", lead + "data: " + `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}` + "\n\n", 429, true, false},
-		{"symbolic limit after content", partial + "data: " + `{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded"}}}` + "\n\n", 429, false, false},
-		{"429 before content", lead + limit, http.StatusTooManyRequests, true, false},
-		{"upstream HTTP 429", "", http.StatusTooManyRequests, true, false},
-		{"error finish reason", lead + "data: {\"choices\":[{\"finish_reason\":\"error\"}]}\n\n", http.StatusBadGateway, true, false},
-		{"missing completion after content", partial, http.StatusBadGateway, false, false},
-		{"connection cut after content", partial, http.StatusBadGateway, false, true},
-		{"429 after content", partial + limit, http.StatusTooManyRequests, false, false},
+		{"empty", lead + done, http.StatusBadGateway, true, false, false},
+		{"empty EOF", lead, http.StatusBadGateway, true, false, false},
+		{"thinking only", hidden + done, http.StatusBadGateway, false, false, true},
+		{"tagged thinking only", tagged + done, http.StatusBadGateway, false, false, true},
+		{"thinking with blank text", hidden + "data: {\"choices\":[{\"delta\":{\"content\":\" \\n\"}}]}\n\n" + done, http.StatusBadGateway, false, false, true},
+		{"empty tool placeholder", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\"}}]}}]}\n\n" + done, http.StatusBadGateway, true, false, false},
+		{"symbolic limit before content", lead + "data: " + `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}` + "\n\n", 429, true, false, false},
+		{"symbolic limit after content", partial + "data: " + `{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded"}}}` + "\n\n", 429, false, false, false},
+		{"429 before content", lead + limit, http.StatusTooManyRequests, true, false, false},
+		{"upstream HTTP 429", "", http.StatusTooManyRequests, true, false, false},
+		{"error finish reason", lead + "data: {\"choices\":[{\"finish_reason\":\"error\"}]}\n\n", http.StatusBadGateway, true, false, false},
+		{"missing completion after content", partial, http.StatusBadGateway, false, false, false},
+		{"connection cut after content", partial, http.StatusBadGateway, false, true, false},
+		{"429 after content", partial + limit, http.StatusTooManyRequests, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var primaryHits, backupHits atomic.Int32
@@ -245,7 +246,14 @@ func TestStreamFailuresAndDailyReports(t *testing.T) {
 				}
 			} else {
 				failures = 1
-				if err == nil || backupHits.Load() != 0 || !strings.Contains(rec.Body.String(), "partial answer") {
+				forwarded := "partial answer"
+				if tc.thoughtOnly {
+					forwarded = "hidden fixture"
+					if strings.Contains(rec.Body.String(), "upstream_error") {
+						t.Fatalf("a finished reply got an error appended: %s", rec.Body.String())
+					}
+				}
+				if err == nil || backupHits.Load() != 0 || !strings.Contains(rec.Body.String(), forwarded) {
 					t.Fatalf("late failure: fallback = %d, body %s, error %v", backupHits.Load(), rec.Body.String(), err)
 				}
 				if tag, _ := sched.sessionSticky.Get(binding, session, ""); tag != "" {

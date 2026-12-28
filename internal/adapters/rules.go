@@ -1145,6 +1145,7 @@ func SynthesizeSSEFromJSON(body []byte) []byte {
 	var content string
 	finishReason := "stop"
 	var toolCalls any
+	var reasoning string
 	if choices, ok := payload["choices"].([]any); ok && len(choices) > 0 {
 		if choice, ok := choices[0].(map[string]any); ok {
 			if msg, ok := choice["message"].(map[string]any); ok {
@@ -1153,6 +1154,9 @@ func SynthesizeSSEFromJSON(body []byte) []byte {
 				}
 				if tc, ok := msg["tool_calls"]; ok {
 					toolCalls = tc
+				}
+				if reasoning, _ = msg["reasoning_content"].(string); reasoning == "" {
+					reasoning, _ = msg["reasoning"].(string)
 				}
 			}
 			if fr, ok := choice["finish_reason"].(string); ok && fr != "" {
@@ -1173,6 +1177,14 @@ func SynthesizeSSEFromJSON(body []byte) []byte {
 	}
 
 	delta := map[string]any{"role": "assistant"}
+	if reasoning != "" {
+		// Thinking goes in its own frame ahead of the answer, as a stream sends it.
+		emit(map[string]any{
+			"id": id, "object": "chat.completion.chunk", "created": created, "model": model,
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "reasoning_content": reasoning}, "finish_reason": nil}},
+		})
+		delta = map[string]any{}
+	}
 	if content != "" {
 		delta["content"] = content
 	}
