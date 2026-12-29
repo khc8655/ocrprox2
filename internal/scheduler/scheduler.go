@@ -973,6 +973,7 @@ func (s *Scheduler) Dispatch(
 			// Admission already accounted for queue time. Preparing the request is not a second wait.
 
 			tryStart := time.Now()
+			priorTries := len(tries)
 
 			refresher := s.getOAuthRefresher()
 			// Dynamic OAuth token refresh if needed
@@ -1150,6 +1151,7 @@ func (s *Scheduler) Dispatch(
 
 			if resp.StatusCode != http.StatusOK {
 				errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit(cand, 1024)))
+				upstreamMillis := time.Since(sendStart).Milliseconds()
 				resp.Body.Close()
 				lastErrSnippet = string(errBytes[:min(len(errBytes), 1024)])
 
@@ -1213,10 +1215,7 @@ func (s *Scheduler) Dispatch(
 					}
 
 					totalMillis := time.Since(reqStart).Milliseconds()
-					ownMillis := totalMillis - (sentMillis + tryElapsed)
-					if ownMillis < 0 {
-						ownMillis = 0
-					}
+					ownMillis := gatewayMillis(totalMillis, queuedMillis, upstreamMillis, tries[:priorTries])
 					s.recordFinalTrace(types.RequestTrace{
 						ID:             traceID,
 						Timestamp:      time.Now().Unix(),
@@ -1365,6 +1364,7 @@ func (s *Scheduler) Dispatch(
 						aggBytes, aggErr = adapters.AggregateStreamToJSON(io.TeeReader(peekRes.CombinedBody, &completion))
 						aggErr = completion.result(aggErr)
 					}
+					upstreamMillis := time.Since(sendStart).Milliseconds()
 					stopFirstWait()
 					if cause := context.Cause(attemptCtx); cause != nil {
 						aggErr = cause
@@ -1401,10 +1401,7 @@ func (s *Scheduler) Dispatch(
 					}
 					s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
 					if usageTracker != nil {
-						ownMillis := totalMillis - (sentMillis + tryElapsed)
-						if ownMillis < 0 {
-							ownMillis = 0
-						}
+						ownMillis := gatewayMillis(totalMillis, queuedMillis, upstreamMillis, tries[:priorTries])
 						tries = append(tries, types.Try{
 							Attempt:     attemptNumber,
 							Provider:    cand.Provider.ID,
@@ -1607,6 +1604,7 @@ func (s *Scheduler) Dispatch(
 				if cause := context.Cause(attemptCtx); cause != nil {
 					streamReadErr = cause
 				}
+				upstreamMillis := time.Since(sendStart).Milliseconds()
 				streamErr := completion.result(streamReadErr)
 				if usageTracker != nil {
 					usageTracker.Finish()
@@ -1649,10 +1647,7 @@ func (s *Scheduler) Dispatch(
 				if usageTracker != nil {
 					flowMillis := usageTracker.FlowMillis
 					totalMillis := time.Since(reqStart).Milliseconds()
-					ownMillis := totalMillis - (sentMillis + flowMillis)
-					if ownMillis < 0 {
-						ownMillis = 0
-					}
+					ownMillis := gatewayMillis(totalMillis, queuedMillis, upstreamMillis, tries[:priorTries])
 					s.recordFinalTrace(types.RequestTrace{
 						ID:                 traceID,
 						Timestamp:          time.Now().Unix(),
@@ -1692,6 +1687,7 @@ func (s *Scheduler) Dispatch(
 
 			// Case B: Non-streaming request (capped at 20 MiB to guard memory)
 			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+			upstreamMillis := time.Since(sendStart).Milliseconds()
 			stopFirstWait()
 			if cause := context.Cause(attemptCtx); cause != nil {
 				readErr = cause
@@ -1782,10 +1778,7 @@ func (s *Scheduler) Dispatch(
 					_, _ = w.Write(scrubbedErr)
 
 					totalMillis := time.Since(reqStart).Milliseconds()
-					ownMillis := totalMillis - (sentMillis + tryElapsed)
-					if ownMillis < 0 {
-						ownMillis = 0
-					}
+					ownMillis := gatewayMillis(totalMillis, queuedMillis, upstreamMillis, tries[:priorTries])
 					s.recordFinalTrace(types.RequestTrace{
 						ID:             traceID,
 						Timestamp:      time.Now().Unix(),
@@ -1859,10 +1852,7 @@ func (s *Scheduler) Dispatch(
 			s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
 			if usageTracker != nil {
 				totalMillis := time.Since(reqStart).Milliseconds()
-				ownMillis := totalMillis - (sentMillis + tryElapsed)
-				if ownMillis < 0 {
-					ownMillis = 0
-				}
+				ownMillis := gatewayMillis(totalMillis, queuedMillis, upstreamMillis, tries[:priorTries])
 				tries = append(tries, types.Try{
 					Attempt:     attemptNumber,
 					Provider:    cand.Provider.ID,

@@ -636,7 +636,7 @@ func (p *Pipeline) HandleOCR(w http.ResponseWriter, r *http.Request) {
 					if json.Unmarshal(routeBody, &parsedBody) == nil {
 						parsedBody["model"] = cand.TargetModel
 						if mutated, mErr := json.Marshal(parsedBody); mErr == nil {
-							reqPayloadBytes = mutated
+							reqPayloadBytes = adapters.KeepOriginal(routeBody, mutated)
 						}
 					}
 				}
@@ -809,7 +809,7 @@ func (p *Pipeline) dispatchKBRequest(category, endpoint string, w http.ResponseW
 				}
 				if mutatedFlag {
 					if mBytes, err := json.Marshal(parsed); err == nil {
-						reqBytes = mBytes
+						reqBytes = adapters.KeepOriginal(routeBody, mBytes)
 					}
 				}
 			}

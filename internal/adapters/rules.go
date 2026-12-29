@@ -150,8 +150,12 @@ func (e *DefaultEngine) PrepareRequest(
 	extraHeaders := make(map[string]string)
 	rules := ResolveAdapterRules(provider)
 
-	// Fast-Path for large payloads (> 512KB) to eliminate AST heap expansion (OOM defense in 64MB containers)
-	if len(reqBody) > 512*1024 {
+	// Splice path: only the model name is replaced and every other byte goes out
+	// as sent. A provider with no rules takes it at any size; with rules, only a
+	// large body does, which also avoids AST heap expansion in 64MB containers.
+	// A second "model" member would survive the splice, so that body is parsed.
+	large := len(reqBody) > 512*1024
+	if large || rules == nil && bytes.Count(reqBody, []byte(`"model"`)) == 1 && json.Valid(reqBody) {
 		needsComplex := false
 		if rules != nil {
 			if rules.GeminiCompat || rules.StripReasoningEnabled || len(rules.StripParams) > 0 || len(rules.RenameParams) > 0 || len(rules.OverrideParams) > 0 ||
@@ -165,6 +169,12 @@ func (e *DefaultEngine) PrepareRequest(
 		}
 		if !needsComplex {
 			currentModel, vStart, vEnd, found := findTopLevelString(reqBody, "model")
+			if found {
+				var decoded string
+				if json.Unmarshal(reqBody[vStart-1:vEnd+1], &decoded) == nil {
+					currentModel = decoded
+				}
+			}
 			if found && strings.Contains(strings.ToLower(currentModel), "gemini") {
 				needsComplex = true
 			}
@@ -172,7 +182,7 @@ func (e *DefaultEngine) PrepareRequest(
 				needsComplex = true
 			}
 
-			if !needsComplex {
+			if !needsComplex && (large || found) {
 				// Fast path: zero JSON AST expansion
 				if rules != nil && rules.ExtraHeaders != nil {
 					for k, v := range rules.ExtraHeaders {
@@ -192,10 +202,12 @@ func (e *DefaultEngine) PrepareRequest(
 				mutated := reqBody
 				if effectiveModel != "" && effectiveModel != currentModel {
 					if found {
+						var name bytes.Buffer
+						writeValue(&name, effectiveModel)
 						var buf bytes.Buffer
-						buf.Grow(len(reqBody) - (vEnd - vStart) + len(effectiveModel))
+						buf.Grow(len(reqBody) - (vEnd - vStart) + name.Len())
 						buf.Write(reqBody[:vStart])
-						buf.WriteString(effectiveModel)
+						buf.Write(name.Bytes()[1 : name.Len()-1])
 						buf.Write(reqBody[vEnd:])
 						mutated = buf.Bytes()
 					} else if idx := bytes.IndexByte(mutated, '{'); idx >= 0 {
@@ -356,7 +368,7 @@ func (e *DefaultEngine) PrepareRequest(
 		return nil, nil, false, fmt.Errorf("adapters: json marshal request: %w", err)
 	}
 
-	return mutated, extraHeaders, upstreamStream, nil
+	return KeepOriginal(reqBody, mutated), extraHeaders, upstreamStream, nil
 }
 
 // TransformNonStreamResponse transforms upstream non-streaming response body.
@@ -418,7 +430,11 @@ func (e *DefaultEngine) TransformNonStreamResponse(
 		encodeNonStreamToolSignatures(data)
 	}
 
-	return json.Marshal(data)
+	out, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	return KeepOriginal(respBody, out), nil
 }
 
 func normalizeReasoningFields(data map[string]any, fields []string) {

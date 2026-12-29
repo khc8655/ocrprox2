@@ -159,6 +159,18 @@ Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优�
 >
 > 注：KB 入口依赖已配置路由。可通过请求中的 `model` 选择路由，或使用按入口命名的默认路由及旧 `kb_models`。缺少可匹配的配置时返回 404。
 
+### 4.1 中转时改什么
+
+网关只改确实要改的部分，其余照原样传递。
+
+- **请求体**：总会把对外模型名换成上游模型名。另有厂商适配规则、路由的剥离思考、强制非流式、固定向量维度、思考档位时改对应字段。没改到的字段保持客户端的顺序、写法和数字精度。OCR 走视觉模型时请求体由网关生成。
+- **回复体**：流式和无需适配的非流式回复逐字节返回；厂商规则改了字段时，其余部分保持上游原样。
+- **网址参数**：带给上游。`key`、`token`、`password`、`api_key`、`apikey`、`api-key`、`access_token` 不带；供应商接口地址里已有的同名参数优先。
+- **请求头**：带 `OpenAI-Beta`、`X-Request-Id`、`X-Client-Request-Id`、`X-App`、`X-Stainless-*`、`anthropic-version`、`anthropic-beta`。开了「隐藏客户端名称」时不带 `X-App` 和 `X-Stainless-*`。认证、Cookie、`OpenAI-Organization`、`OpenAI-Project`、来源 IP 头不带。
+- **回复头**：不转发上游的回复头，`pass_errors` 的错误回复除外。
+
+请求记录里的 `own_ms` 是总耗时减去排队和等待上游（含失败的尝试）的时间。
+
 ---
 
 ## 五、 Full 节点统计账本与请求轨迹回放契约（借鉴 Magpie `usageapi` + `trace`）

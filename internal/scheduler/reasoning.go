@@ -87,7 +87,7 @@ func applyCandidateReasoning(body []byte, cand *CandidateKey, provider *types.Pr
 		if err != nil {
 			return body
 		}
-		return out
+		return adapters.KeepOriginal(body, out)
 	}
 
 	level := want
@@ -101,7 +101,7 @@ func applyCandidateReasoning(body []byte, cand *CandidateKey, provider *types.Pr
 	if err != nil {
 		return body
 	}
-	return out
+	return adapters.KeepOriginal(body, out)
 }
 
 func applyVertexReasoning(body []byte, candidate *CandidateKey, route *types.AgentModelRoute) []byte {
@@ -115,7 +115,7 @@ func applyVertexReasoning(body []byte, candidate *CandidateKey, route *types.Age
 	payload["reasoning_effort"] = "none"
 	adapters.ApplyGeminiThinking(payload, candidate.TargetModel)
 	if encoded, err := json.Marshal(payload); err == nil {
-		return encoded
+		return adapters.KeepOriginal(body, encoded)
 	}
 	return body
 }
@@ -189,7 +189,7 @@ func applyBatchThinking(body []byte, candidate *CandidateKey, endpoint string, r
 		}
 	}
 	if encoded, err := json.Marshal(payload); err == nil {
-		return encoded
+		return adapters.KeepOriginal(body, encoded)
 	}
 	return body
 }

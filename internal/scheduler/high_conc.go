@@ -281,7 +281,7 @@ func withDimensions(body []byte, dimensions int) []byte {
 	if err != nil {
 		return body
 	}
-	return out
+	return adapters.KeepOriginal(body, out)
 }
 
 // ResolveRoute resolves an AgentModelRoute from unified AgentModels first, falling back
@@ -384,7 +384,7 @@ func applyRouteNormalization(body []byte, noReasoning, forceNonStream, keepDisab
 	if err != nil {
 		return body, false
 	}
-	return out, true
+	return adapters.KeepOriginal(body, out), true
 }
 
 // EndpointRequestSpec configures unified scheduling for specialized non-streaming
@@ -736,6 +736,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				}
 			}()
 			tryStart := time.Now()
+			priorTries := len(tries)
 
 			refresher := s.getOAuthRefresher()
 			if cand.KeyEntry.AuthType == "oauth_device" && refresher != nil {
@@ -916,6 +917,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			}
 
 			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+			upstreamMillis := time.Since(sendStart).Milliseconds()
 			_ = resp.Body.Close()
 			if readErr != nil {
 				lastStatus = http.StatusBadGateway
@@ -1038,10 +1040,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				usageTracker.Finish()
 
 				totalMillis := time.Since(reqStart).Milliseconds()
-				ownMillis := totalMillis - (sentMillis + tryElapsed)
-				if ownMillis < 0 {
-					ownMillis = 0
-				}
+				ownMillis := gatewayMillis(totalMillis, queuedMillis, upstreamMillis, tries[:priorTries])
 
 				tries = append(tries, types.Try{
 					Attempt:     len(tries) + 1,
@@ -1260,6 +1259,7 @@ func applyUpstreamHeaders(upReq *http.Request, inboundReq *http.Request, endpoin
 		upReq.Header.Set("anthropic-version", anthVer)
 	}
 
+	forwardClientRequest(upReq, inboundReq, prov)
 	upReq.Header.Set("Content-Type", "application/json")
 	upReq.Header.Set("User-Agent", resolveUpstreamUserAgent(inboundReq, prov))
 	for hk, hv := range extraHeaders {
