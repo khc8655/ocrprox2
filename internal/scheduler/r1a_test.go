@@ -193,7 +193,7 @@ func TestPersistentKeyBans_LifecycleAndRestarts(t *testing.T) {
 	// Short ban: 60s (< 300s) -> should NOT be persisted to disk
 	cm1.ApplyCooldown("prov-1", "m1", "k-short", 429, 60*time.Second, 30*time.Second, 15*time.Second, 86400*time.Second)
 
-	// Long ban: 86400s (>= 300s) -> MUST be persisted to disk
+	// Auth rest: saved to disk even while it is still shorter than 300s
 	cm1.ApplyCooldown("prov-1", "m1", "k-long", 401, 60*time.Second, 30*time.Second, 15*time.Second, 86400*time.Second)
 
 	// Permanent ban: 410 Gone -> MUST be persisted to disk
@@ -230,7 +230,7 @@ func TestPersistentKeyBans_LifecycleAndRestarts(t *testing.T) {
 	if cm2.IsCooledDown("prov-1", "m1", "k-short") {
 		t.Errorf("k-short (<300s) should not persist across restart")
 	}
-	// k-long (86400s >= 300s) -> MUST be cooled down
+	// k-long (auth) -> MUST be cooled down
 	if !cm2.IsCooledDown("prov-1", "m1", "k-long") {
 		t.Errorf("k-long (>=300s) must persist across restart")
 	}

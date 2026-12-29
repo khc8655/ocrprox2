@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,8 +20,7 @@ import (
 )
 
 const (
-	maxAggregateScannerToken = 4 << 20  // 4 MiB max single SSE line
-	maxAggregateTotalBytes   = 16 << 20 // 16 MiB max aggregated response content
+	maxAggregateScannerToken = 4 << 20 // 4 MiB max single SSE line
 )
 
 var jsonBlockRegex = regexp.MustCompile("(?s)```(?:json)?\\s*([\\{\\[].*?[\\]\\}])\\s*```")
@@ -386,6 +386,11 @@ func (e *DefaultEngine) TransformNonStreamResponse(
 	reqIsGemini := strings.Contains(strings.ToLower(reqModel), "gemini")
 	hasSigInBody := bytes.Contains(respBody, []byte("thought_signature"))
 	if rules == nil && !reqIsGemini && !hasSigInBody {
+		return respBody, nil
+	}
+	// Every other rule rewrites chat choices. Vectors and scores have none, and
+	// decoding them into maps costs many times their size.
+	if (strings.HasSuffix(endpoint, "/embeddings") || strings.HasSuffix(endpoint, "/rerank")) && (rules == nil || rules.UnwrapRoot == "") {
 		return respBody, nil
 	}
 
@@ -852,6 +857,13 @@ func (e *DefaultEngine) WrapStreamTransformer(
 	// Handled at scheduler / peek level
 }
 
+// MaxAggregateBytes bounds the text and tool arguments gathered from a stream.
+// A variable so that tests can lower it.
+var MaxAggregateBytes = 64 << 20
+
+// ErrReplyTooLarge is a reply longer than the gateway holds whole.
+var ErrReplyTooLarge = errors.New("upstream reply is longer than the gateway holds")
+
 // AggregateStreamToJSON converts an upstream SSE event stream into a complete non-streaming chat.completion JSON response.
 func AggregateStreamToJSON(r io.Reader) ([]byte, error) {
 	sc := bufio.NewScanner(r)
@@ -862,22 +874,18 @@ func AggregateStreamToJSON(r io.Reader) ([]byte, error) {
 	var reasoningBuilder strings.Builder
 	var role string
 	var finishReason string
+	var usage any
+	var calls []*streamedCall
+	callAt := map[int]*streamedCall{}
+	used := 0
 
+	// appendCapped adds to one gathered string and reports a reply over the limit.
 	appendCapped := func(dst *strings.Builder, s string) bool {
-		if s == "" {
-			return false
-		}
-		used := contentBuilder.Len() + reasoningBuilder.Len()
-		if used >= maxAggregateTotalBytes {
-			return true
-		}
-		rem := maxAggregateTotalBytes - used
-		if len(s) > rem {
-			dst.WriteString(s[:rem])
+		if used += len(s); used > MaxAggregateBytes {
 			return true
 		}
 		dst.WriteString(s)
-		return contentBuilder.Len()+reasoningBuilder.Len() >= maxAggregateTotalBytes
+		return false
 	}
 
 	capped := false
@@ -903,6 +911,9 @@ func AggregateStreamToJSON(r io.Reader) ([]byte, error) {
 			finalModel = model
 		}
 
+		if u, ok := chunk["usage"].(map[string]any); ok {
+			usage = u
+		}
 		choices, ok := chunk["choices"].([]any)
 		if !ok || len(choices) == 0 {
 			continue
@@ -931,17 +942,58 @@ func AggregateStreamToJSON(r io.Reader) ([]byte, error) {
 				break
 			}
 		}
-		if rc, ok := delta["reasoning_content"].(string); ok {
-			if appendCapped(&reasoningBuilder, rc) {
+		rc, _ := delta["reasoning_content"].(string)
+		if rc == "" {
+			rc, _ = delta["reasoning"].(string)
+		}
+		if appendCapped(&reasoningBuilder, rc) {
+			capped = true
+			break
+		}
+		fragments, _ := delta["tool_calls"].([]any)
+		for _, entry := range fragments {
+			fragment, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			// Fragments of one call share its index; a call with none is whole.
+			index, indexed := fragment["index"].(float64)
+			call := callAt[int(index)]
+			id, _ := fragment["id"].(string)
+			if call == nil || !indexed && id != "" {
+				call = &streamedCall{kind: "function"}
+				calls = append(calls, call)
+				callAt[int(index)] = call
+			}
+			if id != "" {
+				call.id = id
+			}
+			if kind, _ := fragment["type"].(string); kind != "" {
+				call.kind = kind
+			}
+			if extra, ok := fragment["extra_content"]; ok {
+				call.extra = extra
+			}
+			function, _ := fragment["function"].(map[string]any)
+			if name, _ := function["name"].(string); name != "" {
+				call.name = name
+			}
+			arguments, _ := function["arguments"].(string)
+			if appendCapped(&call.arguments, arguments) {
 				capped = true
 				break
 			}
 		}
-	}
-	if !capped {
-		if err := sc.Err(); err != nil {
-			return nil, err
+		if capped {
+			break
 		}
+	}
+	// A reply cut at the limit is not an answer.
+	if capped {
+		return nil, ErrReplyTooLarge
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
 	}
 
 	if role == "" {
@@ -958,6 +1010,21 @@ func AggregateStreamToJSON(r io.Reader) ([]byte, error) {
 	if reasoningBuilder.Len() > 0 {
 		msg["reasoning_content"] = reasoningBuilder.String()
 	}
+	if len(calls) > 0 {
+		gathered := make([]any, 0, len(calls))
+		for _, call := range calls {
+			entry := map[string]any{"id": call.id, "type": call.kind,
+				"function": map[string]any{"name": call.name, "arguments": call.arguments.String()}}
+			if call.extra != nil {
+				entry["extra_content"] = call.extra
+			}
+			gathered = append(gathered, entry)
+		}
+		msg["tool_calls"] = gathered
+		if contentBuilder.Len() == 0 {
+			msg["content"] = nil
+		}
+	}
 
 	result := map[string]any{
 		"id":     finalID,
@@ -972,7 +1039,17 @@ func AggregateStreamToJSON(r io.Reader) ([]byte, error) {
 		},
 	}
 
+	if usage != nil {
+		result["usage"] = usage
+	}
 	return json.Marshal(result)
+}
+
+// streamedCall is a tool call being gathered from its stream fragments.
+type streamedCall struct {
+	id, kind, name string
+	arguments      strings.Builder
+	extra          any
 }
 
 // findTopLevelString scans a JSON object for a top-level string field like "model": "gpt-4o".

@@ -86,7 +86,7 @@ func TestGatewayErrorPolicy(t *testing.T) {
 		status int
 		msg    string
 		want   int
-	}{{403, "content safety", 0}, {403, "high demand", 30}, {529, "busy", 30}, {429, "retry after", 600}, {401, "invalid key", 86400}} {
+	}{{403, "content safety", 0}, {403, "high demand", 30}, {529, "busy", 30}, {429, "retry after", 600}, {401, "invalid key", 60}} {
 		reason, _ := ClassifyFailure(tc.status, []byte(tc.msg), FailureKindHTTP)
 		hint := ""
 		if tc.status == 429 {

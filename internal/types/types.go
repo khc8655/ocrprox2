@@ -165,7 +165,7 @@ type RuntimeSettings struct {
 	CooldownRateLimitSec     int    `json:"cooldown_rate_limit_sec"`      // 429 模型级冷却秒数，默认 15
 	CooldownServerErrorSec   int    `json:"cooldown_server_error_sec"`    // 5xx 模型级冷却秒数，默认 30
 	CooldownNetworkErrorSec  int    `json:"cooldown_network_error_sec"`   // 网络超时冷却秒数，默认 15
-	CooldownAuthErrorSec     int    `json:"cooldown_auth_error_sec"`      // 401/402/403 Key 级冷却秒数，默认 86400 (24h)
+	CooldownAuthErrorSec     int    `json:"cooldown_auth_error_sec"`      // 401/403 Key 级冷却上限（从 60 秒起翻倍），402 直接用满；默认 86400，0 为不冷却
 	OCRMaxInflight           int    `json:"ocr_max_inflight"`             // OCR 预读信号量上限
 	KBGlobalMaxConcurrency   int    `json:"kb_global_max_concurrency"`    // 固定通道全局并发上限，默认 16
 }

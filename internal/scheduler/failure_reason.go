@@ -90,6 +90,10 @@ func classifyHTTPStatus(status int, errBody []byte) string {
 	switch {
 	case status == 529 || ((status == 403 || status == 429 || status >= 500) && containsAny(body, "high demand", "at capacity", "server_is_overloaded", "overloaded_error", "服务器繁忙", "负载过高")):
 		return ReasonRateLimited
+	case (status == 403 || status == 429) && concurrentLimit(body):
+		return ReasonRateLimited
+	case (status == http.StatusUnauthorized || status == http.StatusForbidden) && scopeWords.MatchString(body):
+		return ReasonUnknown
 	case status == 403 && containsAny(body, "content safety", "content_filter", "content-filter", "content_policy_violation", "内容安全"):
 		return ReasonUnknown
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:

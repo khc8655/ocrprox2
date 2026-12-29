@@ -30,7 +30,8 @@ type CooldownManager struct {
 	mu        sync.RWMutex
 	cooldowns map[string]time.Time // key: "p:{provider}:k:{keyID}" or "p:{provider}:m:{model}" -> expiresAt
 	permanent map[string]bool      // for 410 Gone
-	banFile   string               // path to key_bans.json (empty for RoleLite, non-empty for RoleFull)
+	auth      map[string]authStrikes
+	banFile   string // path to key_bans.json (empty for RoleLite, non-empty for RoleFull)
 }
 
 // PersistedBan represents a single persistent ban entry written to key_bans.json.
@@ -61,6 +62,7 @@ func NewCooldownManager(banFile ...string) *CooldownManager {
 	cm := &CooldownManager{
 		cooldowns: make(map[string]time.Time),
 		permanent: make(map[string]bool),
+		auth:      make(map[string]authStrikes),
 		banFile:   filePath,
 	}
 	if filePath != "" {
@@ -131,6 +133,9 @@ func (m *CooldownManager) loadBansLocked() error {
 			exp, err := time.Parse(time.RFC3339, ban.ExpiresAt)
 			if err == nil && now.Before(exp) {
 				m.cooldowns[target] = exp
+				if ban.Reason == authBanReason {
+					m.auth[target] = authStrikes{count: 1, until: exp}
+				}
 			}
 		}
 	}
@@ -151,11 +156,12 @@ func (m *CooldownManager) SaveBans() error {
 	now := time.Now()
 	bans := make(map[string]PersistedBan)
 
-	// Persist active cooldowns >= 300s
+	// Persist active cooldowns >= 300s, and auth rests of any length
 	for target, exp := range m.cooldowns {
 		if now.Before(exp) {
 			dur := exp.Sub(now)
-			if dur >= 300*time.Second {
+			auth := now.Before(m.auth[target].until)
+			if dur >= 300*time.Second || auth {
 				entry := parseCooldownTarget(target)
 				bans[target] = PersistedBan{
 					Target:    target,
@@ -164,6 +170,11 @@ func (m *CooldownManager) SaveBans() error {
 					Provider:  entry.Provider,
 					KeyID:     entry.KeyID,
 					Model:     entry.Model,
+				}
+				if auth {
+					ban := bans[target]
+					ban.Reason = authBanReason
+					bans[target] = ban
 				}
 			}
 		}
@@ -383,7 +394,9 @@ func (m *CooldownManager) ApplyCooldown(
 	durRateLimit, durServerError, durNetwork, durAuth time.Duration,
 ) (appliedSec int, target string) {
 	m.mu.Lock()
-	defer func() { m.unlockAndSave(appliedSec >= 300) }()
+	// An auth rest is saved however short: a restart must not bring a refused key back early.
+	struck := false
+	defer func() { m.unlockAndSave(struck || appliedSec >= 300) }()
 
 	now := time.Now()
 
@@ -393,7 +406,16 @@ func (m *CooldownManager) ApplyCooldown(
 		m.permanent[target] = true
 		return 86400 * 365, target
 
-	case status == 401 || status == 402 || status == 403: // Key-level auth/billing
+	case status == 401 || status == 403: // Key-level auth, resting longer each time
+		target = KeyTarget(provider, keyID)
+		if durAuth <= 0 {
+			// Explicitly disabled (cooldown_auth_error_sec = 0): no ban, no entry.
+			return 0, target
+		}
+		struck = true
+		return int(m.strikeLocked(target, durAuth, now).Seconds()), target
+
+	case status == 402: // Key-level billing
 		target = KeyTarget(provider, keyID)
 		if durAuth <= 0 {
 			// Explicitly disabled (cooldown_auth_error_sec = 0): no ban, no entry.
@@ -438,6 +460,7 @@ func (m *CooldownManager) Clear(target string) {
 	_, hadExp := m.cooldowns[target]
 	delete(m.cooldowns, target)
 	delete(m.permanent, target)
+	delete(m.auth, target)
 
 	m.unlockAndSave(hadPerm || hadExp)
 }
@@ -447,7 +470,8 @@ func (m *CooldownManager) ClearKey(provider, keyID string) {
 	m.mu.Lock()
 
 	kt := KeyTarget(provider, keyID)
-	hadChanges := false
+	_, hadChanges := m.auth[kt]
+	delete(m.auth, kt)
 	if m.permanent[kt] {
 		delete(m.permanent, kt)
 		hadChanges = true

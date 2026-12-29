@@ -6,10 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strings"
 )
 
@@ -392,6 +395,13 @@ func vertexChatResponse(resp *http.Response, model string, stream bool, expected
 	}
 	go func() {
 		defer native.Close()
+		// A panic here would end the process; the reader is told instead.
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("upstream: converting a Vertex reply broke: %v\n%s", p, debug.Stack())
+				_ = writer.CloseWithError(errors.New("Vertex AI 响应转换失败"))
+			}
+		}()
 		if stream {
 			_ = writer.CloseWithError(encoder.convertStream(native, writer))
 			return

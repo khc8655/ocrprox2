@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -104,6 +106,17 @@ func peekFirstChunk(ctx context.Context, r io.Reader, options streamPeekOptions)
 	// Spawn asynchronous reader goroutine
 	go func() {
 		defer close(lineCh)
+		// net/http recovers the handler's panics, not this goroutine's: one here
+		// would end the process and every other request with it.
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("scheduler: reading the upstream stream broke: %v\n%s", p, debug.Stack())
+				select {
+				case lineCh <- readMsg{err: errors.New("scheduler: reading the upstream stream broke")}:
+				case <-stopCh:
+				}
+			}
+		}()
 		for {
 			select {
 			case <-nextCh:

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/khc8655/llmproxy2/internal/types"
 )
@@ -48,9 +49,21 @@ type ScrubWriter struct {
 }
 
 func (s ScrubWriter) Write(p []byte) (int, error) {
-	scrubbed := Scrub(p)
+	scrubbed := printable(Scrub(p))
 	_, err := s.Writer.Write(scrubbed)
 	return len(p), err
+}
+
+// printable drops control characters but newline and tab. An upstream's error
+// text is quoted in the log, and must not drive the terminal it is read in
+// (magpie internal/applog, commit fc461f708).
+func printable(p []byte) []byte {
+	return bytes.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, p)
 }
 
 var secrets = []struct {
@@ -162,7 +175,7 @@ func (w *logFile) reopen(truncate bool) error {
 
 func (w *logFile) Write(p []byte) (int, error) {
 	n := len(p)
-	p = Scrub(p)
+	p = printable(Scrub(p))
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.f == nil {

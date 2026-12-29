@@ -1245,6 +1245,30 @@ func (s *Scheduler) Dispatch(
 				return
 			}
 
+			// refuseOversize answers for a reply longer than the gateway holds.
+			refuseOversize := func() {
+				lastStatus = http.StatusBadGateway
+				lastErrSnippet = adapters.ErrReplyTooLarge.Error()
+				tries = append(tries, types.Try{
+					Attempt: attemptNumber, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
+					Model: cand.TargetModel, Status: lastStatus, Reason: ReasonBadResponse,
+					Millis: time.Since(tryStart).Milliseconds(), RequestID: ExtractRequestID(resp.Header),
+					Error: lastErrSnippet, RespHeaders: tryRespHeaders,
+				})
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(lastStatus)
+				_, _ = w.Write(oversizeReply())
+				s.recordFinalTrace(types.RequestTrace{
+					ID: traceID, Timestamp: time.Now().Unix(), Mode: "agent", Endpoint: endpoint,
+					ReqModel: reqModel, ServedModel: cand.TargetModel, WinnerProvider: cand.Provider.ID,
+					WinnerKey: cand.KeyEntry.Label, Status: lastStatus, Stream: clientStream,
+					TotalMillis: time.Since(reqStart).Milliseconds(), UpBytes: len(mutatedBody),
+					ReqHeaders: reqHeaders, Tries: tries,
+				})
+				done = true
+				retErr = adapters.ErrReplyTooLarge
+			}
+
 			// Upstream returned 200 OK!
 			// The common path (home, other policy/protocol, or no explicit
 			// conversation) adds no body inspection.
@@ -1362,6 +1386,13 @@ func (s *Scheduler) Dispatch(
 						}
 						completion.usage = usageTracker
 						aggBytes, aggErr = adapters.AggregateStreamToJSON(io.TeeReader(peekRes.CombinedBody, &completion))
+						if isOversize(aggErr) {
+							stopFirstWait()
+							resp.Body.Close()
+							rel()
+							refuseOversize()
+							return
+						}
 						aggErr = completion.result(aggErr)
 					}
 					upstreamMillis := time.Since(sendStart).Milliseconds()
@@ -1382,6 +1413,7 @@ func (s *Scheduler) Dispatch(
 					w.WriteHeader(http.StatusOK)
 					_, writeErr := w.Write(aggBytes)
 					s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
+					s.cooldowns.keyAnswered(cand.Provider.ID, keyID)
 					if peekRes.BareJSONPayload && hour != nil && !hasObs {
 						hour.parseHourUsage(aggBytes)
 					}
@@ -1389,8 +1421,7 @@ func (s *Scheduler) Dispatch(
 					totalMillis := time.Since(reqStart).Milliseconds()
 					if usageTracker != nil {
 						if peekRes.BareJSONPayload {
-							var aggMap map[string]any
-							if json.Unmarshal(aggBytes, &aggMap) == nil {
+							if aggMap, ok := usageFields(aggBytes); ok {
 								usageTracker.ParseJSON(aggMap)
 							}
 						}
@@ -1469,8 +1500,7 @@ func (s *Scheduler) Dispatch(
 					var usageTracker *StreamUsageTracker
 					if hasObs {
 						usageTracker = NewStreamUsageTracker(reqStart, ttftMillis)
-						var upstream map[string]any
-						if json.Unmarshal(peekRes.FirstChunk, &upstream) == nil {
+						if upstream, ok := usageFields(peekRes.FirstChunk); ok {
 							usageTracker.ParseJSON(upstream)
 						}
 						usageTracker.Finish()
@@ -1484,6 +1514,7 @@ func (s *Scheduler) Dispatch(
 							})
 						}
 						s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
+						s.cooldowns.keyAnswered(cand.Provider.ID, keyID)
 						hour := usageTracker
 						if wantsHour && hour == nil {
 							hour = &StreamUsageTracker{}
@@ -1634,6 +1665,7 @@ func (s *Scheduler) Dispatch(
 				default:
 					lastStatus = http.StatusOK
 					s.latency.Record(routeCandidateID(cand), time.Since(sendStart).Milliseconds())
+					s.cooldowns.keyAnswered(cand.Provider.ID, keyID)
 					s.updateStickyWithUsage(reqModel, ident, route, globalStrategy, cand, order.Home, hour)
 					if hasObs {
 						tries = append(tries, types.Try{
@@ -1685,14 +1717,18 @@ func (s *Scheduler) Dispatch(
 				return
 			}
 
-			// Case B: Non-streaming request (capped at 20 MiB to guard memory)
-			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+			// Case B: Non-streaming request
+			respBody, readErr := readReply(resp.Body)
 			upstreamMillis := time.Since(sendStart).Milliseconds()
 			stopFirstWait()
 			if cause := context.Cause(attemptCtx); cause != nil {
 				readErr = cause
 			}
 			resp.Body.Close()
+			if isOversize(readErr) {
+				refuseOversize()
+				return
+			}
 			if readErr != nil {
 				// Truncated body (connection reset mid-body, malformed JSON): the
 				// 200 header alone is not a usable answer. Record it and fail over.
@@ -1825,6 +1861,7 @@ func (s *Scheduler) Dispatch(
 			_, writeErr := w.Write(respBody)
 
 			s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
+			s.cooldowns.keyAnswered(cand.Provider.ID, keyID)
 			var hour *StreamUsageTracker
 			if wantsHour && !hasObs {
 				hour = &StreamUsageTracker{}
@@ -1833,8 +1870,7 @@ func (s *Scheduler) Dispatch(
 			var usageTracker *StreamUsageTracker
 			if hasObs {
 				usageTracker = NewStreamUsageTracker(reqStart, tryElapsed)
-				var respMap map[string]any
-				if json.Unmarshal(respBody, &respMap) == nil {
+				if respMap, ok := usageFields(respBody); ok {
 					usageTracker.ParseJSON(respMap)
 				}
 				if wantsHour {

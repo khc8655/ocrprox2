@@ -168,6 +168,7 @@ Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优�
 - **网址参数**：带给上游。`key`、`token`、`password`、`api_key`、`apikey`、`api-key`、`access_token` 不带；供应商接口地址里已有的同名参数优先。
 - **请求头**：带 `OpenAI-Beta`、`X-Request-Id`、`X-Client-Request-Id`、`X-App`、`X-Stainless-*`、`anthropic-version`、`anthropic-beta`。开了「隐藏客户端名称」时不带 `X-App` 和 `X-Stainless-*`。认证、Cookie、`OpenAI-Organization`、`OpenAI-Project`、来源 IP 头不带。
 - **回复头**：不转发上游的回复头，`pass_errors` 的错误回复除外。
+- **整段回复上限**：非流式回复最多 64 MiB，只支持流式的供应商拼出的正文、思考和工具参数同样以 64 MiB 为限。超过时返回 `502 upstream_error`，不换来源重试，Key 不冷却。流式回复边收边发，不设总量上限。
 
 请求记录里的 `own_ms` 是总耗时减去排队和等待上游（含失败的尝试）的时间。
 
@@ -295,7 +296,7 @@ Full 日报可带 `access_url`，由 `LLMPROXY_ACCESS_URL`（部署配置，优�
 
 | reason | 触发条件 | 运营含义 |
 |---|---|---|
-| `auth_invalid` | 401 / 403（排除明确过载与内容安全拒绝）；OAuth 刷新失败 | Key 失效或无权调用该模型，换 Key / 修权限 |
+| `auth_invalid` | 401 / 403（排除明确过载、并发超限、缺少权限范围与内容安全拒绝）；OAuth 刷新失败 | Key 失效或无权调用该模型，换 Key / 修权限 |
 | `quota_exhausted` | 402；或 429 且 body 命中 `insufficient_quota` / `quota` / `balance` / `credit` / `billing` / `余额` / `欠费`（大小写不敏感） | 额度用尽，充值或换账户 |
 | `rate_limited` | 429 且非额度类、529 或明确过载 | 触发 RPM/突发限流，调低并发或提额 |
 | `model_not_found` | 404 且 body 含 `model` | 上游不存在该模型名，改 `target_model` / 别名 |
@@ -693,7 +694,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 
 供应商并发位的等待队列在单个 Full 或 Lite 节点内共享。每条首选车道可排队 32 个请求，节点合计最多 256 个。空位直接分配给能使用它的最早到达的请求，排队中的请求也可以使用空闲的其他来源。`batch` 和旧 `least_busy` 配置都遵守来源并发上限。允许故障切换时，收到上游 `429` 且未尝试的备用来源暂时满载，可用该入口剩余的排队时间等待空位。队列已满或到达排队时限时，返回 `429` 和 `Retry-After`。只有已经发出的上游尝试才计入供应商和 Key 的失败。等待中的请求可使用冷却或 RPM 窗口结束后恢复的来源。
 
-上游 `400` 和 `422` 记为该请求的失败，后续请求仍可使用同一 Key。鉴权失败、上游限流和服务故障沿用各自的冷却设置。
+上游 `400` 和 `422` 记为该请求的失败，后续请求仍可使用同一 Key。鉴权失败、上游限流和服务故障沿用各自的冷却设置。401 / 403 按次数加长：Key 第一次暂停 1 分钟，之后每次翻倍，上限为 `cooldown_auth_error_sec`（默认 86400，填 0 不暂停）；同一次暂停期间的多个失败只算一次，Key 成功一次或被手动解除后从头计。正文是并发超限（且没有额度或长周期字样）的 403 / 429 按限流处理。正文写明 `Missing scopes:` 的 401 / 403 只让当前请求换来源，不暂停 Key。
 
 非流式 Chat Completions 收到 HTTP 200，但所有候选答案都只有思考且无正文或工具调用时，该次尝试记为 `502 bad_response`，按路由的故障切换设置处理。有效的工具调用、拒答和音频响应均可独立构成答案。仅有此类空答且用尽配置的后备来源时返回 502。
 

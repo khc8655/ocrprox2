@@ -154,7 +154,7 @@
         settingRow('429 限流', 'Key 被上游限流（HTTP 429）后暂停调度的时长。', `<div id="cfgCooldown429Slot"></div>`),
         settingRow('5xx 错误', '上游返回 5xx 服务端异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldown5xxSlot"></div>`),
         settingRow('网络超时', '网络异常后，该 Key 暂停调度的时长。', `<div id="cfgCooldownNetSlot"></div>`),
-        settingRow('401 / 403', '鉴权失败时封禁该 Key 的时长。', `<div id="cfgCooldownAuthSlot"></div>`),
+        settingRow('401 / 403', '鉴权失败后暂停该 Key，从 1 分钟起逐次翻倍，这里是上限。填 0 不暂停。', `<div id="cfgCooldownAuthSlot"></div>`),
       ].join(''));
       if (!hub) {
         cooldownRows.insertAdjacentHTML('afterbegin', settingRow('正在冷却', '',

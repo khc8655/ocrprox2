@@ -916,9 +916,27 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 				return
 			}
 
-			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+			respBody, readErr := readReply(resp.Body)
 			upstreamMillis := time.Since(sendStart).Milliseconds()
 			_ = resp.Body.Close()
+			if isOversize(readErr) {
+				lastStatus = http.StatusBadGateway
+				lastErrSnippet = readErr.Error()
+				tries = append(tries, types.Try{
+					Attempt: len(tries) + 1, Provider: cand.Provider.ID, KeyID: cand.KeyEntry.Label,
+					Model: cand.TargetModel, Status: lastStatus, Reason: ReasonBadResponse,
+					Millis: time.Since(tryStart).Milliseconds(), RequestID: ExtractRequestID(resp.Header),
+					Error: lastErrSnippet, RespHeaders: tryRespHeaders,
+				})
+				passthrough4xx = &struct {
+					status  int
+					body    []byte
+					headers http.Header
+					pass    bool
+				}{status: lastStatus, body: oversizeReply()}
+				abortLoop = true
+				return
+			}
 			if readErr != nil {
 				lastStatus = http.StatusBadGateway
 				lastErrSnippet = readErr.Error()
@@ -1020,6 +1038,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 			// Only a usable response counts toward latency and session affinity.
 			s.latency.Record(routeCandidateID(cand), time.Since(tryStart).Milliseconds())
+			s.cooldowns.keyAnswered(cand.Provider.ID, keyID)
 			if usesRouteOrder(route, strategy) {
 				s.updateStickyKey(orderModelKey, ident, route, fallbackStrat, cand, order.Home)
 			}
@@ -1033,8 +1052,7 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 
 			if hasObs {
 				usageTracker := NewStreamUsageTracker(reqStart, tryElapsed)
-				var respMap map[string]any
-				if json.Unmarshal(respBody, &respMap) == nil {
+				if respMap, ok := usageFields(respBody); ok {
 					usageTracker.ParseJSON(respMap)
 				}
 				usageTracker.Finish()

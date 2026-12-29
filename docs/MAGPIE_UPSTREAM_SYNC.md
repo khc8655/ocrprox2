@@ -152,6 +152,7 @@
 |---|---:|---|---|---|
 | `internal/scheduler/lanes.go` | — | `gateway/concurrency.go` | 单节点共享有界队列，按到达顺序把空位给最早的兼容请求，也可接手其他来源的空位。 | 本仓队列深度由 `maxLaneQueueDepth`（当前 32）限制；队列满或超时返回 429 与 Retry-After。行为以[路由契约](ADMIN_UI_BACKEND_CONTRACT.md#路由选项)为准，不移植上游整套排队器。 |
 | `internal/scheduler/rpm.go` | — | `gateway/rpm.go` | 滑动窗口 RPM，短时等待额度，超出预算返回 429 与 `Retry-After`。本仓 OCR 等待期间释放上游并发槽，本地 429 只计节点请求失败。 | 上游对通用请求也应用 RPM 排队 |
+| `internal/scheduler/auth_rest.go` | — | `gateway/routing.go` `concurrentLimitWords`、`fallback.go` `scopeWords`（723028d85） | 并发超限按限流、缺权限范围不暂停；API Key 认证失败从 1 分钟起翻倍到上限（[#10949](https://github.com/yetone/magpie/commit/e4807b693)） | 没有按供应商的上限覆盖 |
 | `internal/scheduler/errorbody.go` | 142 | `routing.go` `carriedStatus`、`fallback.go` `namedStatus`/`namedStatusOf` | HTTP 200 里裹错误体 → 按错误处理并换 key；命名状态码取自错误对象的数字 `code`/`status` | SSE 判定见 `stream_completion.go` |
 | `internal/scheduler/reasoning.go` | — | [`decide.go` `withFixedEffort`](https://github.com/yetone/magpie/blob/d953890edf50550279d4305e5bce406d9514fb04/internal/gateway/decide.go#L1043)、[`classify.go` `classifyEffort`](https://github.com/yetone/magpie/blob/d953890edf50550279d4305e5bce406d9514fb04/internal/gateway/classify.go#L657) | 根据模型支持的能力与接口方言写入思考档位。厂商兼容开关由相应适配规则显式配置 | 对方分类器的最低档与参数被拒后的同模型重试 |
 | `internal/scheduler/cooldown.go` | 555 | `gateway/routing.go` | `forbiddenAlike`：两把 key 同一客户端错误不误封（约 30 行思想） | 上游按状态码/retry-after/供应商窗口的细分冷却 |
@@ -313,6 +314,19 @@ node scripts/magpie-presets.mjs import --magpie <固定版本的上游检出目�
 | 预设 | 不从 Magpie 移植套餐相关清单；现有适配文件、模型、路由、端点和凭据不变。 |
 | 字体、Gemini 工具适配、Web 登录 | 保留已确认的字体。上游 Gemini 变更依赖请求与响应的配套工具参数编解码，不能直接替换本仓 Schema 清洗。Full 已按安全请求设置 Secure Cookie；上游新增桌面通行密钥和桥接功能不引入。 |
 
+### 5.3 定向筛选（v0.1.6084 → v0.1.7949，提交 723028d85）
+
+只按标题筛了网关改动，细读了与 API Key 中转有关的几条。**没有逐条审完命中路径，`go_review.reviewed_through` 不前移。**
+
+| 上游改动 | 本仓结论 |
+|---|---|
+| [并发超限的 403](https://github.com/yetone/magpie/commit/bc3482a99)、[缺权限范围](https://github.com/yetone/magpie/commit/07fdb7e48)、[401 逐次加长](https://github.com/yetone/magpie/commit/e4807b693) | 已移植（`auth_rest.go`） |
+| [日志去控制字符](https://github.com/yetone/magpie/commit/fc461f708)、[后台协程单独兜住崩溃](https://github.com/yetone/magpie/commit/63bd33b3f) | 已移植 |
+| [整段回复上限](https://github.com/yetone/magpie/commit/bd2bc04f6)、[单个事件上限](https://github.com/yetone/magpie/commit/b61e46fde)、[own_ms](https://github.com/yetone/magpie/commit/2c38d3a92) | 本仓已有对应实现 |
+| [Google 用 400 拒绝无效 Key](https://github.com/yetone/magpie/commit/b92dbdc17)、[`response.reasoning.delta`](https://github.com/yetone/magpie/commit/db5227c77) | 暂缓：用到 Google 原生 Key 或该事件名时再补 |
+| [冷却结束先放一个请求试探](https://github.com/yetone/magpie/commit/78fedaea2)、[大请求不共用 HTTP/2 连接](https://github.com/yetone/magpie/commit/0746b65a4) | 观察：现网没有对应现象 |
+| `internal/steady` 两处改动 | 只影响 Windows，本轮不同步 |
+
 ## 6. 铁律与开源合规
 
 1. **不动态依赖**：`go.mod` 里不出现 `yetone/magpie`。白名单模块一次性静态考入本仓，由本仓测试锁定。
@@ -362,6 +376,7 @@ node scripts/magpie-presets.mjs import --magpie <固定版本的上游检出目�
 | 2026-11-21 | 同上 | 10 个 B/C 类文件的包注释补上「上游文件 + 函数名 + 本文小节」provenance，使 §6 第 3 条可从代码侧直接核对（A 类保持零注释以维持逐字节一致） |
 | 2026-11-21 | 同上 | `lanes.go` 补齐 `laneMate`/`waitMate` 等价物：`WaitAcquireChoices` 在被唤醒时重走候选表（闭集 30 请求实测 1.815s → 121ms），并修掉唤醒时 `waiting` 只增不减的观测 bug；上游 633 行 `concurrency.go` 仍未经搬入——只对齐行为 |
 | 2026-12-10 | `6a745479` (v0.1.6068) | 更新三个底层包，移植 Hub / Full 重拉模型差异提示；同步范围见 §5.2。 |
+| 2026-12-29 | A 类基线不变 | 对照 v0.1.7949 移植错误分类、日志与协程保护；范围见 §5.3。 |
 
 ---
 

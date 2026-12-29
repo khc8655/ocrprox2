@@ -546,7 +546,8 @@ func (s *Scheduler) rateLimitCooldown(route *types.AgentModelRoute, model string
 func (s *Scheduler) applyUpstreamCooldown(route *types.AgentModelRoute, model string, candidate *CandidateKey, keyID string,
 	status int, reason, retryAfter string, rate, server, network, auth time.Duration) int {
 	targetModel := candidate.TargetModel
-	if status == 403 && reason == ReasonUnknown {
+	// A refusal that says nothing about the key: content safety, a missing scope.
+	if (status == http.StatusUnauthorized || status == http.StatusForbidden) && reason == ReasonUnknown {
 		return 0
 	}
 	switch reason {

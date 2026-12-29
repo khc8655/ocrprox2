@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +57,11 @@ func newStreamReply(ctx context.Context, w http.ResponseWriter, interval time.Du
 	}
 	go func() {
 		defer close(done)
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("scheduler: keeping a stream alive broke: %v\n%s", p, debug.Stack())
+			}
+		}()
 		timer := time.NewTimer(first)
 		defer timer.Stop()
 		for {
