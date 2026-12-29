@@ -1107,6 +1107,8 @@ button.row {
 /* Full 概览 · 请求与逐次尝试 */
 .overview-traffic { min-width: var(--overview-traffic-min); }
 .overview-traffic th.overview-speed { width: var(--overview-speed-w); }
+/* 按钮撑满单元格：行内按钮在末列会被右对齐推开，里面带省略号的文字还会偏高几像素。 */
+.data-table .overview-error-button { display: block; width: 100%; }
 .overview-traffic .overview-error-button:hover { text-decoration: underline; }
 .overview-traffic .dot { flex: none; }
 .model-candidates-wrap { container-type: inline-size; }

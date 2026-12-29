@@ -223,6 +223,7 @@
 
   function mountSourceKeyPicker(slot, picker, onChange) {
     const options = sourceKeyOptions(picker.provId);
+    if (!picker.keyLabel && options.length) picker.keyLabel = options[0].value;
     const control = makePillSelect({
       options, value: picker.keyLabel, ariaLabel: '选择 Key', disabled: options.length === 0,
       placeholder: !picker.provId ? '请先选择供应商' : options.length ? '选择一把 Key' : '没有启用的 Key',
