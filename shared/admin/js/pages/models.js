@@ -510,10 +510,12 @@
     const pickedManual = [...ctx.picked].filter((mo) => !cached.includes(mo) && hit(mo));
     const models = cached.filter(hit).concat(pickedManual);
     if (models.length === 0) {
-      const hint = cached.length === 0
-        ? '还没有拉取到上游模型：点「重新拉取」，或用「手动填写」直接填 ID'
-        : `没有匹配「${eh(f)}」的上游模型`;
-      box.appendChild(listRow({ title: hint, cls: 'text-muted' }));
+      const hint = cached.length > 0 ? `没有匹配「${eh(f)}」的上游模型`
+        : ctx.error ? '拉取失败。可点「重新拉取」，或用「手动填写」直接填 ID'
+          : '还没有拉取到上游模型：点「重新拉取」，或用「手动填写」直接填 ID';
+      const row = listRow({ title: hint, sub: ctx.error && !cached.length ? eh(ctx.error) : '', cls: 'text-muted' });
+      row.classList.add('row--wrap');
+      box.appendChild(row);
       return;
     }
     for (const mo of models) {
@@ -618,6 +620,7 @@
       provId: st.provId,
       filter: $(`${prefix}_filter`)?.value || '',
       picked: st.pickedModels,
+      error: st.probingFor ? '' : st.probeError,
       onCap: hooks.onCap || null,
       onToggle: (mo, next) => togglePickerModel(st, mo, next, hooks),
     });
@@ -638,7 +641,7 @@
     const ts = state.modelProbeTimes[st.provId];
     const n = state.probedModelsByProvider[st.provId]?.length;
     if (st.probingFor) note.textContent = '正在拉取上游模型…';
-    else if (st.probeError) note.textContent = `拉取失败：${st.probeError}。可手动填写模型 ID`;
+    else if (st.probeError) note.textContent = '拉取失败';
     else note.textContent = ts && n ? [`${fmtTime(ts)}拉取 · ${n} 个上游模型`, st.probeChange].filter(Boolean).join(' · ') : '';
     note.title = note.textContent;
   }

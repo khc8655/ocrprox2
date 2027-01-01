@@ -81,7 +81,7 @@ func TestAdminServer_GoogleAdaptersUseSeparateCatalogAndInferencePaths(t *testin
 		name, base, listURL, listBody, inputModel, wireModel string
 		listed                                               []string
 	}{
-		{"studio", "https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai/models", `{"data":[{"id":"gemini-3.8-flash"}]}`, "models/gemini-3.8-flash", "gemini-3.8-flash", []string{"gemini-3.8-flash"}},
+		{"studio", "https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai/models", `{"data":[{"id":"models/gemini-3.8-flash"}]}`, "models/gemini-3.8-flash", "gemini-3.8-flash", []string{"gemini-3.8-flash"}},
 		{"vertex", "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/endpoints/openapi", "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/publishers/google/models/gemini-2.5-flash:countTokens", `{"totalTokens":1}`, "gemini-3.8-flash", "google/gemini-3.8-flash", []string{"google/gemini-2.5-pro", "google/gemini-2.5-flash", "google/gemini-2.5-flash-lite"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

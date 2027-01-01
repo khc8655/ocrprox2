@@ -69,8 +69,75 @@ func (c *LRUSigCache) Get(k string) string {
 	return c.items[k]
 }
 
-// SanitizeGeminiSchema recursively removes unsupported keywords ($schema, title, default, additionalProperties, $defs, $ref).
+// SanitizeGeminiSchema writes local $refs out in place, then removes the
+// keywords Gemini refuses ($schema, title, default, additionalProperties, $defs).
 func SanitizeGeminiSchema(schema any) any {
+	root, ok := schema.(map[string]any)
+	if !ok {
+		return stripGeminiSchema(schema)
+	}
+	budget := maxInlinedNodes
+	return stripGeminiSchema(inlineRefs(root, root, map[string]bool{}, &budget))
+}
+
+// maxInlinedNodes bounds how large writing refs out may make one schema.
+const maxInlinedNodes = 4000
+
+// inlineRefs replaces each "#/..." ref with what it names. A ref back into
+// itself, or past the budget, becomes a plain object.
+func inlineRefs(root map[string]any, node any, open map[string]bool, budget *int) any {
+	*budget--
+	switch v := node.(type) {
+	case map[string]any:
+		if ref, ok := v["$ref"].(string); ok && strings.HasPrefix(ref, "#/") {
+			target, found := schemaPointer(root, ref).(map[string]any)
+			if !found || open[ref] || *budget < 0 {
+				return map[string]any{"type": "object"}
+			}
+			merged := make(map[string]any, len(target)+len(v))
+			for k, val := range target {
+				merged[k] = val
+			}
+			for k, val := range v {
+				if k != "$ref" {
+					merged[k] = val
+				}
+			}
+			open[ref] = true
+			defer delete(open, ref)
+			return inlineRefs(root, merged, open, budget)
+		}
+		out := make(map[string]any, len(v))
+		for k, val := range v {
+			if k == "$defs" || k == "definitions" {
+				continue
+			}
+			out[k] = inlineRefs(root, val, open, budget)
+		}
+		return out
+	case []any:
+		list := make([]any, len(v))
+		for i, val := range v {
+			list[i] = inlineRefs(root, val, open, budget)
+		}
+		return list
+	}
+	return node
+}
+
+func schemaPointer(root map[string]any, ref string) any {
+	var node any = root
+	for _, step := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+		object, ok := node.(map[string]any)
+		if !ok {
+			return nil
+		}
+		node = object[strings.ReplaceAll(strings.ReplaceAll(step, "~1", "/"), "~0", "~")]
+	}
+	return node
+}
+
+func stripGeminiSchema(schema any) any {
 	switch v := schema.(type) {
 	case map[string]any:
 		clean := make(map[string]any)
@@ -81,12 +148,12 @@ func SanitizeGeminiSchema(schema any) any {
 			if props, ok := val.(map[string]any); k == "properties" && ok {
 				fields := make(map[string]any, len(props))
 				for name, field := range props {
-					fields[name] = SanitizeGeminiSchema(field)
+					fields[name] = stripGeminiSchema(field)
 				}
 				clean[k] = fields
 				continue
 			}
-			clean[k] = SanitizeGeminiSchema(val)
+			clean[k] = stripGeminiSchema(val)
 		}
 
 		if types, ok := v["type"].([]any); ok && len(types) == 2 {
@@ -121,7 +188,7 @@ func SanitizeGeminiSchema(schema any) any {
 	case []any:
 		var list []any
 		for _, elem := range v {
-			list = append(list, SanitizeGeminiSchema(elem))
+			list = append(list, stripGeminiSchema(elem))
 		}
 		return list
 

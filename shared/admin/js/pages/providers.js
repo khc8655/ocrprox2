@@ -300,7 +300,7 @@
         <label>启用</label><div id="ed_p_enable_slot"></div>
         <label for="ed_p_name_${pId}">名称</label><div><input class="input" id="ed_p_name_${pId}" value="${eh(p.name || pId)}"${lockAttr}></div>
         ${presetId ? `<label>专用适配</label><div>
-          <div class="fields">
+          <div class="fields fields--start">
             <span class="pill">${eh(meta?.label || presetId)}</span>
             ${version ? `<span class="pill">${eh(presetVersionLabel(version))}</span>` : ''}
             ${isHubMode() ? '' : `<button class="btn btn--sm" type="button" id="btn_update_preset_${pId}" hidden></button>`}
@@ -2024,18 +2024,26 @@
           } catch { /* the save action validates incomplete inputs */ }
         }
       }
+      for (const option of select.el.querySelectorAll('[data-opt-val]')) {
+        const off = vertexNative(cfg.base_url) && !['chat', 'vision'].includes(option.dataset.optVal);
+        option.hidden = off;
+        option.classList.toggle('hidden', off);
+      }
       const view = select.getValue();
       const vision = view === 'vision';
       const ocrOverride = urls.ocr || cfg.adapter_rules?.endpoint_urls?.ocr;
       resolved = resolveEndpoint(cfg, vision ? (ocrOverride ? 'ocr' : 'chat') : view);
+      const native = vertexNative(cfg.base_url);
+      if (native) resolved = cfg.base_url.replace(/\/+$/, '') + '/publishers/google/models/{model}:generateContent';
+      const box = field('auto').closest('div');
+      for (const node of [box, box?.previousElementSibling, field('count').closest('details')]) {
+        if (node) { node.hidden = native; node.classList.toggle('hidden', native); }
+      }
       field('resolved').textContent = resolved ? scrubUiText(resolved) : cfg.base_url ? '请检查接口地址' : '请先填写接口地址';
       field('copy').disabled = !resolved;
       field('hint').textContent = cfg.auto_complete ? '自动识别标准接口后缀' : '未单独配置的接口直接使用所填地址';
       field('warning').hidden = !hosts.size;
       field('warning').textContent = hosts.size ? '跨域请求会将此供应商的 Key 发送至 ' + [...hosts].join('、') : '';
-      if (parseVertexAddress(cfg.base_url)) {
-        field('hint').textContent = 'Vertex 原生接口由专用适配器转换，预览显示转换前的地址';
-      }
       if (original && snapshot() !== original && prefix !== 'add_p') field('hint').textContent = '请先保存地址，再校验 Key';
       const count = Object.keys(urls).length;
       field('count').textContent = count ? `${count} 项自定义` : '';
@@ -2085,6 +2093,12 @@
     const host = at === 'global' ? 'aiplatform.googleapis.com'
       : at === 'us' || at === 'eu' ? `aiplatform.${at}.rep.googleapis.com` : `${at}-aiplatform.googleapis.com`;
     return `https://${host}/v1/projects/${project}/locations/${at}${openai}`;
+  }
+
+  // 原生 Vertex 地址（非 OpenAI 兼容端点）。
+  function vertexNative(address) {
+    const found = parseVertexAddress(address);
+    return Boolean(found && !found.openai);
   }
 
   function vertexFields(prefix, address, lock = '', hidden = false) {
@@ -2327,12 +2341,12 @@
     `;
     const head = $('addProviderModes');
     const modes = makeSegPicker({
-      presets: [{ value: 'form', label: '表单' }, { value: 'vertex', label: 'Vertex AI' }, { value: 'curl', label: 'cURL' }],
+      presets: [{ value: 'form', label: '表单' }, { value: 'studio', label: 'AI Studio' }, { value: 'vertex', label: 'Vertex AI' }, { value: 'curl', label: 'cURL' }],
       value: 'form',
       custom: false,
       onChange: (mode) => {
         toggle('newProvForm', mode !== 'curl');
-        if (mode !== 'curl') applyVertexMode(mode === 'vertex');
+        if (mode !== 'curl') applyGoogleMode(mode);
         toggle('curlPasteWrap', mode === 'curl');
         $('btnConfirmAddProvider').disabled = mode === 'curl';
         if (mode === 'curl') $('curlPasteInput')?.focus();
@@ -2357,23 +2371,35 @@
     openDialog(dlg, { focus: 'newProvName' });
   }
 
-  function applyVertexMode(on) {
-    for (const id of ['project_label', 'project_row', 'location_label', 'location_row']) toggle(`add_p_vx_${id}`, on);
+  const AI_STUDIO_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
+  // 两个 Google 页签各自预填地址和名称；切回“表单”时清掉预填。
+  const GOOGLE_MODES = {
+    studio: { url: AI_STUDIO_URL, preset: 'google', name: 'gemini' },
+    vertex: { url: VERTEX_EXPRESS_URL, preset: 'vertex', name: 'vertex' },
+  };
+
+  function applyGoogleMode(mode) {
+    const google = GOOGLE_MODES[mode];
+    for (const id of ['project_label', 'project_row', 'location_label', 'location_row']) toggle(`add_p_vx_${id}`, mode === 'vertex');
     const base = $('add_p_base');
     const ant = $('add_p_ant');
     for (const node of [ant?.closest('div'), ant?.closest('div')?.previousElementSibling]) {
-      if (node) { node.hidden = on; node.classList.toggle('hidden', on); }
+      if (node) { node.hidden = Boolean(google); node.classList.toggle('hidden', Boolean(google)); }
     }
     const label = base?.closest('div')?.previousElementSibling;
-    if (label) label.textContent = on ? '接口地址' : 'OpenAI 兼容地址';
-    const was = Boolean($('newProvForm').dataset.vertex);
-    if (on === was) return;
-    $('newProvForm').dataset.vertex = on ? '1' : '';
-    base.value = on ? VERTEX_EXPRESS_URL : '';
+    if (label) label.textContent = google ? '接口地址' : 'OpenAI 兼容地址';
+    const was = $('newProvForm').dataset.google || '';
+    const now = google ? mode : '';
+    if (was === now) return;
+    $('newProvForm').dataset.google = now;
+    base.value = google ? google.url : '';
     if (ant) ant.value = '';
     base.dispatchEvent(new Event('input'));
-    if (on && !$('newProvName').value.trim()) $('newProvName').value = 'vertex';
-    if (on && !$('newProvKeyName').value.trim()) $('newProvKeyName').value = 'key1';
+    const name = $('newProvName');
+    if (!name.value.trim() || name.value === GOOGLE_MODES[was]?.name) name.value = google?.name || '';
+    const key = $('newProvKeyName');
+    if (google && !key.value.trim()) key.value = 'key1';
+    else if (!google && key.value === 'key1' && !key.dataset.edited) key.value = '';
   }
 
   function wireAddProviderDialog(modes) {
@@ -2389,7 +2415,7 @@
         try { $('newProvName').value = new URL(parsed.base).hostname; } catch (_) {}
       }
       event.target.value = '';
-      $('newProvForm').dataset.vertex = '';
+      $('newProvForm').dataset.google = '';
       modes.setValue('form', true);
       $('newProvName').focus();
     });
@@ -2466,9 +2492,9 @@
     const defOrigin = isHubMode() ? 'vault' : 'local';
     const parsed = namedApiKey($('newProvApiKey').value, $('newProvKeyName').value, [], defOrigin);
     if (parsed.error) return toast(parsed.error, 'warn');
-    const vertexMode = Boolean($('newProvForm').dataset.vertex);
-    if (vertexMode && !parseVertexAddress($('add_p_base').value)) return toast('请检查项目 ID、位置和接口地址', 'warn');
-    const newProv = { id, name, preset_id: vertexMode ? 'vertex' : 'custom', enabled: true, origin: defOrigin, api_keys: [parsed.key] };
+    const mode = $('newProvForm').dataset.google || '';
+    if (mode === 'vertex' && !parseVertexAddress($('add_p_base').value)) return toast('请检查项目 ID、位置和接口地址', 'warn');
+    const newProv = { id, name, preset_id: GOOGLE_MODES[mode]?.preset || 'custom', enabled: true, origin: defOrigin, api_keys: [parsed.key] };
     if (!readProviderEndpoints('add_p', newProv) || !readProviderAdvanced('add_p', newProv, true)) return;
     state.config.providers[id] = newProv;
 

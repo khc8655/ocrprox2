@@ -1849,6 +1849,25 @@ type upstreamModelList struct {
 	Models []json.RawMessage `json:"models"`
 }
 
+// probeFailure is the status of a refused listing with the upstream's own
+// words for it, which is what says why.
+func probeFailure(resp *http.Response, secret string) string {
+	message := fmt.Sprintf("upstream returned status %d", resp.StatusCode)
+	var body struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) != nil || body.Error.Message == "" {
+		return message
+	}
+	said := scrubTestKeyText(body.Error.Message, secret)
+	if runes := []rune(said); len(runes) > 160 {
+		said = string(runes[:160]) + "…"
+	}
+	return message + "：" + said
+}
+
 func probeModelID(baseURL, model string) string {
 	if upstream.IsVertexOpenAI(baseURL) {
 		return upstream.VertexGeminiModel(model)
@@ -1867,7 +1886,7 @@ func (list upstreamModelList) ids() []string {
 			ID string `json:"id"`
 		}
 		if json.Unmarshal(raw, &item) == nil && item.ID != "" {
-			models = append(models, item.ID)
+			models = append(models, strings.TrimPrefix(item.ID, "models/"))
 		}
 	}
 	if len(models) > 0 {
@@ -1969,7 +1988,7 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(resp.StatusCode)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":    false,
-			"error": fmt.Sprintf("upstream returned status %d", resp.StatusCode),
+			"error": probeFailure(resp, req.APIKey),
 		})
 		return
 	}

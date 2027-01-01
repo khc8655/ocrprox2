@@ -225,7 +225,7 @@ func TestCatalog_AndPresetAdapterRules(t *testing.T) {
 	}
 
 	// Verify DefaultPresetAdapterRules covers critical presets
-	if vr := DefaultPresetAdapterRules("vertex"); vr == nil || !vr.GeminiCompat || !vr.EnsureGooglePrefix || vr.ThoughtTagMarker != "<thought>" || !vr.RescueFromText {
+	if vr := DefaultPresetAdapterRules("vertex"); vr == nil || !vr.GeminiCompat || !vr.EnsureGooglePrefix || vr.ThoughtTagMarker != "<thought>" || vr.RescueFromText {
 		t.Fatalf("unexpected vertex preset rules: %+v", vr)
 	}
 	if ar := DefaultPresetAdapterRules("amd"); ar == nil || !ar.DenyDeveloperRole || !ar.SystemFirstOnly || !ar.MergeSystem || !ar.StripEmpty || !ar.StripReasoningEnabled {

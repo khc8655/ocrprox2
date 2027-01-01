@@ -31,6 +31,9 @@ func Do(client *http.Client, req *http.Request, baseURL, secret string) (*http.R
 		if structured && strings.Contains(raw, `"private_key"`) && strings.Contains(raw, `"client_email"`) {
 			return vertexError(req, http.StatusBadRequest, "Vertex AI 服务账号只能用于 Google 官方项目地址"), nil
 		}
+		if isGoogleAIStudio(baseURL) {
+			return googleKeyStatus(client.Do(req))
+		}
 		return client.Do(req)
 	}
 
@@ -87,15 +90,15 @@ func Do(client *http.Client, req *http.Request, baseURL, secret string) (*http.R
 		return vertexError(req, http.StatusBadRequest, "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"), nil
 	}
 	if listing {
-		return vertexList(client, req, base)
+		return googleKeyStatus(vertexList(client, req, base))
 	}
 	if strings.HasSuffix(base.Path, "/endpoints/openapi") {
-		return client.Do(req)
+		return googleKeyStatus(client.Do(req))
 	}
 	if req.Method != http.MethodPost || req.URL.Path != base.Path+"/chat/completions" {
 		return vertexError(req, http.StatusBadRequest, "原生 Vertex Gemini 接口支持 OpenAI Chat 和基于 Chat 的 OCR"), nil
 	}
-	return vertexGenerate(client, req, base)
+	return googleKeyStatus(vertexGenerate(client, req, base))
 }
 
 // vertexList answers a model listing. Google lists no models to an API key,

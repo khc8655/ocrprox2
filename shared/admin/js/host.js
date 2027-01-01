@@ -38,7 +38,7 @@
     let reason = '';
     if (res?.ok && (res.offline || OPEN_MODEL_LISTS.test(baseUrl || ''))) reason = 'not_checkable';
     else if (res?.ok) verdict = 'valid';
-    else if (status === 401 || /API[ _]?key not valid|API_KEY_INVALID|invalid[_ ]api[_ ]?key/i.test(error)) {
+    else if (status === 401 || /API[ _]?key not valid|API_KEY_INVALID|invalid[_ ]api[_ ]?key|pass a valid API key|API key expired/i.test(error)) {
       verdict = 'invalid';
       reason = 'auth_invalid';
     } else if (/location is not supported/i.test(error) || [0, 502, 503, 504].includes(status)) reason = 'hub_unreachable';

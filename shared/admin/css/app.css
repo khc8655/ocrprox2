@@ -1336,6 +1336,15 @@ button.row {
   min-width: 0;
 }
 
+.row--wrap .sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dialog-fields .fields--start {
+  justify-content: flex-start;
+}
+
 .pillsel-search {
   position: sticky;
   top: 0;
@@ -3419,6 +3428,10 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
     text-align: start;
   }
   .dialog-fields .segp { flex-wrap: wrap; }
+  /* 四个添加方式放不进标题行：单独占一行，标题和关闭按钮留在第一行。 */
+  #addProviderDialog .dialog-head { flex-wrap: wrap; }
+  #addProviderDialog .dialog-head-actions { order: 1; flex-basis: 100%; margin-inline-start: 0; }
+  #addProviderDialog .dialog-close { margin-inline-start: auto; }
   .overview-summary { grid-template-columns: minmax(0, 1fr); }
   .overview-period { grid-area: auto / 1; display: flex; justify-content: flex-end; padding: var(--gap-2); }
   .overview-metrics { grid-area: auto / 1; border-top: 1px solid var(--line-2); }

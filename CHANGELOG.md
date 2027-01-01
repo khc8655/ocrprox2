@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+- Google AI Studio：无效 Key 现在按认证失败处理（暂停并换下一把、控制台显示“Key 无效”），之前被当成请求本身有误。拉取模型不再带 `models/` 前缀；工具参数里的 `$ref` 会展开，不再整段丢掉。
+- Google AI Studio 和 Vertex：回复里的 JSON 代码块不再被改成工具调用。
+- 添加供应商多了“AI Studio”页签。Vertex 供应商只显示对话和识图两种接口，请求地址预览是实际地址。拉取模型失败时显示上游给出的原因。
+
 ## [v20270101-02] - 2027-01-01
 
 - Vertex AI 适配按 magpie 的做法重写：添加供应商有“Vertex AI”页签，只填项目 ID、位置和 API Key；API Key 加项目地址可以直接用（之前会被当成 OAuth 令牌而 401）。

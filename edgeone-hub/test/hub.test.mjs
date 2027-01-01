@@ -1482,7 +1482,7 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     assert.equal(vertexRules.gemini_compat, true);
     assert.equal(vertexRules.thought_tag_marker, '<thought>');
     assert.equal(vertexRules.ensure_google_prefix, true);
-    assert.equal(vertexRules.rescue_from_text, true);
+    assert.notEqual(vertexRules.rescue_from_text, true);
     assert.equal(vertexRules.reasoning, undefined, 'nested v1 reasoning object must be flattened');
     assert.equal(vertexRules.tools, undefined, 'nested v1 tools object must be flattened');
 

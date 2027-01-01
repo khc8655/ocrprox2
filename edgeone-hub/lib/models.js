@@ -115,7 +115,7 @@ export function extractModelIds(data) {
     if (typeof item === 'string') {
       id = item;
     } else if (item && typeof item === 'object') {
-      if (item.id) id = item.id;
+      if (item.id) id = String(item.id).replace(/^models\//, '');
       else if (item.name) id = item.name.replace(/^models\//, '');
       else if (item.model) id = item.model;
     }

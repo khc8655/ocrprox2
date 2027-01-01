@@ -127,8 +127,8 @@ var catalogPresets = []PresetDef{
 		Name:            "Google AI Studio",
 		Icon:            "gemini-color",
 		Kind:            "vendor",
-		Version:         "1.2.0",
-		UpdatedAt:       "2026-10-18",
+		Version:         "1.3.0",
+		UpdatedAt:       "2027-01-02",
 		BaseURL:         "https://generativelanguage.googleapis.com/v1beta/openai",
 		ChatURL:         "https://generativelanguage.googleapis.com/v1beta/openai",
 		Website:         "https://aistudio.google.com",
@@ -143,8 +143,8 @@ var catalogPresets = []PresetDef{
 		Name:            "Google Vertex AI",
 		Icon:            "vertexai-color",
 		Kind:            "vendor",
-		Version:         "1.4.0",
-		UpdatedAt:       "2026-12-04",
+		Version:         "1.5.0",
+		UpdatedAt:       "2027-01-02",
 		BaseURL:         "https://aiplatform.googleapis.com/v1",
 		ChatURL:         "https://aiplatform.googleapis.com/v1",
 		Website:         "https://cloud.google.com/vertex-ai",
@@ -778,8 +778,7 @@ func DefaultPresetAdapterRules(presetID string) *types.AdapterRules {
 		}
 	case "google":
 		return &types.AdapterRules{
-			GeminiCompat:   true,
-			RescueFromText: true,
+			GeminiCompat: true,
 		}
 	case "minimax", "minimax-cn":
 		return &types.AdapterRules{
@@ -805,7 +804,6 @@ func DefaultPresetAdapterRules(presetID string) *types.AdapterRules {
 		return &types.AdapterRules{
 			GeminiCompat:       true,
 			ThoughtTagMarker:   "<thought>",
-			RescueFromText:     true,
 			EnsureGooglePrefix: true,
 			ModelAliases: map[string]string{
 				"gemini-3.8-flash": "google/gemini-3.8-flash",

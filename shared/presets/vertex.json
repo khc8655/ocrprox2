@@ -1,9 +1,9 @@
 {
   "id": "vertex",
   "name": "Google Vertex AI",
-  "version": "1.4.0",
-  "updated_at": "2026-12-04",
-  "update_notes": "默认使用 Vertex Express 官方地址，支持原生 Gemini 流式工具调用和思考等级，项目地址继续支持服务账号 JSON",
+  "version": "1.5.0",
+  "updated_at": "2027-01-02",
+  "update_notes": "填项目 ID 和位置即可使用，支持网址图片、音频和文件；回复里的 JSON 代码块不再被改成工具调用",
   "protocol": "vertex_openai",
   "base_url": "https://aiplatform.googleapis.com/v1",
   "doc_url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start/express-mode/express-mode-api-quickstart",
@@ -52,7 +52,7 @@
       "normalize_choice_to_string": false,
       "strip_json_schema": true,
       "deep_schema_sanitization": true,
-      "rescue_from_text": true
+      "rescue_from_text": false
     },
     "user_tracking": {
       "passthrough_user": true
