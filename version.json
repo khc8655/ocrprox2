@@ -1,12 +1,13 @@
 {
-  "version": "v20270101-02",
-  "semver": "3.6.41",
-  "release_date": "2027-01-01",
+  "version": "v20270102-01",
+  "semver": "3.6.42",
+  "release_date": "2027-01-02",
   "commit": "release",
-  "title": "LLMProxy2 3.6.41 — Vertex AI 适配重写",
+  "title": "LLMProxy2 3.6.42 — Google AI Studio 与界面",
   "changelog": [
-    "Vertex AI 只需项目 ID、位置和 API Key，API Key 加项目地址可以直接用。",
-    "拉取模型返回该位置的全部 Gemini 名单。",
-    "原生接口支持网址图片、音频、文件和数组格式的工具结果。"
+    "AI Studio 无效 Key 按认证失败处理，会暂停并换下一把。",
+    "模型名不再带 models/ 前缀，工具参数的引用定义不再丢失。",
+    "回复里的 JSON 代码块不再被改成工具调用。",
+    "添加供应商多了 AI Studio 页签，拉取失败时显示原因。"
   ]
 }
