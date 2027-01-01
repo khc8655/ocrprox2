@@ -815,7 +815,8 @@ func (s *Scheduler) ExecuteEndpoint(ctx context.Context, spec EndpointRequestSpe
 			sendStart := time.Now()
 			onWire = true
 			attemptedUpstream = true
-			resp, callErr := upstream.Do(client, upReq, cand.Provider.BaseURL, rawKey)
+			upReq, keyBase := upstream.VertexKeyTarget(upReq, cand.Provider.BaseURL, cand.KeyEntry)
+			resp, callErr := upstream.Do(client, upReq, keyBase, rawKey)
 			sentMillis := time.Since(sendStart).Milliseconds()
 			tryElapsed := time.Since(tryStart).Milliseconds()
 

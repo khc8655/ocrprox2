@@ -1122,7 +1122,8 @@ func (s *Scheduler) Dispatch(
 			sendStart := time.Now()
 			onWire = true
 			attemptedUpstream = true
-			resp, callErr := upstream.Do(client, upReq, requestBase, rawKey)
+			upReq, keyBase := upstream.VertexKeyTarget(upReq, requestBase, cand.KeyEntry)
+			resp, callErr := upstream.Do(client, upReq, keyBase, rawKey)
 			sentMillis := time.Since(sendStart).Milliseconds()
 			tryElapsed := time.Since(tryStart).Milliseconds()
 

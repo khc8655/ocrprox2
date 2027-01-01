@@ -12,6 +12,7 @@ import * as edgeNodeHeartbeat from '../api/node/heartbeat.js';
 import { handleVaultManifestRequest } from '../api/vault/manifest.js';
 import { handleVaultFetchRequest } from '../api/vault/fetch.js';
 import { handleProbeModels } from '../api/admin/probe-models.js';
+import { vertexKeyBase } from '../lib/models.js';
 import { handleModelCatalogRequest } from '../api/admin/model-catalog.js';
 import { CONFIG_KV_KEY, loadConfig, saveConfigWithCAS, resolveKvBinding, resolveEnv, checkAdminAuth } from '../lib/config.js';
 import { generateNodeToken, hashToken, constantTimeCompare, computeEtag } from '../lib/crypto.js';
@@ -1452,6 +1453,16 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     const missingProject = await handleProbeModels(makeAdminReq('POST', '/api/admin/probe-models', template), TEST_ENV, () => { requested = true; });
     assert.equal(missingProject.status, 400);
     assert.equal(requested, false);
+  });
+
+  test('A Vertex key with its own project is projected and probed at that project', async () => {
+    const provider = { enabled: true, origin: 'vault', preset_id: 'vertex', base_url: 'https://aiplatform.googleapis.com/v1',
+      api_keys: [{ id: 'a', label: 'a', key: '0123456789abcdef', enabled: true, project_id: 'proj-a', location: 'us' }] };
+    assert.equal(vertexKeyBase(provider.base_url, provider.api_keys[0]), 'https://aiplatform.us.rep.googleapis.com/v1/projects/proj-a/locations/us');
+    assert.equal(vertexKeyBase(provider.base_url, {}), provider.base_url);
+    const projected = projectConfigForNode({ role: 'full', scope: { providers: ['*'], models: ['*'] } }, { providers: { vertex: provider }, agent_models: {} }, {});
+    const [key] = projected.providers.vertex.api_keys;
+    assert.deepEqual([key.project_id, key.location], ['proj-a', 'us']);
   });
 
   test('Vertex Express counts tokens and service-account discovery keeps credentials local', async () => {

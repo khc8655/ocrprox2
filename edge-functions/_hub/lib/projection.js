@@ -50,6 +50,8 @@ auth_type: k.auth_type || 'api_key',
 };
 if (k.weight) keyOut.weight = k.weight;
 if (k.max_rpm) keyOut.max_rpm = k.max_rpm;
+if (k.project_id) keyOut.project_id = k.project_id;
+if (k.location) keyOut.location = k.location;
 if (k.remark) keyOut.remark = k.remark;
 return keyOut;
 }),

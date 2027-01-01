@@ -41,6 +41,18 @@ const vertexMultiRegionModels = [
 ];
 const vertexRegionModels = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
+// The address a key with its own project is asked at; as the node builds it.
+export function vertexKeyBase(baseUrl, key) {
+  const project = String(key?.project_id || '').trim();
+  if (!project || !vertexMode(baseUrl)) return baseUrl;
+  const given = String(key?.location || '').trim();
+  const location = /^[a-z]+(-[a-z0-9]+)*$/.test(given) ? given : 'global';
+  const host = location === 'global' ? 'aiplatform.googleapis.com'
+    : location === 'us' || location === 'eu' ? `aiplatform.${location}.rep.googleapis.com` : `${location}-aiplatform.googleapis.com`;
+  const openai = /\/endpoints\/openapi\/*$/.test(baseUrl) ? '/endpoints/openapi' : '';
+  return `https://${host}/v1/projects/${encodeURIComponent(project)}/locations/${location}${openai}`;
+}
+
 export function vertexModels(location) {
   if (!location || location === 'global') return [...vertexGlobalModels];
   if (location === 'us') return ['gemini-helium', ...vertexMultiRegionModels];

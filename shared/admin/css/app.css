@@ -1341,6 +1341,11 @@ button.row {
   overflow-wrap: anywhere;
 }
 
+/* Vertex 的 Key 多两栏：项目 ID、位置，放不下时换行。 */
+.kadd--vertex { flex-wrap: wrap; }
+.kadd--vertex .kadd-prj { flex: 2 1 12rem; }
+.kadd--vertex .kadd-loc { flex: 1 1 8rem; }
+
 .dialog-fields .fields--start {
   justify-content: flex-start;
 }

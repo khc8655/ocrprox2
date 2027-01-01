@@ -1,6 +1,6 @@
 import { checkAdminAuth, isMaskedSecret, resolveKvBinding, resolveEnv, loadConfig, findUnmaskedKey } from '../../lib/config.js';
 import { getPresetMap } from '../../lib/presets.js';
-import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, vertexMode, vertexModels, vertexProbeModel } from '../../lib/models.js';
+import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, vertexMode, vertexModels, vertexProbeModel, vertexKeyBase } from '../../lib/models.js';
 
 const isMaskedKey = isMaskedSecret;
 
@@ -52,6 +52,7 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
         apiKey = resolvedKey;
         const presets = getPresetMap();
         baseUrl = prov.base_url || presets[prov.preset_id || provider]?.base_url || '';
+        baseUrl = vertexKeyBase(baseUrl, (prov.api_keys || []).find((k) => k?.key === resolvedKey));
         apiType = prov.api_type || apiType;
       } else {
         baseUrl = baseUrl || prov.base_url;

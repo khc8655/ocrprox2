@@ -58,11 +58,14 @@ export async function handleVaultFetchRequest(request, env, kv) {
   );
 
   const matchedKeys = {};
+  // A Vertex key travels with the project it belongs to.
+  const keyMeta = {};
   for (const k of pData.api_keys || []) {
     if (!k || !k.enabled || k.origin === 'local' || k.is_local) continue;
     const lbl = k.label || k.id;
     if (targetLabels.size === 0 || targetLabels.has(lbl)) {
       matchedKeys[lbl] = k.key;
+      if (k.project_id) keyMeta[lbl] = { project_id: k.project_id, location: k.location || '' };
     }
   }
 
@@ -100,6 +103,7 @@ export async function handleVaultFetchRequest(request, env, kv) {
         adapter_rules: rules || {},
         rule_hash: ruleHash(rules || {}, pData),
         keys: matchedKeys,
+        key_meta: keyMeta,
       },
     }),
     { status: 200, headers: { 'content-type': 'application/json' } }

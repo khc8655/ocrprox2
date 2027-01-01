@@ -215,7 +215,8 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 
 	client := s.probeClient(testKeyTimeout)
 	start := time.Now()
-	upResp, doErr := upstream.Do(client, upReq, baseURL, key.Key)
+	upReq, keyBase := upstream.VertexKeyTarget(upReq, baseURL, key)
+	upResp, doErr := upstream.Do(client, upReq, keyBase, key.Key)
 	latency := time.Since(start).Milliseconds()
 	resp.LatencyMS = latency
 

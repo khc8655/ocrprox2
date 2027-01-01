@@ -58,7 +58,7 @@
       g(`ed_p_${pId}_auto`), endpointValues(`ed_p_${pId}`),
       ...providerAdvancedValues(`ed_p_${pId}`),
       String(p.enabled !== false),
-      (p.api_keys || []).map((k) => [k.label || '', k.enabled !== false, k.weight || 1, k.max_rpm || 0]),
+      (p.api_keys || []).map((k) => [k.label || '', k.enabled !== false, k.weight || 1, k.max_rpm || 0, k.project_id || '', k.location || '']),
     ]);
   }
 
@@ -307,7 +307,6 @@
           </div>
           ${versionDate ? `<div class="text-xs text-muted mt-1">${eh(versionDate)}</div>` : ''}
         </div>` : ''}
-        ${parseVertexAddress(p.base_url) ? vertexFields(`ed_p_${pId}`, p.base_url, lockAttr) : ''}
         ${generic ? providerEndpointFields(`ed_p_${pId}`, p, lockAttr) : `
           ${providerAddressField(`ed_p_${pId}_base`, baseLabel, p.base_url, baseDefault, lockAttr)}
           ${(p.anthropic_base_url || antDefault) ? providerAddressField(`ed_p_${pId}_ant`, 'Anthropic 独立地址', p.anthropic_base_url, antDefault, lockAttr) : ''}`}
@@ -323,6 +322,10 @@
                 <div><input class="input privacy-mask" id="edit_key_secret_${pId}" name="secret" type="password" placeholder="留空保留原 Key" autocomplete="new-password"></div>
               <label for="edit_key_rpm_${pId}">每分钟请求上限</label>
               <div><input class="input input--short" id="edit_key_rpm_${pId}" name="rpm" type="number" min="0" step="1" placeholder="不限"></div>
+              ${parseVertexAddress(p.base_url) ? `<label for="edit_key_prj_${pId}">项目 ID</label>
+              <div><input class="input input--code" id="edit_key_prj_${pId}" name="project" placeholder="这把 Key 所属的项目，可不填" autocomplete="off"></div>
+              <label for="edit_key_loc_${pId}">位置</label>
+              <div><input class="input input--code" id="edit_key_loc_${pId}" name="location" placeholder="global" list="edit_key_locs_${pId}" autocomplete="off">${vertexLocations(`edit_key_locs_${pId}`)}</div>` : ''}
               <div class="col-full form-actions">
                 <button class="btn btn--ghost" data-cancel-key-edit type="button">取消</button>
                 <button class="btn btn--primary" type="submit">确定</button>
@@ -330,9 +333,11 @@
             </form>
             <details class="kadd-details">
               <summary>添加 Key</summary>
-              <form class="kadd">
+              <form class="kadd${parseVertexAddress(p.base_url) ? ' kadd--vertex' : ''}">
                 <input class="input kadd-lbl" id="new_key_lbl_${pId}" aria-label="Key 名称" placeholder="Key 名称" autocomplete="off" required>
                 <input class="input kadd-val input--code privacy-mask" id="new_key_val_${pId}" type="password" aria-label="API Key" placeholder="API Key" autocomplete="new-password" required>
+                ${parseVertexAddress(p.base_url) ? `<input class="input input--code kadd-prj" id="new_key_prj_${pId}" aria-label="项目 ID" placeholder="项目 ID（可不填）" autocomplete="off">
+                <input class="input input--code kadd-loc" id="new_key_loc_${pId}" aria-label="位置" placeholder="位置（global）" list="new_key_locs_${pId}" autocomplete="off">${vertexLocations(`new_key_locs_${pId}`)}` : ''}
                 <button class="btn" id="btn_add_key_${pId}" type="submit">添加</button>
               </form>
             </details>
@@ -354,7 +359,6 @@
       </div>`;
 
     mountEndpoints(`ed_p_${pId}`, p, isVaultProv, meta);
-    mountVertexFields(`ed_p_${pId}`);
     mountProviderAdvanced(`ed_p_${pId}`, p, isVaultProv);
 
     const footLeft = $('providerDialogFootLeft');
@@ -507,6 +511,7 @@
         </div>
         <div class="krow-s">
           ${renderKeyCell(k, vaultKey, idx)}
+          ${k.project_id ? lineText(`· 项目 ${k.project_id}${k.location ? `（${k.location}）` : ''}`) : ''}
           ${refs.length ? lineText('· 用于 ' + refs.length + ' 个模型') : ''}
           ${lastUsed ? lineText(lastUsed) : ''}
         </div>
@@ -619,7 +624,8 @@
 
   function localKeyEditDirty(form) {
     if (!form || form.hidden || !form.dataset.keyRef) return false;
-    const { key_name: name, rpm, secret } = form.elements;
+    const { key_name: name, rpm, secret, project, location } = form.elements;
+    if ([project, location].some((field) => field?.dataset.edited && field.value.trim() !== field.defaultValue)) return true;
     return Boolean((name.dataset.edited && name.value.trim() !== name.defaultValue) ||
       (rpm.dataset.edited && Number(rpm.value) !== Number(rpm.defaultValue)) || enteredProviderKeyDraft(secret));
   }
@@ -631,10 +637,15 @@
     return true;
   }
 
+  function keyEditFields(form) {
+    const { key_name: name, rpm, secret, project, location } = form.elements;
+    return [name, rpm, secret, project, location].filter(Boolean);
+  }
+
   function closeLocalKeyEdit(form) {
     form.reset();
     delete form.dataset.keyRef;
-    for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) delete field.dataset.edited;
+    for (const field of keyEditFields(form)) delete field.dataset.edited;
     form.hidden = true;
   }
 
@@ -643,7 +654,12 @@
     if (focusPendingLocalKeyEdit(form)) return;
     form.reset();
     form.dataset.keyRef = key.id || key.label;
-    for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) delete field.dataset.edited;
+    for (const field of keyEditFields(form)) delete field.dataset.edited;
+    const { project, location } = form.elements;
+    if (project) {
+      project.value = project.defaultValue = key.project_id || '';
+      location.value = location.defaultValue = key.location || '';
+    }
     form.elements.key_name.value = form.elements.key_name.defaultValue = key.label || key.id;
     form.elements.rpm.value = form.elements.rpm.defaultValue = key.max_rpm || '';
     form.elements.secret.disabled = key.auth_type === 'oauth_device';
@@ -686,7 +702,7 @@
       if (!button.disabled) closeLocalKeyEdit(form);
     });
     rejectMultilineKeyPaste(form.elements.secret);
-    for (const field of [form.elements.key_name, form.elements.rpm, form.elements.secret]) watchProviderKeyDraft(field);
+    for (const field of keyEditFields(form)) watchProviderKeyDraft(field);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (button.disabled || form.hidden || !form.dataset.keyRef) return;
@@ -710,6 +726,11 @@
       if (secret && secret !== key.key) {
         edited.key = secret;
         delete edited.last_test;
+      }
+      if (form.elements.project) {
+        if (!setKeyProject(edited, form.elements.project.value, form.elements.location.value)) return;
+        // 换了项目，之前的校验结论不再算数。
+        if (edited.project_id !== key.project_id || edited.location !== key.location) delete edited.last_test;
       }
       if (isVaultProv) {
         const next = structuredClone(current);
@@ -927,6 +948,9 @@
         const newOrigin = isVaultProv ? 'local' : (isHubMode() ? 'vault' : 'local');
         const parsed = namedApiKey(val, lbl, p.api_keys || [], newOrigin);
         if (parsed.error) return toast(parsed.error, 'warn');
+        const project = q(`#new_key_prj_${pId}`);
+        const location = q(`#new_key_loc_${pId}`);
+        if (project && !setKeyProject(parsed.key, project.value, location.value)) return;
         const previousKeys = p.api_keys;
         p.api_keys = [...(previousKeys || []), parsed.key];
         if (isVaultProv) {
@@ -944,6 +968,7 @@
         }
         label.value = '';
         value.value = '';
+        if (project) project.value = location.value = '';
         delete label.dataset.edited;
         delete value.dataset.edited;
         label.focus();
@@ -1212,7 +1237,7 @@
       // Send the Key on screen, so one added but not yet saved is the one checked.
       const prov = state.config?.providers?.[pId];
       if (isHubMode() && prov?.base_url && k.key && !k.key.includes('*')) {
-        Object.assign(request, { api_key: k.key, base_url: prov.base_url, api_type: prov.api_type });
+        Object.assign(request, { api_key: k.key, base_url: keyAddress(prov, k), api_type: prov.api_type });
       }
       const res = await window.HOST.verifyKey(request);
       if (res?.persisted && res.last_test) k.last_test = res.last_test;
@@ -2039,7 +2064,9 @@
       for (const node of [box, box?.previousElementSibling, field('count').closest('details')]) {
         if (node) { node.hidden = native; node.classList.toggle('hidden', native); }
       }
-      field('resolved').textContent = resolved ? scrubUiText(resolved) : cfg.base_url ? '请检查接口地址' : '请先填写接口地址';
+      const ownProject = native && (p.api_keys || []).some((key) => key?.project_id);
+      field('resolved').textContent = resolved ? scrubUiText(resolved) + (ownProject ? '（填了项目 ID 的 Key 改用它的项目地址）' : '')
+        : cfg.base_url ? '请检查接口地址' : '请先填写接口地址';
       field('copy').disabled = !resolved;
       field('hint').textContent = cfg.auto_complete ? '自动识别标准接口后缀' : '未单独配置的接口直接使用所填地址';
       field('warning').hidden = !hosts.size;
@@ -2101,35 +2128,35 @@
     return Boolean(found && !found.openai);
   }
 
-  function vertexFields(prefix, address, lock = '', hidden = false) {
-    const now = parseVertexAddress(address) || { project: '', location: '' };
-    const hide = hidden ? ' hidden' : '';
-    const cls = hidden ? ' class="hidden"' : '';
-    return `<label for="${prefix}_vx_project" id="${prefix}_vx_project_label"${cls}${hide}>项目 ID</label>
-      <div id="${prefix}_vx_project_row"${cls}${hide}><input class="input input--code" id="${prefix}_vx_project" value="${eh(now.project)}" placeholder="不填用 Express 地址" autocomplete="off"${lock}></div>
-      <label for="${prefix}_vx_location" id="${prefix}_vx_location_label"${cls}${hide}>位置</label>
-      <div id="${prefix}_vx_location_row"${cls}${hide}><input class="input input--code" id="${prefix}_vx_location" value="${eh(now.location)}" placeholder="global（也可填 us、eu、us-central1）" list="${prefix}_vx_locations" autocomplete="off"${lock}>
-        <datalist id="${prefix}_vx_locations"><option value="global"></option><option value="us"></option><option value="eu"></option><option value="us-central1"></option></datalist></div>`;
+  // 添加供应商时第一把 Key 的项目和位置。
+  function vertexFields(prefix) {
+    return `<label for="${prefix}_vx_project" id="${prefix}_vx_project_label" class="hidden" hidden>项目 ID</label>
+      <div id="${prefix}_vx_project_row" class="hidden" hidden><input class="input input--code" id="${prefix}_vx_project" placeholder="可不填；填这把 Key 所属的项目" autocomplete="off"></div>
+      <label for="${prefix}_vx_location" id="${prefix}_vx_location_label" class="hidden" hidden>位置</label>
+      <div id="${prefix}_vx_location_row" class="hidden" hidden><input class="input input--code" id="${prefix}_vx_location" placeholder="global（也可填 us、eu、us-central1）" list="${prefix}_vx_locations" autocomplete="off">${vertexLocations(`${prefix}_vx_locations`)}</div>`;
   }
 
-  function mountVertexFields(prefix) {
-    const project = $(`${prefix}_vx_project`);
-    const location = $(`${prefix}_vx_location`);
-    const base = $(`${prefix}_base`);
-    if (!project || !location || !base) return;
-    const compose = () => {
-      const now = parseVertexAddress(base.value);
-      base.value = vertexAddress(project.value.trim(), location.value.trim(), now?.openai || '');
-      base.dispatchEvent(new Event('input'));
-    };
-    project.addEventListener('input', compose);
-    location.addEventListener('input', compose);
-    base.addEventListener('input', () => {
-      const now = parseVertexAddress(base.value);
-      if (!now) return;
-      if (project.value.trim() !== now.project) project.value = now.project;
-      if (now.project && location.value.trim() !== now.location) location.value = now.location;
-    });
+  function vertexLocations(id) {
+    return `<datalist id="${id}"><option value="global"></option><option value="us"></option><option value="eu"></option><option value="us-central1"></option></datalist>`;
+  }
+
+  // 把项目和位置写到 Key 上；不合法时提示并返回 false。
+  function setKeyProject(key, project, location) {
+    const prj = project.trim();
+    const loc = location.trim();
+    if (prj && !VERTEX_PROJECT.test(prj)) { toast('项目 ID 只能用小写字母、数字和 - . :', 'warn'); return false; }
+    if (loc && !VERTEX_LOCATION.test(loc)) { toast('位置请填 global、us、eu 或 us-central1 这样的区域', 'warn'); return false; }
+    if (loc && !prj) { toast('填了位置时请同时填项目 ID', 'warn'); return false; }
+    if (prj) key.project_id = prj; else delete key.project_id;
+    if (loc) key.location = loc; else delete key.location;
+    return true;
+  }
+
+  // 这把 Key 实际请求的接口地址。
+  function keyAddress(provider, key) {
+    const found = parseVertexAddress(provider.base_url);
+    if (!found || !key?.project_id) return provider.base_url;
+    return vertexAddress(key.project_id, key.location, found.openai) || provider.base_url;
   }
 
   function providerAddressField(id, label, value, placeholder, lock = '') {
@@ -2325,11 +2352,11 @@
       </div>
       <div class="form-2col dialog-fields" id="newProvForm">
         <label for="newProvName">名称</label><div><input class="input" id="newProvName" autocomplete="off" required></div>
-        ${vertexFields('add_p', '', '', true)}
         ${providerEndpointFields('add_p', {})}
         ${endpointOptions('add_p', {})}
         <label for="newProvKeyName">Key 名称</label><div><input class="input" id="newProvKeyName" autocomplete="off" required></div>
         <label for="newProvApiKey">API Key</label><div><input class="input input--code privacy-mask" id="newProvApiKey" type="password" autocomplete="new-password" required></div>
+        ${vertexFields('add_p')}
         ${isHubMode() ? '' : '<label>模型列表</label><div class="fields"><input type="hidden" id="addProvProbeModels"><span class="text-xs text-muted">添加后从上游拉取</span></div>'}
         ${providerAdvanced('add_p', {})}
       </div>
@@ -2353,7 +2380,6 @@
       },
     });
     head.replaceChildren(modes.el);
-    mountVertexFields('add_p');
     $('addProviderFootLeft').innerHTML = '<button type="button" class="btn btn--ghost" id="btnProvSourceToggle" hidden>从中枢拉取</button>';
     const footRight = $('addProviderFootRight');
     if (footRight) {
@@ -2494,6 +2520,7 @@
     if (parsed.error) return toast(parsed.error, 'warn');
     const mode = $('newProvForm').dataset.google || '';
     if (mode === 'vertex' && !parseVertexAddress($('add_p_base').value)) return toast('请检查项目 ID、位置和接口地址', 'warn');
+    if (mode === 'vertex' && !setKeyProject(parsed.key, $('add_p_vx_project').value, $('add_p_vx_location').value)) return;
     const newProv = { id, name, preset_id: GOOGLE_MODES[mode]?.preset || 'custom', enabled: true, origin: defOrigin, api_keys: [parsed.key] };
     if (!readProviderEndpoints('add_p', newProv) || !readProviderAdvanced('add_p', newProv, true)) return;
     state.config.providers[id] = newProv;

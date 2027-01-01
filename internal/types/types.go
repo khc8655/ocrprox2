@@ -61,15 +61,19 @@ type ProviderConfig struct {
 
 // KeyEntry 单把 API Key 或 OAuth 凭证条目
 type KeyEntry struct {
-	ID        string     `json:"id,omitempty"` // 稳定短 ID（如未指定则取 label 或 key 指纹前 8 位）
-	Label     string     `json:"label"`        // 1 代兼容标签名（如 "hk-pool-01"）
-	Key       string     `json:"key"`          // 明文 API Key 或 OAuth AccessToken
-	Enabled   bool       `json:"enabled"`
-	Remark    string     `json:"remark,omitempty"`
-	Weight    int        `json:"weight,omitempty"`
-	MaxRPM    int        `json:"max_rpm,omitempty"`
-	Origin    string     `json:"origin,omitempty"`    // "vault" | "local"
-	AuthType  string     `json:"auth_type,omitempty"` // "api_key" (默认) | "oauth_device"
+	ID       string `json:"id,omitempty"` // 稳定短 ID（如未指定则取 label 或 key 指纹前 8 位）
+	Label    string `json:"label"`        // 1 代兼容标签名（如 "hk-pool-01"）
+	Key      string `json:"key"`          // 明文 API Key 或 OAuth AccessToken
+	Enabled  bool   `json:"enabled"`
+	Remark   string `json:"remark,omitempty"`
+	Weight   int    `json:"weight,omitempty"`
+	MaxRPM   int    `json:"max_rpm,omitempty"`
+	Origin   string `json:"origin,omitempty"`    // "vault" | "local"
+	AuthType string `json:"auth_type,omitempty"` // "api_key" (默认) | "oauth_device"
+	// ProjectID and Location are Vertex AI's: the Google Cloud project this
+	// key belongs to. Empty keeps the provider's address.
+	ProjectID string     `json:"project_id,omitempty"`
+	Location  string     `json:"location,omitempty"`
 	OAuthMeta *OAuthMeta `json:"oauth_meta,omitempty"`
 	// LastTest is the latest credential verification for the Full console.
 	LastTest *KeyLastTest `json:"last_test,omitempty"`

@@ -755,6 +755,9 @@ func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 						if inK.Remark != "" {
 							exP.APIKeys[i].Remark = inK.Remark
 						}
+						if inK.ProjectID != "" {
+							exP.APIKeys[i].ProjectID, exP.APIKeys[i].Location = inK.ProjectID, inK.Location
+						}
 						break
 					}
 				}
@@ -1141,7 +1144,8 @@ func (s *Server) handleTestCandidate(w http.ResponseWriter, r *http.Request) {
 	client := s.outboundClient(20 * time.Second)
 
 	start := time.Now()
-	resp, err := upstream.Do(client, upReq, baseURL, apiKey)
+	upReq, keyBase := upstream.VertexKeyTarget(upReq, baseURL, keyWithSecret(prov, apiKey))
+	resp, err := upstream.Do(client, upReq, keyBase, apiKey)
 	ms := time.Since(start).Milliseconds()
 
 	if err != nil {
@@ -1379,7 +1383,8 @@ func (s *Server) handleTestAgentModel(w http.ResponseWriter, r *http.Request) {
 			client := s.outboundClient(15 * time.Second)
 
 			start := time.Now()
-			resp, err := upstream.Do(client, upReq, pBaseURL, apiKey)
+			upReq, keyBase := upstream.VertexKeyTarget(upReq, pBaseURL, keyWithSecret(prov, apiKey))
+			resp, err := upstream.Do(client, upReq, keyBase, apiKey)
 			lat := time.Since(start).Milliseconds()
 
 			if err != nil {
@@ -1783,7 +1788,8 @@ func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers m
 		req.Header.Set(name, value)
 	}
 	start := time.Now()
-	resp, err := upstream.Do(s.outboundClient(15*time.Second), req, baseURL, secret)
+	req, keyBase := upstream.VertexKeyTarget(req, baseURL, keyWithSecret(prov, secret))
+	resp, err := upstream.Do(s.outboundClient(15*time.Second), req, keyBase, secret)
 	result.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		result.Status = http.StatusBadGateway
@@ -1866,6 +1872,19 @@ func probeFailure(resp *http.Response, secret string) string {
 		said = string(runes[:160]) + "…"
 	}
 	return message + "：" + said
+}
+
+// keyWithSecret is the saved key a probe is about to use, if it is one.
+func keyWithSecret(prov *types.ProviderConfig, secret string) *types.KeyEntry {
+	if prov == nil || secret == "" {
+		return nil
+	}
+	for _, key := range prov.APIKeys {
+		if key != nil && key.Key == secret {
+			return key
+		}
+	}
+	return nil
 }
 
 func probeModelID(baseURL, model string) string {
@@ -1976,7 +1995,8 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 
 	client := s.outboundClient(15 * time.Second)
 
-	resp, err := upstream.Do(client, upReq, resolvedBaseURL, req.APIKey)
+	upReq, keyBase := upstream.VertexKeyTarget(upReq, resolvedBaseURL, keyWithSecret(storedProv, req.APIKey))
+	resp, err := upstream.Do(client, upReq, keyBase, req.APIKey)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -2082,6 +2102,10 @@ func decodeVaultProviderConfig(provID string, raw json.RawMessage) (*types.Provi
 	var extra struct {
 		Enabled *bool             `json:"enabled"`
 		Keys    map[string]string `json:"keys"`
+		KeyMeta map[string]struct {
+			ProjectID string `json:"project_id"`
+			Location  string `json:"location"`
+		} `json:"key_meta"`
 	}
 	_ = json.Unmarshal(raw, &extra)
 	if pc.ID == "" {
@@ -2111,17 +2135,20 @@ func decodeVaultProviderConfig(provID string, raw json.RawMessage) (*types.Provi
 						k.Key = secret
 					}
 					k.Origin = "vault"
+					k.ProjectID, k.Location = extra.KeyMeta[lbl].ProjectID, extra.KeyMeta[lbl].Location
 					matched = true
 					break
 				}
 			}
 			if !matched {
 				pc.APIKeys = append(pc.APIKeys, &types.KeyEntry{
-					ID:      lbl,
-					Label:   lbl,
-					Key:     secret,
-					Origin:  "vault",
-					Enabled: true,
+					ID:        lbl,
+					Label:     lbl,
+					Key:       secret,
+					Origin:    "vault",
+					Enabled:   true,
+					ProjectID: extra.KeyMeta[lbl].ProjectID,
+					Location:  extra.KeyMeta[lbl].Location,
 				})
 			}
 		}

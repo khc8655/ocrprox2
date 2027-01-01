@@ -49,11 +49,13 @@ const targetLabels = new Set(
 Array.isArray(keys) ? keys : (key_label ? [key_label] : [])
 );
 const matchedKeys = {};
+const keyMeta = {};
 for (const k of pData.api_keys || []) {
 if (!k || !k.enabled || k.origin === 'local' || k.is_local) continue;
 const lbl = k.label || k.id;
 if (targetLabels.size === 0 || targetLabels.has(lbl)) {
 matchedKeys[lbl] = k.key;
+if (k.project_id) keyMeta[lbl] = { project_id: k.project_id, location: k.location || '' };
 }
 }
 const presetsMap = getPresetMap();
@@ -83,6 +85,7 @@ rpm_per_key: Number(pData.rpm_per_key) || 0,
 adapter_rules: rules || {},
 rule_hash: ruleHash(rules || {}, pData),
 keys: matchedKeys,
+key_meta: keyMeta,
 },
 }),
 { status: 200, headers: { 'content-type': 'application/json' } }
