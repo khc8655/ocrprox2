@@ -36,6 +36,20 @@ func NewDefaultEngine() *DefaultEngine {
 // ResolveAdapterRules returns provider.AdapterRules when present, or falls back to
 // built-in preset rules when provider.PresetID is set.
 func ResolveAdapterRules(prov *types.ProviderConfig) *types.AdapterRules {
+	rules := configuredRules(prov)
+	if rules == nil || prov == nil || !upstream.IsVertexNative(prov.BaseURL) {
+		return rules
+	}
+	// Native Vertex has its own converter (internal/upstream), so the rules
+	// that reshape OpenAI-compatible traffic are off. Headers, endpoints,
+	// aliases and parameter settings still apply.
+	native := *rules
+	native.GeminiCompat, native.RescueFromText, native.NormalizeChoiceToString = false, false, false
+	native.ThoughtTagMarker, native.ReasoningFields = "", nil
+	return &native
+}
+
+func configuredRules(prov *types.ProviderConfig) *types.AdapterRules {
 	if prov == nil {
 		return nil
 	}
@@ -155,7 +169,8 @@ func (e *DefaultEngine) PrepareRequest(
 	// large body does, which also avoids AST heap expansion in 64MB containers.
 	// A second "model" member would survive the splice, so that body is parsed.
 	large := len(reqBody) > 512*1024
-	if large || rules == nil && bytes.Count(reqBody, []byte(`"model"`)) == 1 && json.Valid(reqBody) {
+	vertex := provider != nil && upstream.IsVertexNative(provider.BaseURL)
+	if !vertex && (large || rules == nil && bytes.Count(reqBody, []byte(`"model"`)) == 1 && json.Valid(reqBody)) {
 		needsComplex := false
 		if rules != nil {
 			if rules.GeminiCompat || rules.StripReasoningEnabled || len(rules.StripParams) > 0 || len(rules.RenameParams) > 0 || len(rules.OverrideParams) > 0 ||
@@ -341,7 +356,7 @@ func (e *DefaultEngine) PrepareRequest(
 
 	// 9. Gemini Compatibility & Signature Restoration
 	activeModel, _ := bodyMap["model"].(string)
-	isGeminiCompat := (rules != nil && rules.GeminiCompat) || strings.Contains(strings.ToLower(activeModel), "gemini")
+	isGeminiCompat := !vertex && ((rules != nil && rules.GeminiCompat) || strings.Contains(strings.ToLower(activeModel), "gemini"))
 	keepSigs := isGeminiCompat || (rules != nil && (rules.ThinkingPolicy == "passback_required" || rules.AnthropicPassbackReq))
 	if isGeminiCompat {
 		ApplyGeminiThinking(bodyMap, activeModel)
@@ -359,6 +374,9 @@ func (e *DefaultEngine) PrepareRequest(
 				}
 			}
 		}
+	} else if vertex {
+		// The converter still needs the signatures carried in tool call ids.
+		RestoreSignatures(bodyMap, true)
 	} else if rules != nil || bytes.Contains(reqBody, []byte(SigSep)) {
 		RestoreSignatures(bodyMap, keepSigs)
 	}

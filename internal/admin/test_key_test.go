@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,21 +79,27 @@ func (f probeTransport) RoundTrip(r *http.Request) (*http.Response, error) { ret
 func TestAdminServer_GoogleAdaptersUseSeparateCatalogAndInferencePaths(t *testing.T) {
 	for _, tc := range []struct {
 		name, base, listURL, listBody, inputModel, wireModel string
+		listed                                               []string
 	}{
-		{"studio", "https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai/models", `{"data":[{"id":"gemini-3.8-flash"}]}`, "models/gemini-3.8-flash", "gemini-3.8-flash"},
-		{"vertex", "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/endpoints/openapi", "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100", `{"publisherModels":[{"name":"publishers/google/models/gemini-3.8-flash"},{"name":"publishers/google/models/gemma-example"},{"name":"publishers/google/models/gemini-3.8-flash"}]}`, "gemini-3.8-flash", "google/gemini-3.8-flash"},
+		{"studio", "https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai/models", `{"data":[{"id":"gemini-3.8-flash"}]}`, "models/gemini-3.8-flash", "gemini-3.8-flash", []string{"gemini-3.8-flash"}},
+		{"vertex", "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/endpoints/openapi", "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/publishers/google/models/gemini-2.5-flash:countTokens", `{"totalTokens":1}`, "gemini-3.8-flash", "google/gemini-3.8-flash", []string{"google/gemini-2.5-pro", "google/gemini-2.5-flash", "google/gemini-2.5-flash-lite"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _, _, mux, _ := newTestKeyServer(t, tc.base)
 			var methods []string
 			var emptyReply bool
 			srv.SetHTTPClient(&http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
-				methods = append(methods, r.Method)
 				if r.Header.Get("Authorization") != "Bearer "+testKeySecret || r.Header.Get("x-goog-api-key") != "" {
 					t.Error("expected Bearer authentication")
 				}
 				rec := httptest.NewRecorder()
-				switch r.Method {
+				// A Vertex listing checks the credential with a token count.
+				method := r.Method
+				if strings.HasSuffix(r.URL.Path, ":countTokens") {
+					method = http.MethodGet
+				}
+				methods = append(methods, method)
+				switch method {
 				case http.MethodGet:
 					if r.URL.String() != tc.listURL {
 						t.Errorf("catalog URL = %s, want %s", r.URL, tc.listURL)
@@ -131,7 +138,7 @@ func TestAdminServer_GoogleAdaptersUseSeparateCatalogAndInferencePaths(t *testin
 				rec := httptest.NewRecorder()
 				mux.ServeHTTP(rec, req)
 				var result verifyKeyResponse
-				if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || !result.OK || result.Models == nil || len(*result.Models) != 1 || (*result.Models)[0] != tc.wireModel {
+				if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || !result.OK || result.Models == nil || !slices.Equal(*result.Models, tc.listed) {
 					t.Fatalf("%s returned %d %s", endpoint, rec.Code, rec.Body.String())
 				}
 				if endpoint == "verify-key" && (!result.Valid || !result.Persisted) {

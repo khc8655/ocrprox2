@@ -57,204 +57,6 @@ func vertexGenerate(client *http.Client, req *http.Request, base *url.URL) (*htt
 	return vertexChatResponse(resp, model, stream, max(1, int(candidates))), nil
 }
 
-func vertexChatBody(chat vertexObject, model string) ([]byte, error) {
-	var system, contents []vertexObject
-	toolNames := make(map[string]string)
-	messages, _ := chat["messages"].([]any)
-	for _, raw := range messages {
-		message, _ := raw.(vertexObject)
-		role, _ := message["role"].(string)
-		parts, err := vertexChatParts(message["content"])
-		if err != nil {
-			return nil, err
-		}
-		switch role {
-		case "system", "developer":
-			system = append(system, parts...)
-			continue
-		case "assistant":
-			role = "model"
-			calls, _ := message["tool_calls"].([]any)
-			for _, item := range calls {
-				call, _ := item.(vertexObject)
-				id, _ := call["id"].(string)
-				fn, _ := call["function"].(vertexObject)
-				name, _ := fn["name"].(string)
-				args, _ := fn["arguments"].(string)
-				var arguments vertexObject
-				if name == "" || json.Unmarshal([]byte(args), &arguments) != nil || arguments == nil {
-					return nil, fmt.Errorf("Vertex AI 工具调用的名称或参数无效")
-				}
-				toolNames[id] = name
-				part := vertexObject{"functionCall": vertexObject{"name": name, "args": arguments}}
-				extra, _ := call["extra_content"].(vertexObject)
-				google, _ := extra["google"].(vertexObject)
-				if signature, ok := google["thought_signature"].(string); ok && signature != "" {
-					part["thoughtSignature"] = signature
-				}
-				parts = append(parts, part)
-			}
-		case "tool":
-			role = "user"
-			id, _ := message["tool_call_id"].(string)
-			name := toolNames[id]
-			if name == "" {
-				return nil, fmt.Errorf("Vertex AI 工具响应缺少对应的调用")
-			}
-			result, isText := message["content"].(string)
-			if !isText {
-				return nil, fmt.Errorf("Vertex AI 工具响应需要文本内容")
-			}
-			parts = []vertexObject{{"functionResponse": vertexObject{"name": name, "response": vertexObject{"output": result}}}}
-		case "user":
-		default:
-			return nil, fmt.Errorf("Vertex AI Chat 消息角色无效")
-		}
-		if len(parts) > 0 {
-			if len(contents) > 0 && contents[len(contents)-1]["role"] == role {
-				last := contents[len(contents)-1]
-				last["parts"] = append(last["parts"].([]vertexObject), parts...)
-			} else {
-				contents = append(contents, vertexObject{"role": role, "parts": parts})
-			}
-		}
-	}
-	if len(contents) == 0 {
-		return nil, fmt.Errorf("Vertex AI Chat 请求缺少消息内容")
-	}
-	body := vertexObject{"contents": contents}
-	if len(system) > 0 {
-		body["systemInstruction"] = vertexObject{"parts": system}
-	}
-	if err := vertexChatTools(chat, body); err != nil {
-		return nil, err
-	}
-	config := vertexObject{}
-	for from, to := range map[string]string{"temperature": "temperature", "top_p": "topP", "max_tokens": "maxOutputTokens", "max_completion_tokens": "maxOutputTokens", "n": "candidateCount", "seed": "seed"} {
-		if value, ok := chat[from]; ok && (from != "max_tokens" || chat["max_completion_tokens"] == nil) {
-			config[to] = value
-		}
-	}
-	if stop, ok := chat["stop"].(string); ok {
-		config["stopSequences"] = []string{stop}
-	} else if stops, ok := chat["stop"].([]any); ok {
-		config["stopSequences"] = stops
-	}
-	if format, _ := chat["response_format"].(vertexObject); format != nil {
-		switch format["type"] {
-		case "json_object":
-			config["responseMimeType"] = "application/json"
-		case "json_schema":
-			schema, _ := format["json_schema"].(vertexObject)
-			config["responseMimeType"], config["responseJsonSchema"] = "application/json", schema["schema"]
-		}
-	}
-	if thinking := vertexThinkingConfig(chat, model); len(thinking) != 0 {
-		config["thinkingConfig"] = thinking
-	}
-	if len(config) > 0 {
-		body["generationConfig"] = config
-	}
-	return json.Marshal(body)
-}
-
-func vertexChatParts(content any) ([]vertexObject, error) {
-	if text, ok := content.(string); ok && text != "" {
-		return []vertexObject{{"text": text}}, nil
-	}
-	var parts []vertexObject
-	items, _ := content.([]any)
-	for _, item := range items {
-		part, _ := item.(vertexObject)
-		switch part["type"] {
-		case "text":
-			parts = append(parts, vertexObject{"text": part["text"]})
-		case "image_url":
-			image, _ := part["image_url"].(vertexObject)
-			imageURL, _ := image["url"].(string)
-			header, data, hasData := strings.Cut(imageURL, ",")
-			if !hasData || !strings.HasPrefix(header, "data:image/") || !strings.HasSuffix(header, ";base64") || data == "" {
-				return nil, fmt.Errorf("原生 Vertex AI 图片需要 Base64 data URL")
-			}
-			mime := strings.TrimSuffix(strings.TrimPrefix(header, "data:"), ";base64")
-			parts = append(parts, vertexObject{"inlineData": vertexObject{"mimeType": mime, "data": data}})
-		default:
-			return nil, fmt.Errorf("原生 Vertex AI 不支持此消息内容类型")
-		}
-	}
-	return parts, nil
-}
-
-func vertexChatTools(chat, body vertexObject) error {
-	var declarations []vertexObject
-	tools, _ := chat["tools"].([]any)
-	for _, raw := range tools {
-		tool, _ := raw.(vertexObject)
-		fn, _ := tool["function"].(vertexObject)
-		if tool["type"] != "function" || fn == nil {
-			return fmt.Errorf("原生 Vertex AI Chat 只支持 function 工具")
-		}
-		declaration := vertexObject{"name": fn["name"]}
-		if description, ok := fn["description"].(string); ok {
-			declaration["description"] = description
-		}
-		if params, ok := fn["parameters"].(vertexObject); ok {
-			declaration["parametersJsonSchema"] = params
-		}
-		declarations = append(declarations, declaration)
-	}
-	if len(declarations) == 0 {
-		return nil
-	}
-	body["tools"] = []vertexObject{{"functionDeclarations": declarations}}
-	var mode vertexObject
-	switch choice := chat["tool_choice"].(type) {
-	case string:
-		if choice == "required" {
-			mode = vertexObject{"mode": "ANY"}
-		} else if choice == "none" {
-			mode = vertexObject{"mode": "NONE"}
-		}
-	case vertexObject:
-		fn, _ := choice["function"].(vertexObject)
-		if name, ok := fn["name"].(string); ok {
-			mode = vertexObject{"mode": "ANY", "allowedFunctionNames": []string{name}}
-		}
-	}
-	if mode != nil {
-		body["toolConfig"] = vertexObject{"functionCallingConfig": mode}
-	}
-	return nil
-}
-
-func vertexThinkingConfig(chat vertexObject, model string) vertexObject {
-	extra, _ := chat["extra_body"].(vertexObject)
-	google, _ := extra["google"].(vertexObject)
-	thinking, _ := google["thinking_config"].(vertexObject)
-	config := vertexObject{}
-	effort, _ := chat["reasoning_effort"].(string)
-	if strings.HasPrefix(model, "gemini-2.5-") {
-		if budget, ok := thinking["thinking_budget"]; ok {
-			config["thinkingBudget"] = budget
-		} else if effort == "low" {
-			config["thinkingBudget"] = 0
-			if strings.HasPrefix(model, "gemini-2.5-pro") {
-				config["thinkingBudget"] = 128
-			}
-		}
-	} else if strings.HasPrefix(model, "gemini-3") || strings.HasPrefix(model, "gemini-4") {
-		if level, ok := thinking["thinking_level"].(string); ok {
-			config["thinkingLevel"] = strings.ToUpper(level)
-		} else if thinking["include_thoughts"] == false || effort == "low" {
-			config["thinkingLevel"] = "LOW"
-		}
-	}
-	if thinking["include_thoughts"] == true {
-		config["includeThoughts"] = true
-	}
-	return config
-}
-
 type vertexReply struct {
 	Candidates []struct {
 		Index   int `json:"index"`
@@ -273,7 +75,11 @@ type vertexReply struct {
 		Completion int64 `json:"candidatesTokenCount"`
 		Thoughts   int64 `json:"thoughtsTokenCount"`
 		Total      int64 `json:"totalTokenCount"`
+		Cached     int64 `json:"cachedContentTokenCount"`
 	} `json:"usageMetadata"`
+	PromptFeedback struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
 	Error vertexObject `json:"error"`
 }
 
@@ -315,12 +121,13 @@ func (e *vertexReplyEncoder) encode(payload []byte) ([]byte, error) {
 				index := e.toolIndex[candidate.Index]
 				call := vertexObject{
 					"id": fmt.Sprintf("call_%s_%d_%d", e.id, candidate.Index, index), "type": "function",
-					"function": vertexObject{"name": fn["name"], "arguments": string(args)},
+					"function": vertexObject{"name": vertexCallName(fn["name"]), "arguments": string(args)},
 				}
 				if e.stream {
 					call["index"] = index
 				}
 				if part.ThoughtSignature != "" {
+					call["id"] = call["id"].(string) + vertexSignatureSep + part.ThoughtSignature
 					call["extra_content"] = vertexObject{"google": vertexObject{"thought_signature": part.ThoughtSignature}}
 				}
 				e.toolIndex[candidate.Index]++
@@ -340,7 +147,7 @@ func (e *vertexReplyEncoder) encode(payload []byte) ([]byte, error) {
 		var finish any
 		switch candidate.FinishReason {
 		case "":
-		case "STOP":
+		case "STOP", "FINISH_REASON_UNSPECIFIED", "OTHER", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL":
 			finish = "stop"
 			if e.toolIndex[candidate.Index] > 0 {
 				finish = "tool_calls"
@@ -355,11 +162,20 @@ func (e *vertexReplyEncoder) encode(payload []byte) ([]byte, error) {
 		}
 		choices = append(choices, vertexObject{"index": candidate.Index, field: message, "finish_reason": finish})
 	}
+	// A refused prompt has no candidate: say so as a filtered answer.
+	if len(choices) == 0 && reply.PromptFeedback.BlockReason != "" {
+		for index := range e.expected {
+			message := vertexObject{"role": "assistant", "content": ""}
+			choices = append(choices, vertexObject{"index": index, field: message, "finish_reason": "content_filter"})
+			e.finished[index] = true
+		}
+	}
 	out := vertexObject{"id": "chatcmpl-vertex-" + e.id, "object": object, "model": e.model, "choices": choices}
 	if usage := reply.Usage; usage != nil {
 		out["usage"] = vertexObject{
 			"prompt_tokens": usage.Prompt, "completion_tokens": usage.Completion + usage.Thoughts, "total_tokens": usage.Total,
 			"completion_tokens_details": vertexObject{"reasoning_tokens": usage.Thoughts},
+			"prompt_tokens_details":     vertexObject{"cached_tokens": usage.Cached},
 		}
 	}
 	return json.Marshal(out)

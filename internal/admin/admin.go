@@ -1767,8 +1767,8 @@ func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers m
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	targetURL, vertex := modelListTarget(baseURL, prov)
-	if vertex && strings.ContainsAny(baseURL, "{}") && !strings.HasPrefix(strings.TrimSpace(secret), "{") {
+	targetURL := upstream.Resolve(prov, baseURL, "models")
+	if upstream.IsVertexProject(baseURL) && strings.ContainsAny(baseURL, "{}") && !strings.HasPrefix(strings.TrimSpace(secret), "{") {
 		result.Status = http.StatusBadRequest
 		result.Error = "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"
 		return result
@@ -1797,7 +1797,7 @@ func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers m
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		var list upstreamModelList
-		if readErr != nil || json.Unmarshal(body, &list) != nil || !list.recognized(vertex) {
+		if readErr != nil || json.Unmarshal(body, &list) != nil || !list.recognized() {
 			result.Reason = scheduler.ReasonBadResponse
 			result.Error = "upstream did not return a model list"
 			return result
@@ -1807,11 +1807,8 @@ func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers m
 			count = len(list.Models)
 		}
 		var models []string
-		if vertex || includeModels {
-			models = list.ids(vertex)
-		}
-		if vertex {
-			count = len(models)
+		if includeModels {
+			models = list.ids()
 		}
 		result.ModelsCount = &count
 		if includeModels {
@@ -1848,18 +1845,8 @@ func (s *Server) verifyCredential(ctx context.Context, baseURL string, headers m
 }
 
 type upstreamModelList struct {
-	Data            []json.RawMessage `json:"data"`
-	Models          []json.RawMessage `json:"models"`
-	PublisherModels []struct {
-		Name string `json:"name"`
-	} `json:"publisherModels"`
-}
-
-func modelListTarget(baseURL string, prov *types.ProviderConfig) (string, bool) {
-	if upstream.IsVertexProject(baseURL) {
-		return upstream.VertexCatalogURL, true
-	}
-	return upstream.Resolve(prov, baseURL, "models"), false
+	Data   []json.RawMessage `json:"data"`
+	Models []json.RawMessage `json:"models"`
 }
 
 func probeModelID(baseURL, model string) string {
@@ -1869,26 +1856,12 @@ func probeModelID(baseURL, model string) string {
 	return model
 }
 
-func (list upstreamModelList) recognized(vertex bool) bool {
-	if vertex {
-		return list.PublisherModels != nil
-	}
+func (list upstreamModelList) recognized() bool {
 	return list.Data != nil || list.Models != nil
 }
 
-func (list upstreamModelList) ids(vertex bool) []string {
+func (list upstreamModelList) ids() []string {
 	models := make([]string, 0, len(list.Data))
-	if vertex {
-		seen := make(map[string]bool)
-		for _, item := range list.PublisherModels {
-			id, ok := strings.CutPrefix(item.Name, "publishers/google/models/")
-			if ok && strings.HasPrefix(id, "gemini-") && !strings.Contains(id, "/") && !seen[id] {
-				models = append(models, upstream.VertexGeminiModel(id))
-				seen[id] = true
-			}
-		}
-		return models
-	}
 	for _, raw := range list.Data {
 		var item struct {
 			ID string `json:"id"`
@@ -1966,8 +1939,8 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetURL, vertex := modelListTarget(resolvedBaseURL, storedProv)
-	if vertex && strings.ContainsAny(resolvedBaseURL, "{}") && !strings.HasPrefix(strings.TrimSpace(req.APIKey), "{") {
+	targetURL := upstream.Resolve(storedProv, resolvedBaseURL, "models")
+	if upstream.IsVertexProject(resolvedBaseURL) && strings.ContainsAny(resolvedBaseURL, "{}") && !strings.HasPrefix(strings.TrimSpace(req.APIKey), "{") {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"})
 		return
@@ -2002,7 +1975,7 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var list upstreamModelList
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&list); err != nil || (vertex && !list.recognized(vertex)) {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&list); err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "failed to decode upstream json"})
 		return
@@ -2010,7 +1983,7 @@ func (s *Server) handleProbeModels(w http.ResponseWriter, r *http.Request) {
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":     true,
-		"models": list.ids(vertex),
+		"models": list.ids(),
 	})
 }
 

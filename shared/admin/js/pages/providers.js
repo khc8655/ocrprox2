@@ -276,7 +276,8 @@
 
     const version = effectivePresetVersion(p, meta);
     const [primaryProtocol] = providerProtocols({ api_type: p.api_type });
-    const baseLabel = primaryProtocol === 'unknown' ? '基础地址' : `${PROTOCOL_LABELS[primaryProtocol]} 地址`;
+    const baseLabel = parseVertexAddress(p.base_url) ? '接口地址'
+      : primaryProtocol === 'unknown' ? '基础地址' : `${PROTOCOL_LABELS[primaryProtocol]} 地址`;
     const versionDate = version && version === meta?.version ? meta.updated_at : '';
     const baseDefault = meta?.base_url || '';
     const antDefault = meta?.anthropic_base_url || '';
@@ -306,6 +307,7 @@
           </div>
           ${versionDate ? `<div class="text-xs text-muted mt-1">${eh(versionDate)}</div>` : ''}
         </div>` : ''}
+        ${parseVertexAddress(p.base_url) ? vertexFields(`ed_p_${pId}`, p.base_url, lockAttr) : ''}
         ${generic ? providerEndpointFields(`ed_p_${pId}`, p, lockAttr) : `
           ${providerAddressField(`ed_p_${pId}_base`, baseLabel, p.base_url, baseDefault, lockAttr)}
           ${(p.anthropic_base_url || antDefault) ? providerAddressField(`ed_p_${pId}_ant`, 'Anthropic 独立地址', p.anthropic_base_url, antDefault, lockAttr) : ''}`}
@@ -352,6 +354,7 @@
       </div>`;
 
     mountEndpoints(`ed_p_${pId}`, p, isVaultProv, meta);
+    mountVertexFields(`ed_p_${pId}`);
     mountProviderAdvanced(`ed_p_${pId}`, p, isVaultProv);
 
     const footLeft = $('providerDialogFootLeft');
@@ -2030,7 +2033,7 @@
       field('hint').textContent = cfg.auto_complete ? '自动识别标准接口后缀' : '未单独配置的接口直接使用所填地址';
       field('warning').hidden = !hosts.size;
       field('warning').textContent = hosts.size ? '跨域请求会将此供应商的 Key 发送至 ' + [...hosts].join('、') : '';
-      if (cfg.base_url.includes('aiplatform.googleapis.com')) {
+      if (parseVertexAddress(cfg.base_url)) {
         field('hint').textContent = 'Vertex 原生接口由专用适配器转换，预览显示转换前的地址';
       }
       if (original && snapshot() !== original && prefix !== 'add_p') field('hint').textContent = '请先保存地址，再校验 Key';
@@ -2060,6 +2063,61 @@
     update();
   }
 
+  // Vertex AI 只要项目 ID 和位置，接口地址由这两项拼出；地址框仍是唯一的保存值。
+  const VERTEX_EXPRESS_URL = 'https://aiplatform.googleapis.com/v1';
+  const VERTEX_PROJECT = /^(\{project_id\}|[a-z0-9][a-z0-9.:-]*)$/;
+  const VERTEX_LOCATION = /^[a-z]+(-[a-z0-9]+)*$/;
+
+  function parseVertexAddress(address) {
+    let url;
+    try { url = new URL(String(address || '').trim()); } catch (_) { return null; }
+    if (!/^aiplatform(\.(us|eu)\.rep)?\.googleapis\.com$|-aiplatform\.googleapis\.com$/.test(url.hostname)) return null;
+    const path = decodeURIComponent(url.pathname).replace(/\/+$/, '');
+    if (path === '/v1') return { project: '', location: '', openai: '' };
+    const found = /^\/v1(?:beta1)?\/projects\/([^/]+)\/locations\/([^/]+)(\/endpoints\/openapi)?$/.exec(path);
+    return found ? { project: found[1], location: found[2], openai: found[3] || '' } : null;
+  }
+
+  function vertexAddress(project, location, openai = '') {
+    if (!project) return VERTEX_EXPRESS_URL;
+    const at = location || 'global';
+    if (!VERTEX_PROJECT.test(project) || !VERTEX_LOCATION.test(at)) return '';
+    const host = at === 'global' ? 'aiplatform.googleapis.com'
+      : at === 'us' || at === 'eu' ? `aiplatform.${at}.rep.googleapis.com` : `${at}-aiplatform.googleapis.com`;
+    return `https://${host}/v1/projects/${project}/locations/${at}${openai}`;
+  }
+
+  function vertexFields(prefix, address, lock = '', hidden = false) {
+    const now = parseVertexAddress(address) || { project: '', location: '' };
+    const hide = hidden ? ' hidden' : '';
+    const cls = hidden ? ' class="hidden"' : '';
+    return `<label for="${prefix}_vx_project" id="${prefix}_vx_project_label"${cls}${hide}>项目 ID</label>
+      <div id="${prefix}_vx_project_row"${cls}${hide}><input class="input input--code" id="${prefix}_vx_project" value="${eh(now.project)}" placeholder="不填用 Express 地址" autocomplete="off"${lock}></div>
+      <label for="${prefix}_vx_location" id="${prefix}_vx_location_label"${cls}${hide}>位置</label>
+      <div id="${prefix}_vx_location_row"${cls}${hide}><input class="input input--code" id="${prefix}_vx_location" value="${eh(now.location)}" placeholder="global（也可填 us、eu、us-central1）" list="${prefix}_vx_locations" autocomplete="off"${lock}>
+        <datalist id="${prefix}_vx_locations"><option value="global"></option><option value="us"></option><option value="eu"></option><option value="us-central1"></option></datalist></div>`;
+  }
+
+  function mountVertexFields(prefix) {
+    const project = $(`${prefix}_vx_project`);
+    const location = $(`${prefix}_vx_location`);
+    const base = $(`${prefix}_base`);
+    if (!project || !location || !base) return;
+    const compose = () => {
+      const now = parseVertexAddress(base.value);
+      base.value = vertexAddress(project.value.trim(), location.value.trim(), now?.openai || '');
+      base.dispatchEvent(new Event('input'));
+    };
+    project.addEventListener('input', compose);
+    location.addEventListener('input', compose);
+    base.addEventListener('input', () => {
+      const now = parseVertexAddress(base.value);
+      if (!now) return;
+      if (project.value.trim() !== now.project) project.value = now.project;
+      if (now.project && location.value.trim() !== now.location) location.value = now.location;
+    });
+  }
+
   function providerAddressField(id, label, value, placeholder, lock = '') {
     return `<label for="${id}">${eh(label)}</label><div><input class="input input--code" id="${id}"
       data-address-text title="${eh(scrubUiText(value || ''))}" value="${eh(value || '')}" placeholder="${eh(placeholder || '')}"${lock}></div>`;
@@ -2078,7 +2136,8 @@
 
   function providerEndpointFields(prefix, provider, lock) {
     const { openai, anthropic } = providerEndpointValues(provider);
-    const baseLabel = provider.base_url && providerProtocols(provider).includes('unknown') ? '基础地址' : 'OpenAI 兼容地址';
+    const baseLabel = parseVertexAddress(openai) ? '接口地址'
+      : provider.base_url && providerProtocols(provider).includes('unknown') ? '基础地址' : 'OpenAI 兼容地址';
     return providerAddressField(`${prefix}_base`, baseLabel, openai, 'https://api.example.com/v1', lock)
          + providerAddressField(`${prefix}_ant`, 'Anthropic Messages 地址', anthropic, 'https://api.example.com', lock);
   }
@@ -2252,6 +2311,7 @@
       </div>
       <div class="form-2col dialog-fields" id="newProvForm">
         <label for="newProvName">名称</label><div><input class="input" id="newProvName" autocomplete="off" required></div>
+        ${vertexFields('add_p', '', '', true)}
         ${providerEndpointFields('add_p', {})}
         ${endpointOptions('add_p', {})}
         <label for="newProvKeyName">Key 名称</label><div><input class="input" id="newProvKeyName" autocomplete="off" required></div>
@@ -2267,17 +2327,19 @@
     `;
     const head = $('addProviderModes');
     const modes = makeSegPicker({
-      presets: [{ value: 'form', label: '表单' }, { value: 'curl', label: 'cURL' }],
+      presets: [{ value: 'form', label: '表单' }, { value: 'vertex', label: 'Vertex AI' }, { value: 'curl', label: 'cURL' }],
       value: 'form',
       custom: false,
       onChange: (mode) => {
-        toggle('newProvForm', mode === 'form');
+        toggle('newProvForm', mode !== 'curl');
+        if (mode !== 'curl') applyVertexMode(mode === 'vertex');
         toggle('curlPasteWrap', mode === 'curl');
         $('btnConfirmAddProvider').disabled = mode === 'curl';
         if (mode === 'curl') $('curlPasteInput')?.focus();
       },
     });
     head.replaceChildren(modes.el);
+    mountVertexFields('add_p');
     $('addProviderFootLeft').innerHTML = '<button type="button" class="btn btn--ghost" id="btnProvSourceToggle" hidden>从中枢拉取</button>';
     const footRight = $('addProviderFootRight');
     if (footRight) {
@@ -2295,6 +2357,25 @@
     openDialog(dlg, { focus: 'newProvName' });
   }
 
+  function applyVertexMode(on) {
+    for (const id of ['project_label', 'project_row', 'location_label', 'location_row']) toggle(`add_p_vx_${id}`, on);
+    const base = $('add_p_base');
+    const ant = $('add_p_ant');
+    for (const node of [ant?.closest('div'), ant?.closest('div')?.previousElementSibling]) {
+      if (node) { node.hidden = on; node.classList.toggle('hidden', on); }
+    }
+    const label = base?.closest('div')?.previousElementSibling;
+    if (label) label.textContent = on ? '接口地址' : 'OpenAI 兼容地址';
+    const was = Boolean($('newProvForm').dataset.vertex);
+    if (on === was) return;
+    $('newProvForm').dataset.vertex = on ? '1' : '';
+    base.value = on ? VERTEX_EXPRESS_URL : '';
+    if (ant) ant.value = '';
+    base.dispatchEvent(new Event('input'));
+    if (on && !$('newProvName').value.trim()) $('newProvName').value = 'vertex';
+    if (on && !$('newProvKeyName').value.trim()) $('newProvKeyName').value = 'key1';
+  }
+
   function wireAddProviderDialog(modes) {
     $('newProvVaultSearch').addEventListener('input', renderVaultProviderPicks);
     $('curlPasteInput')?.addEventListener('input', (event) => {
@@ -2308,6 +2389,7 @@
         try { $('newProvName').value = new URL(parsed.base).hostname; } catch (_) {}
       }
       event.target.value = '';
+      $('newProvForm').dataset.vertex = '';
       modes.setValue('form', true);
       $('newProvName').focus();
     });
@@ -2384,7 +2466,9 @@
     const defOrigin = isHubMode() ? 'vault' : 'local';
     const parsed = namedApiKey($('newProvApiKey').value, $('newProvKeyName').value, [], defOrigin);
     if (parsed.error) return toast(parsed.error, 'warn');
-    const newProv = { id, name, preset_id: 'custom', enabled: true, origin: defOrigin, api_keys: [parsed.key] };
+    const vertexMode = Boolean($('newProvForm').dataset.vertex);
+    if (vertexMode && !parseVertexAddress($('add_p_base').value)) return toast('请检查项目 ID、位置和接口地址', 'warn');
+    const newProv = { id, name, preset_id: vertexMode ? 'vertex' : 'custom', enabled: true, origin: defOrigin, api_keys: [parsed.key] };
     if (!readProviderEndpoints('add_p', newProv) || !readProviderAdvanced('add_p', newProv, true)) return;
     state.config.providers[id] = newProv;
 

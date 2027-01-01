@@ -1,9 +1,8 @@
 import { checkAdminAuth, isMaskedSecret, resolveKvBinding, resolveEnv, loadConfig, findUnmaskedKey } from '../../lib/config.js';
 import { getPresetMap } from '../../lib/presets.js';
-import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, vertexMode, vertexGeminiIds } from '../../lib/models.js';
+import { resolveModelsUrl, scrubSecrets, extractModelIds, isSafePublicHttpUrl, vertexMode, vertexModels, vertexProbeModel } from '../../lib/models.js';
 
 const isMaskedKey = isMaskedSecret;
-const expressModel = 'gemini-3.8-flash';
 
 const PROBE_TIMEOUT_MS = 15000;
 
@@ -93,13 +92,17 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
   const vertex = mode === 'project';
   const express = mode === 'express';
   const cleanKey = apiKey.trim();
+  // A Vertex listing is the location's built-in list; the address says which.
+  const at = mode ? baseUrl.replace(/\/+$/, '').replace(/\/endpoints\/openapi$/, '') : '';
+  const location = /\/locations\/([^/]+)/.exec(at)?.[1] || '';
+  const listed = () => (baseUrl.replace(/\/+$/, '').endsWith('/endpoints/openapi')
+    ? vertexModels(location).map((id) => `google/${id}`) : vertexModels(location));
   if (cleanKey.startsWith('{') && (mode || /"private_key"/.test(cleanKey))) {
     let account;
     try { account = JSON.parse(cleanKey); } catch (_) {}
     if (vertex && account?.type === 'service_account' && account.client_email && account.private_key &&
         (!baseUrl.includes('{project_id}') || /^[a-z0-9][a-z0-9.:-]*$/.test(account.project_id || ''))) {
-      const models = getPresetMap().vertex?.models || [];
-      return json({ ok: true, offline: true, models: baseUrl.replace(/\/+$/, '').endsWith('/endpoints/openapi') ? models : models.map((id) => id.replace(/^google\//, '')) });
+      return json({ ok: true, offline: true, models: listed() });
     }
     return json({ ok: false, error: 'Vertex AI 服务账号 JSON 需要有效的 Google Cloud 项目地址和凭据' }, { status: 400 });
   }
@@ -109,9 +112,9 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
       { status: 400, headers: { 'content-type': 'application/json' } }
     );
   }
-  const targetUrl = vertex
-    ? 'https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100'
-    : express ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${expressModel}:countTokens` : resolveModelsUrl(baseUrl, targetProvider);
+  const targetUrl = mode
+    ? `${at}/publishers/google/models/${vertexProbeModel(location)}:countTokens`
+    : resolveModelsUrl(baseUrl, targetProvider);
   if (!isSafePublicHttpUrl(targetUrl)) {
     return new Response(
       JSON.stringify({ ok: false, valid: false, error: 'unsafe_upstream_url' }),
@@ -125,9 +128,12 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
       : fetchImplOrOpts?.fetchImpl || env?.fetchImpl || globalThis.fetch;
 
   const authHeader = cleanKey.startsWith('Bearer ') ? cleanKey : `Bearer ${cleanKey}`;
-  const headers = express
+  // As the node signs it: an API key by its own header; an OAuth token, and
+  // the OpenAI-compatible endpoint, as a bearer.
+  const keyed = express || (vertex && !/\/endpoints\/openapi\/*$/.test(baseUrl) && !cleanKey.startsWith('ya29.'));
+  const headers = keyed
     ? { accept: 'application/json', 'content-type': 'application/json', 'x-goog-api-key': cleanKey }
-    : { accept: 'application/json', authorization: authHeader };
+    : { accept: 'application/json', authorization: authHeader, ...(mode ? { 'content-type': 'application/json' } : {}) };
 
   if (!mode && (provider === 'anthropic' || provider === 'claude' || apiType === 'anthropic-messages')) {
     headers['x-api-key'] = cleanKey.replace(/^Bearer\s+/i, '');
@@ -141,7 +147,7 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
       redirect: 'manual',
       headers,
       signal: globalThis.AbortSignal?.timeout?.(PROBE_TIMEOUT_MS),
-      ...(express ? { method: 'POST', redirect: 'manual', body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hi' }] }] }) } : { method: 'GET' }),
+      ...(mode ? { method: 'POST', redirect: 'manual', body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hi' }] }] }) } : { method: 'GET' }),
     });
   } catch (err) {
     return new Response(
@@ -196,16 +202,10 @@ export async function handleProbeModels(request, env, fetchImplOrOpts) {
     );
   }
 
-  if (vertex && !Array.isArray(data?.publisherModels)) {
-    return new Response(
-      JSON.stringify({ ok: false, error: 'invalid_json_from_upstream' }),
-      { status: 502, headers: { 'content-type': 'application/json' } }
-    );
+  if (mode && !(data?.totalTokens > 0)) {
+    return json({ ok: false, error: 'Vertex AI 未返回有效的 Token 计数' }, { status: 502 });
   }
-  if (express && !(data?.totalTokens > 0)) {
-    return json({ ok: false, error: 'Vertex AI Express 未返回有效的 Token 计数' }, { status: 502 });
-  }
-  const models = vertex ? vertexGeminiIds(data.publisherModels) : express ? [expressModel] : extractModelIds(data);
+  const models = mode ? listed() : extractModelIds(data);
   return new Response(
     JSON.stringify({
       ok: true,

@@ -1419,25 +1419,33 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
     assert.equal(seenUrls[0], 'https://api.openai.com/v1/models');
   });
 
-  test('Vertex model discovery uses the publisher catalog and Bearer credentials', async () => {
+  test('Vertex model discovery checks the credential and lists the location models', async () => {
     const reqBody = {
       provider: 'vertex',
       base_url: 'https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/endpoints/openapi',
       api_key: '0123456789abcdef',
     };
     const response = await handleProbeModels(makeAdminReq('POST', '/api/admin/probe-models', reqBody), TEST_ENV, async (url, init) => {
-      assert.equal(url, 'https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100');
-      assert.equal(init.method, 'GET');
+      assert.equal(url, 'https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/publishers/google/models/gemini-3.8-flash:countTokens');
+      assert.equal(init.method, 'POST');
       assert.equal(init.headers.authorization, 'Bearer 0123456789abcdef');
       assert.equal(init.headers['x-goog-api-key'], undefined);
-      return Response.json({ publisherModels: [
-        { name: 'publishers/google/models/gemini-3.8-flash' },
-        { name: 'publishers/google/models/gemma-example' },
-        { name: 'publishers/google/models/gemini-3.8-flash' },
-      ] });
+      return Response.json({ totalTokens: 1 });
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true, models: ['google/gemini-3.8-flash'] });
+    const { models } = await response.json();
+    assert.ok(models.includes('google/gemini-3.8-flash') && models.includes('google/gemini-2.5-pro'));
+
+    // An API key with a project in the us location signs that address.
+    const base = 'https://aiplatform.us.rep.googleapis.com/v1/projects/test-project/locations/us';
+    const keyed = await handleProbeModels(makeAdminReq('POST', '/api/admin/probe-models', { ...reqBody, base_url: base }), TEST_ENV, async (url, init) => {
+      assert.equal(url, `${base}/publishers/google/models/gemini-3.8-flash:countTokens`);
+      assert.equal(init.headers['x-goog-api-key'], '0123456789abcdef');
+      assert.equal(init.headers.authorization, undefined);
+      return Response.json({ totalTokens: 1 });
+    });
+    const us = (await keyed.json()).models;
+    assert.ok(us.includes('gemini-helium') && !us.includes('gemini-2.5-pro'));
 
     const template = { ...reqBody, base_url: reqBody.base_url.replace('test-project', '{project_id}') };
     let requested = false;
@@ -1456,7 +1464,7 @@ describe('11. Security Hardening & Flat Preset AdapterRules Gates', () => {
       return Response.json({ totalTokens: 1 });
     });
     assert.equal(express.status, 200);
-    assert.deepEqual((await express.json()).models, ['gemini-3.8-flash']);
+    assert.ok((await express.json()).models.includes('gemini-3.1-pro-preview'));
 
     const json = JSON.stringify({ type: 'service_account', client_email: 'synthetic@example.invalid', private_key: 'synthetic-private-key', project_id: 'test-project' });
     let called = false;

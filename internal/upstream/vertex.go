@@ -12,10 +12,6 @@ import (
 	"strings"
 )
 
-const VertexCatalogURL = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=100"
-
-const vertexExpressModel = "gemini-3.8-flash"
-
 var vertexGeminiID = regexp.MustCompile(`^gemini-[a-z0-9][a-z0-9.-]*$`)
 var vertexProjectID = regexp.MustCompile(`^[a-z0-9][a-z0-9.:-]*$`)
 
@@ -40,8 +36,8 @@ func Do(client *http.Client, req *http.Request, baseURL, secret string) (*http.R
 
 	base := vertexURL(baseURL)
 	express := base.Path == "/v1"
-	catalog := req.Method == http.MethodGet && req.URL.String() == VertexCatalogURL
-	if !catalog && (!isSameOrigin(req.URL, base) || !strings.HasPrefix(req.URL.Path, base.Path+"/")) {
+	listing := req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/models")
+	if !isSameOrigin(req.URL, base) || !strings.HasPrefix(req.URL.Path, base.Path+"/") {
 		return vertexError(req, http.StatusBadRequest, "Vertex AI 请求地址与供应商配置不符"), nil
 	}
 	clientCopy := *client
@@ -55,9 +51,6 @@ func Do(client *http.Client, req *http.Request, baseURL, secret string) (*http.R
 		}
 		stripSensitiveAuthHeaders(req.Header)
 		req.Header.Set("X-Goog-Api-Key", raw)
-		if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/models") {
-			return vertexExpressList(client, req, base)
-		}
 	} else if structured {
 		var account vertexAccount
 		if len(raw) > 64<<10 || json.Unmarshal([]byte(raw), &account) != nil || account.Type != "service_account" {
@@ -84,11 +77,19 @@ func Do(client *http.Client, req *http.Request, baseURL, secret string) (*http.R
 		}
 		stripSensitiveAuthHeaders(req.Header)
 		req.Header.Set("Authorization", "Bearer "+access)
+	} else if !strings.HasSuffix(base.Path, "/endpoints/openapi") && !strings.HasPrefix(raw, "ya29.") {
+		// An API key signs a project address as it does the express one;
+		// ya29. is a Google OAuth access token and stays a bearer.
+		stripSensitiveAuthHeaders(req.Header)
+		req.Header.Set("X-Goog-Api-Key", raw)
 	}
-	if !catalog && strings.ContainsAny(base.Path, "{}") {
+	if strings.ContainsAny(base.Path, "{}") {
 		return vertexError(req, http.StatusBadRequest, "请在 Vertex AI 接口地址中填入实际项目 ID 和区域"), nil
 	}
-	if catalog || strings.HasSuffix(base.Path, "/endpoints/openapi") {
+	if listing {
+		return vertexList(client, req, base)
+	}
+	if strings.HasSuffix(base.Path, "/endpoints/openapi") {
 		return client.Do(req)
 	}
 	if req.Method != http.MethodPost || req.URL.Path != base.Path+"/chat/completions" {
@@ -97,10 +98,18 @@ func Do(client *http.Client, req *http.Request, baseURL, secret string) (*http.R
 	return vertexGenerate(client, req, base)
 }
 
-func vertexExpressList(client *http.Client, req *http.Request, base *url.URL) (*http.Response, error) {
+// vertexList answers a model listing. Google lists no models to an API key,
+// so the credential is checked with a token count, which generates nothing,
+// and the location's built-in list is returned.
+func vertexList(client *http.Client, req *http.Request, base *url.URL) (*http.Response, error) {
 	const body = `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`
-	base.Path += "/publishers/google/models/" + vertexExpressModel + ":countTokens"
-	probe, err := http.NewRequestWithContext(req.Context(), http.MethodPost, base.String(), strings.NewReader(body))
+	at := *base
+	var openai bool
+	at.Path, openai = strings.CutSuffix(base.Path, "/endpoints/openapi")
+	location := vertexLocation(at.Path)
+	models := VertexModels(location)
+	at.Path += "/publishers/google/models/" + vertexProbeModel(location) + ":countTokens"
+	probe, err := http.NewRequestWithContext(req.Context(), http.MethodPost, at.String(), strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -115,9 +124,20 @@ func vertexExpressList(client *http.Client, req *http.Request, base *url.URL) (*
 		TotalTokens int `json:"totalTokens"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result); err != nil || result.TotalTokens <= 0 {
-		return vertexError(req, http.StatusBadGateway, "Vertex AI Express 未返回有效的 Token 计数"), nil
+		return vertexError(req, http.StatusBadGateway, "Vertex AI 未返回有效的 Token 计数"), nil
 	}
-	return vertexResponse(req, http.StatusOK, []byte(`{"data":[{"id":"`+vertexExpressModel+`"}]}`)), nil
+	data := make([]map[string]string, len(models))
+	for i, model := range models {
+		if openai {
+			model = VertexGeminiModel(model)
+		}
+		data[i] = map[string]string{"id": model}
+	}
+	listed, err := json.Marshal(map[string]any{"data": data})
+	if err != nil {
+		return nil, err
+	}
+	return vertexResponse(req, http.StatusOK, listed), nil
 }
 
 func vertexError(req *http.Request, status int, message string) *http.Response {

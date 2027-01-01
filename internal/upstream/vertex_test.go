@@ -115,11 +115,7 @@ func TestVertexExpressAndServiceAccount(t *testing.T) {
 				} else if r.Header.Get("Authorization") != "Bearer synthetic-oauth-token" || r.Header.Get("X-Goog-Api-Key") != "" {
 					t.Error("incorrect service-account credential header")
 				}
-				if r.URL.String() == VertexCatalogURL {
-					_, _ = rec.WriteString(`{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-flash"}]}`)
-					return rec.Result(), nil
-				}
-				if r.URL.Path == "/v1/publishers/google/models/gemini-3.8-flash:countTokens" {
+				if r.URL.Path == test.prefix+"/publishers/google/models/gemini-3.8-flash:countTokens" {
 					_, _ = rec.WriteString(`{"totalTokens":1}`)
 					return rec.Result(), nil
 				}
@@ -137,7 +133,7 @@ func TestVertexExpressAndServiceAccount(t *testing.T) {
 						} `json:"parts"`
 					} `json:"contents"`
 					Config struct {
-						Thinking map[string]int `json:"thinkingConfig"`
+						Thinking map[string]any `json:"thinkingConfig"`
 					} `json:"generationConfig"`
 				}
 				if json.NewDecoder(r.Body).Decode(&request) != nil || len(request.Contents) != 1 || len(request.Contents[0].Parts) == 0 {
@@ -149,8 +145,8 @@ func TestVertexExpressAndServiceAccount(t *testing.T) {
 				if caseName == "OCR" && (len(parts) != 2 || parts[1].Image.Mime != "image/png" || parts[1].Image.Data != "YQ==") {
 					t.Error("image did not reach Gemini as inline data")
 				}
-				if caseName != "Hi" && request.Config.Thinking["thinkingBudget"] != 0 {
-					t.Error("thinking was enabled for this comparison")
+				if caseName != "Hi" && request.Config.Thinking["thinkingBudget"] != float64(4096) {
+					t.Error("low effort did not reach Gemini 2.5 as a budget")
 				}
 				switch {
 				case strings.HasSuffix(r.URL.Path, ":streamGenerateContent"):
@@ -193,14 +189,8 @@ func TestVertexExpressAndServiceAccount(t *testing.T) {
 				}()
 			}
 			burst.Wait()
-			target := VertexCatalogURL
-			catalogModel := "gemini-2.5-flash"
-			if test.name == "express" {
-				target = test.base + "/models"
-				catalogModel = "gemini-3.8-flash"
-			}
-			models, err := call(http.MethodGet, target, "")
-			if err != nil || !strings.Contains(models, catalogModel) {
+			models, err := call(http.MethodGet, test.base+"/models", "")
+			if err != nil || !strings.Contains(models, `"gemini-3.8-flash"`) || !strings.Contains(models, `"gemini-2.5-pro"`) {
 				t.Error("credential verification did not return the chosen model")
 			}
 			ocr, err := call(http.MethodPost, test.base+"/chat/completions", `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":[{"type":"text","text":"OCR"},{"type":"image_url","image_url":{"url":"data:image/png;base64,YQ=="}}]}],"reasoning_effort":"low"}`)
@@ -226,7 +216,7 @@ func TestVertexExpressAndServiceAccount(t *testing.T) {
 			vertexTokens.Lock()
 			vertexTokens.entries[fingerprint].refresh = time.Time{}
 			vertexTokens.Unlock()
-			if _, err := call(http.MethodGet, VertexCatalogURL, ""); err != nil || mints.Load() != 2 {
+			if _, err := call(http.MethodGet, test.base+"/models", ""); err != nil || mints.Load() != 2 {
 				t.Fatal("service-account token was not refreshed")
 			}
 		})

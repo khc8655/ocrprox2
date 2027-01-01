@@ -184,6 +184,9 @@ func (s *Server) handleTestKey(w http.ResponseWriter, r *http.Request) {
 	if geminiProbe {
 		payloadFields["max_tokens"] = 256
 		switch {
+		// Native Gemini 2.5 takes "low" as a budget larger than this reply.
+		case upstream.IsVertexNative(baseURL) && strings.HasPrefix(geminiID, "gemini-2.5"):
+			payloadFields["reasoning_effort"] = "none"
 		case vertexProbe, strings.HasPrefix(geminiID, "gemini-3"), strings.HasPrefix(geminiID, "gemini-4"):
 			payloadFields["reasoning_effort"] = "low"
 		case strings.HasPrefix(geminiID, "gemini-2.5-flash"):

@@ -25,12 +25,32 @@ export function vertexMode(baseUrl) {
   return projectHost && /^\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+(?:\/endpoints\/openapi)?$/.test(path) ? 'project' : '';
 }
 
-export function vertexGeminiIds(publisherModels) {
-  const ids = publisherModels.flatMap((model) => {
-    const id = typeof model?.name === 'string' && /^publishers\/google\/models\/(gemini-[^/]+)$/.exec(model.name)?.[1];
-    return id ? [`google/${id}`] : [];
-  });
-  return [...new Set(ids)].sort();
+// The Gemini models each Vertex AI location serves, as magpie lists them
+// (MIT, commit 0de610722). Google lists no models to an API key. The node
+// keeps the same lists in internal/upstream/vertex_models.go.
+const vertexGlobalModels = [
+  'gemini-helium', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-argon',
+  'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite',
+  'gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview',
+  'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite',
+];
+const vertexMultiRegionModels = [
+  'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-argon',
+  'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+];
+const vertexRegionModels = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+
+export function vertexModels(location) {
+  if (!location || location === 'global') return [...vertexGlobalModels];
+  if (location === 'us') return ['gemini-helium', ...vertexMultiRegionModels];
+  if (location === 'eu') return [...vertexMultiRegionModels];
+  return [...vertexRegionModels];
+}
+
+// The model a credential is checked with: one the location serves.
+export function vertexProbeModel(location) {
+  return !location || ['global', 'us', 'eu'].includes(location) ? 'gemini-3.8-flash' : 'gemini-2.5-flash';
 }
 
 /**
