@@ -118,7 +118,9 @@ type RouteOptions struct {
 	DisableFailover     bool   `json:"disable_failover,omitempty"`
 	RateLimitPolicy     string `json:"rate_limit_policy,omitempty"`
 	FirstByteTimeoutSec int    `json:"first_byte_timeout_sec,omitempty"`
-	MinimumVisionEffort bool   `json:"minimum_vision_effort,omitempty"`
+	// TotalTimeoutSec 对话接口从收到请求到开始回复的总时长上限，含排队和换来源；0 不限。
+	TotalTimeoutSec     int  `json:"total_timeout_sec,omitempty"`
+	MinimumVisionEffort bool `json:"minimum_vision_effort,omitempty"`
 	// Distribution 高并发路由的分配顺序：空为轮流，"ordered" 按列表顺序。
 	Distribution string `json:"distribution,omitempty"`
 }

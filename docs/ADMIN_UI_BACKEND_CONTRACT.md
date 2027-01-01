@@ -684,6 +684,7 @@ req=<trace_id> model=<req_model> endpoint=<endpoint> status=<最终状态码或0
 | `disable_failover` | 默认开启故障切换。设为 `true` 时只尝试第一个符合冷却、并发和限流条件的上游 |
 | `rate_limit_policy` | `keep` 保持次序，`last` 把返回真实限流的来源向后排。默认保持次序 |
 | `first_byte_timeout_sec` | 有可用后备来源时的切换等待。推理入口：流式等首段有效内容（含思考文字），非流式等完整响应，省略使用入口默认值。`/v1/embeddings` 和 `/v1/rerank`：单次尝试超过该时间就换到另一家供应商（同一供应商的其余 Key 排到后面），只有别家当前可用时才缩短；没有别家时按 20 秒（设了更大值则按设值）。省略为 20 秒，行为不变。超时的 Key 按网络错误冷却。`disable_failover` 时不生效。独立 OCR 始终使用自己的单次请求时限 |
+| `total_timeout_sec` | 对话接口（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`）从收到请求到开始回复的总时长上限，1 至 3600 秒，省略不限。排队、换来源和重试等待都算在内，只剩最后一个来源时同样生效。流式回复出现首段有效输出后停止计时。到时返回 `504 upstream_error`；流式请求已经发过保活时改以错误事件结束。被总上限打断时还没等满切换等待的尝试不冷却 Key。向量、重排和独立 OCR 不适用。旧版节点忽略该字段 |
 | `minimum_vision_effort` | 高并发识图请求使用模型已知的最低思考档位。关闭思考清理调用者的思考参数，包括 `enable_thinking` 与 `chat_template_kwargs.enable_thinking`。适配规则显式写入的 `enable_thinking: false` 优先生效。支持 `none` 的高并发来源也可明确禁用，其它来源取决于厂商默认行为 |
 
 `routing_strategy` 支持 `sticky_failover`（按会话哈希选首个来源）、`ordered`（按显式来源顺序）、`round_robin`、`fast`（按近期响应耗时）和 `batch`（按供应商与上游模型轮转）。仍支持已存策略。按会话哈希时，运维设置的 `active_key` 优先。无会话标识时按来源顺序或模型的最近成功来源处理。普通用户 ID 只标识用户，会话从显式会话 ID 或初始消息识别。

@@ -1235,6 +1235,7 @@
       copy.routing_options.rate_limit_policy ||= '';
       copy.routing_options.distribution ||= '';
       copy.routing_options.first_byte_timeout_sec ||= 0;
+      copy.routing_options.total_timeout_sec ||= 0;
     }
     return JSON.stringify({ name: name.trim(), draft: copy }, (_, value) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
@@ -1285,7 +1286,7 @@
     $('me_source_title').textContent = routeMode ? '来源' : 'Key';
     const summary = $('me_single_source');
     summary.textContent = source ? `供应商：${providerNameOf(source.provider)} · 上游模型：${edUpstreamOf(source)}` : '';
-    toggle(summary, Boolean(source));
+    toggle('me_single_source_row', Boolean(source));
     toggle('me_add_key', Boolean(source));
     toggle('me_add_src', !source);
     // 单 Key 的普通模型没有可改写的请求项，只有节点上的并发设置。向量和重排没有流式。
@@ -1374,6 +1375,20 @@
     return edDlg.orig === 'ocr' ? `${rule}只对对话接口的调用生效，/v1/ocr 固定等 60 秒。` : rule;
   }
 
+  function totalLimitHint() {
+    const rule = '从收到请求到开始回复最多等这么久，排队和换来源都算在内，超过返回超时。流式回复开始输出后不再计时。不填为不限。';
+    return edDlg.orig === 'ocr' ? `${rule}只对对话接口的调用生效。` : rule;
+  }
+
+  // 总时长上限短于切换等待时，第一个来源就会用完时间，换不到下一个。
+  function syncTotalLimitNote() {
+    const total = $('ed_route_total');
+    if (!total) return;
+    const wait = Number($('ed_route_timeout')?.value) || switchWaitDefault();
+    $('ed_route_total_note').textContent = total.value && Number(total.value) <= wait
+      ? `不超过切换等待的 ${wait} 秒，实际只会尝试一个来源` : '';
+  }
+
   // 分组标题和识图开关的显隐：组里一项都不显示时标题也收起。
   function syncEditGroups() {
     const draft = edDlg.draft;
@@ -1414,6 +1429,11 @@
         <input class="input input--short" id="ed_route_timeout" type="number" min="1" max="300" step="1"
           value="${eh(options.first_byte_timeout_sec || '')}" placeholder="${switchWaitDefault()}"> <span class="text-xs text-muted">秒</span>
       </div>
+      ${isVectorRoute() ? '' : `<label for="ed_route_total">总时长上限${fieldHint(totalLimitHint(), '总时长上限')}</label><div class="fields">
+        <input class="input input--short" id="ed_route_total" type="number" min="1" max="3600" step="1"
+          value="${eh(options.total_timeout_sec || '')}" placeholder="不限"> <span class="text-xs text-muted">秒</span>
+        <span class="text-xs text-muted" id="ed_route_total_note"></span>
+      </div>`}
       <label>被限流时</label><div id="ed_route_rate"></div>
     </div>`;
     if (purpose === 'ordered') {
@@ -1469,7 +1489,14 @@
     const timeout = $('ed_route_timeout');
     timeout.addEventListener('input', () => {
       if (timeout.validity.valid) setOption('first_byte_timeout_sec', timeout.valueAsNumber || undefined);
+      syncTotalLimitNote();
     });
+    const total = $('ed_route_total');
+    total?.addEventListener('input', () => {
+      if (total.validity.valid) setOption('total_timeout_sec', total.valueAsNumber || undefined);
+      syncTotalLimitNote();
+    });
+    syncTotalLimitNote();
   }
 
   function setEditRouteStrategy(strategy) {
@@ -1569,6 +1596,7 @@
         actions.appendChild(test);
       }
       actions.appendChild(buildMenu([
+        !ordinary && { label: '改上游模型', onClick: () => openEdUpstream(candidate) },
         !ordinary && { label: '更换 Key', onClick: () => openEdReplaceKey(candidate) },
         !ordinary && full && strategy === 'batch' && { label: '设置并发', onClick: () => openEdConcurrency(candidate) },
         { label: ordinary ? '移除 Key' : '移除来源', danger: true, onClick: () => removeEdCand(i) },
@@ -1741,7 +1769,7 @@
       <div><input class="input input--code" id="ed_m_name" value="${eh(edDlg.orig)}" placeholder="${edDlg.creating ? '填写对外模型名' : '留空则用第一个来源的上游模型 ID'}"></div>
       <div class="dlg-secline"><span id="me_source_title">来源</span>${isHubMode() ? '' : `<div class="fields"><span>测试接口</span>${probeTypePicker('me_probe')}<button class="btn btn--sm" id="me_test_all" type="button">测试全部</button></div>`}</div>
       <div class="col-full">
-        <p id="me_single_source" class="text-sm text-muted" hidden></p>
+        <div class="fields" id="me_single_source_row" hidden><p id="me_single_source" class="text-sm text-muted"></p><button type="button" class="btn btn--sm btn--ghost" id="me_single_upstream">改上游模型</button></div>
         <div class="table-wrap model-candidates-wrap"><table class="data-table data-table--compact sources-table">
           <thead id="me_cand_head"></thead>
           <tbody id="me_cand_body"></tbody>
@@ -1821,6 +1849,10 @@
       syncRouteSave();
     });
     clk($('me_add_key'), openEdAddKeyPanel);
+    clk($('me_single_upstream'), () => {
+      const source = edOrdinarySource();
+      if (source) openEdUpstream(source, $('me_single_upstream'));
+    });
     clk($('me_add_src'), openEdAddSourcePanel);
     mountProbeTypePicker('me_probe', edDlg.orig, () => {
       resetTestOut('me_test_out');
@@ -1835,6 +1867,7 @@
     if (!m) return;
     resetPickerState(edAdd);
     edAdd.keyLabels.clear();
+        edAdd.defaultedFor = '';
     // 草稿是深拷贝：取消 / 放弃不碰 state.config，保存时才整体落回去。
     const clone = JSON.parse(JSON.stringify(m));
     clone.candidates = Array.isArray(clone.candidates) ? clone.candidates : [];
@@ -1898,11 +1931,15 @@
       const choices = $('me_key_choices');
       choices.replaceChildren();
       if (!picks.length) choices.textContent = '没有可添加的 Key；请在供应商页添加或启用 Key。';
+      // 默认勾第一把；之后的重画保留操作者的选择。
+      if (picks.length && !pending.drawn) pending.picked.add(picks[0].key_label);
+      pending.drawn = true;
       for (const { key_label: key } of picks) {
         const label = ce('label');
         label.className = 'fields';
         const control = ce('input');
         control.type = 'checkbox';
+        control.checked = pending.picked.has(key);
         control.addEventListener('change', () => {
           if (control.checked) pending.picked.add(key);
           else pending.picked.delete(key);
@@ -1974,6 +2011,12 @@
     const { options } = edRouteKeyPlan();
     const allowed = new Set(options.filter((option) => !option.disabled).map((option) => option.value));
     edAdd.keyLabels = new Set([...edAdd.keyLabels].filter((key) => allowed.has(key)));
+    // 选好供应商和模型后默认第一把可用的 Key；操作者清空后不再代选。
+    const choice = JSON.stringify([edAdd.provId, [...edAdd.pickedModels].sort()]);
+    if (!edAdd.keyLabels.size && edAdd.defaultedFor !== choice && edAdd.pickedModels.size && allowed.size) {
+      edAdd.keyLabels.add([...allowed][0]);
+      edAdd.defaultedFor = choice;
+    }
     if (!edAdd.provId || !edAdd.pickedModels.size || !options.length) {
       const hint = ce('span');
       hint.className = 'text-muted clip-text';
@@ -2019,6 +2062,7 @@
       afterChange: () => {
         $('me_ac_manual_text').value = '';
         edAdd.keyLabels.clear();
+        edAdd.defaultedFor = '';
       },
     });
   }
@@ -2063,6 +2107,7 @@
     closeAllPillSelects();
     resetPickerState(edAdd);
     edAdd.keyLabels.clear();
+        edAdd.defaultedFor = '';
     delete edDlg.keyDraft;
     const boxEl = $('me_add_box');
     if (boxEl) {
@@ -2139,6 +2184,66 @@
       closeAndFocus();
     });
     (picker.btn.disabled ? cancel : picker.btn).focus();
+  }
+
+  // 改上游模型 ID：只换 ID，顺序、Key、启停和思考档位保持。普通模型的多把 Key 共用一个
+  // 上游，一起改。对外模型名不变（弹框里已固定着原名）。
+  function openEdUpstream(candidate, trigger) {
+    if (edAdd.pickedModels.size || edAdd.keyLabels.size || $('me_ac_manual_text')?.value.trim()) {
+      return toast('请先完成或取消正在添加的来源', 'warn');
+    }
+    closeEdAddSourcePanel();
+    const box = $('me_add_box');
+    toggle(box, true);
+    box.innerHTML = '<div class="gcard gcard--padded"><div class="clip-text" id="me_up_title"></div>'
+      + '<div class="fields mt-2"><input class="input input--code" id="me_up_value" aria-label="上游模型 ID" list="me_up_list" autocomplete="off" spellcheck="false">'
+      + '<datalist id="me_up_list"></datalist></div>'
+      + '<div class="text-xs text-muted mt-2">发给上游的模型 ID，可以手动填写。对外模型名不变。</div>'
+      + '<div class="fields mt-3"><button class="btn btn--ghost" type="button" id="me_up_cancel">取消</button>'
+      + '<button class="btn btn--primary" type="button" id="me_up_ok">确定</button></div></div>';
+    const ordinary = Boolean(edOrdinarySource());
+    const from = edUpstreamOf(candidate);
+    const title = $('me_up_title');
+    title.title = title.textContent = '改上游模型：' + providerNameOf(candidate.provider)
+      + (ordinary ? '' : ' / ' + (candidate.key_label || '未绑定'));
+    const input = $('me_up_value');
+    input.value = from;
+    for (const model of state.probedModelsByProvider?.[candidate.provider]?.models || []) {
+      const option = ce('option');
+      option.value = String(model?.id ?? model);
+      $('me_up_list').appendChild(option);
+    }
+    function closeAndFocus() {
+      closeEdAddSourcePanel();
+      trigger?.focus?.();
+    }
+    clk($('me_up_cancel'), closeAndFocus);
+    clk($('me_up_ok'), () => {
+      const to = input.value.trim();
+      if (!to) return toast('请填写上游模型 ID', 'warn');
+      if (to === from) return closeAndFocus();
+      const draft = edDlg.draft;
+      if (!draft.candidates.includes(candidate)) return closeAndFocus();
+      const changing = ordinary
+        ? draft.candidates.filter((c) => c.provider === candidate.provider && edUpstreamOf(c) === from)
+        : [candidate];
+      const taken = new Set(draft.candidates.filter((c) => !changing.includes(c))
+        .map((c) => candKeyOf(c, edDlg.orig || '')));
+      if (changing.some((c) => taken.has(candKeyOf({ ...c, target_model: to }, edDlg.orig || '')))) {
+        return toast('这个上游模型和 Key 的来源已经存在', 'warn');
+      }
+      for (const c of changing) {
+        c.target_model = to;
+        candidateTests.delete(c);
+      }
+      if (ordinary && edDlg.singleSource) edDlg.singleSource = changing[0];
+      closeEdAddSourcePanel();
+      drawEdHeader();
+      drawEdCands();
+      syncRouteSave();
+    });
+    input.focus();
+    input.select();
   }
 
   function openEdConcurrency(candidate) {
@@ -2275,9 +2380,9 @@
     if (!finalName) return toast('请填写对外模型名，或先添加一个来源', 'warn');
     if (draft.candidates.length === 0) return toast(edOrdinarySource() ? '请至少绑定一把 Key' : '请至少添加一个来源', 'warn');
     if (draft.candidates.some((source) => !source.key_label)) return toast('请为每个来源选择一把 Key', 'warn');
-    const timeout = $('ed_route_timeout');
-    if (!edOrdinarySource() && timeout && !timeout.checkValidity()) {
-      timeout.reportValidity();
+    const invalid = [$('ed_route_timeout'), $('ed_route_total')].find((input) => input && !input.checkValidity());
+    if (!edOrdinarySource() && invalid) {
+      invalid.reportValidity();
       return;
     }
     if (edDlg.creating) {

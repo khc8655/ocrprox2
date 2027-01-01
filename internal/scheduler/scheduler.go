@@ -745,6 +745,11 @@ func (s *Scheduler) Dispatch(
 		}
 	}
 
+	// work carries the route's total time limit; ctx remains the client's own.
+	totalSec := route.Options().TotalTimeoutSec
+	work, stopTotal := totalLimit(ctx, totalSec, reqStart)
+	defer stopTotal()
+
 	globalStrategy := snap.Config.Settings.AgentRoutingStrategy
 	strategy := effectiveStrategy(route, globalStrategy)
 	ident := routeIdentity(r, reqBody, route, strategy)
@@ -764,13 +769,22 @@ func (s *Scheduler) Dispatch(
 		queueStart := time.Now()
 		var err error
 		if sticky {
-			order.Claim, order.ClaimRelease, err = s.claimStickyRequest(ctx, candidates, ident.stage)
+			order.Claim, order.ClaimRelease, err = s.claimStickyRequest(work, candidates, ident.stage)
 		} else {
-			order.Claim, order.ClaimRelease, err = s.claimOpening(ctx, candidates, laneQueueWait, true)
+			order.Claim, order.ClaimRelease, err = s.claimOpening(work, candidates, laneQueueWait, true)
 		}
 		openingQueued = time.Since(queueStart)
 		if err != nil {
-			if ctx.Err() == nil {
+			switch {
+			case ctx.Err() != nil:
+			case totalLimitReached(work):
+				lastStatus = http.StatusGatewayTimeout
+				msg := totalTimeoutMessage(totalSec, "waiting for a source to be free")
+				writeTotalTimeout(w, msg)
+				tries = append(tries, s.recordLocalFailure(traceID, endpoint, reqModel, lastStatus,
+					ReasonTimeout, msg, clientStream, reqStart, reqHeaders, usedSecrets))
+				return ErrTotalTimeout
+			default:
 				lastStatus = http.StatusTooManyRequests
 				writeLaneQueueRejection(w, err)
 				tries = append(tries, s.recordLocalFailure(traceID, endpoint, reqModel, lastStatus,
@@ -872,7 +886,7 @@ func (s *Scheduler) Dispatch(
 		retryDelay := time.Duration(-1)
 		scheduleRetry := func(status int, reason, kind, hint string) bool {
 			if !sticky || ident.stage == stickyNew || options.DisableFailover || passesErrors(cand) ||
-				retried || i != 0 || routeCandidateID(cand) != preferred || releasedLifecycle || ctx.Err() != nil {
+				retried || i != 0 || routeCandidateID(cand) != preferred || releasedLifecycle || work.Err() != nil {
 				return false
 			}
 			delay, ok := stickyRetryDelay(status, reason, kind, hint)
@@ -884,7 +898,7 @@ func (s *Scheduler) Dispatch(
 			}
 			return ok
 		}
-		if ctx.Err() != nil || releasedLifecycle || (attemptedUpstream && options.DisableFailover) {
+		if work.Err() != nil || releasedLifecycle || (attemptedUpstream && options.DisableFailover) {
 			break
 		}
 
@@ -978,8 +992,8 @@ func (s *Scheduler) Dispatch(
 			refresher := s.getOAuthRefresher()
 			// Dynamic OAuth token refresh if needed
 			if cand.KeyEntry.AuthType == "oauth_device" && refresher != nil {
-				if refErr := refresher.EnsureValidToken(ctx, cand.KeyEntry, ""); refErr != nil {
-					if ctx.Err() != nil {
+				if refErr := refresher.EnsureValidToken(work, cand.KeyEntry, ""); refErr != nil {
+					if work.Err() != nil {
 						return
 					}
 					lastStatus = http.StatusUnauthorized
@@ -1035,7 +1049,12 @@ func (s *Scheduler) Dispatch(
 				requestBase = cand.Provider.AnthropicBaseURL
 			}
 
-			attemptCtx, cancelAttempt := context.WithCancelCause(ctx)
+			// cutShort is an attempt the total limit ended before it had the switch
+			// wait: the source did nothing wrong, so its key is not rested.
+			cutShort := func() bool {
+				return totalLimitReached(work) && time.Since(tryStart) < durFirstByte
+			}
+			attemptCtx, cancelAttempt := context.WithCancelCause(work)
 			defer cancelAttempt(nil)
 			upReq, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodPost, targetURL, bytes.NewReader(mutatedBody))
 			if reqErr != nil {
@@ -1075,7 +1094,7 @@ func (s *Scheduler) Dispatch(
 			defer rel()
 
 			// Execute HTTP call
-			if ctx.Err() != nil {
+			if work.Err() != nil {
 				return
 			}
 			hasFallback := func() bool {
@@ -1116,14 +1135,14 @@ func (s *Scheduler) Dispatch(
 				kind := classifyTransportError(callErr, ctx)
 				reason, errType := ClassifyFailure(504, []byte(lastErrSnippet), kind)
 				var cooldownSec int
-				if ctx.Err() == nil && !scheduleRetry(504, reason, kind, "") {
+				if ctx.Err() == nil && !cutShort() && !scheduleRetry(504, reason, kind, "") {
 					if kind == FailureKindTimeout {
 						cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 					} else if kind != FailureKindClientAbort {
 						cooldownSec, _ = s.cooldowns.ApplyCooldown(cand.Provider.ID, cand.TargetModel, keyID, 504, durRateLimit, durServerError, durNetwork, durAuth)
 					}
 				}
-				if !connected.Load() && kind != FailureKindClientAbort && ctx.Err() == nil {
+				if !connected.Load() && kind != FailureKindClientAbort && work.Err() == nil {
 					s.skipUnreachableProvider(candidates[i+1:], cand.Provider.ID, rejectedProviders, durNetwork)
 				}
 				tries = append(tries, types.Try{
@@ -1304,6 +1323,13 @@ func (s *Scheduler) Dispatch(
 				if cause := context.Cause(attemptCtx); cause != nil {
 					peekRes, peekErr = nil, cause
 				}
+				if clientStream && peekErr == nil {
+					// Output is about to start: from here the reply runs as long as it needs.
+					stopTotal()
+					if cause := context.Cause(attemptCtx); cause != nil {
+						peekRes, peekErr = nil, cause
+					}
+				}
 
 				ttftMillis := time.Since(reqStart).Milliseconds()
 				tryTTFT := time.Since(tryStart).Milliseconds()
@@ -1336,6 +1362,7 @@ func (s *Scheduler) Dispatch(
 					if kind != FailureKindClientAbort && ctx.Err() == nil {
 						entry.Provider, entry.KeyID = cand.Provider.ID, cand.KeyEntry.Label
 						switch {
+						case cutShort():
 						case beforeOutput && scheduleRetry(lastStatus, reason, kind, resp.Header.Get("Retry-After")):
 						case kind == FailureKindTimeout:
 							entry.CooldownAppliedSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
@@ -1738,7 +1765,7 @@ func (s *Scheduler) Dispatch(
 				var cooldownSec int
 				if kind == FailureKindTimeout {
 					lastStatus = http.StatusGatewayTimeout
-					if ctx.Err() == nil && !scheduleRetry(lastStatus, "", kind, resp.Header.Get("Retry-After")) {
+					if ctx.Err() == nil && !cutShort() && !scheduleRetry(lastStatus, "", kind, resp.Header.Get("Retry-After")) {
 						cooldownSec = s.cooldowns.applyKeyCooldown(cand.Provider.ID, keyID, durNetwork)
 					}
 				} else if kind != FailureKindClientAbort {
@@ -1942,10 +1969,10 @@ func (s *Scheduler) Dispatch(
 			len(tries) >= attemptNumber && tries[len(tries)-1].Status == http.StatusTooManyRequests {
 			releaseOpeningClaim()
 			queueStart := time.Now()
-			next, err := s.claimRateLimitFallback(ctx, candidates, tries, laneQueueWait, openingQueued)
+			next, err := s.claimRateLimitFallback(work, candidates, tries, laneQueueWait, openingQueued)
 			openingQueued += time.Since(queueStart)
 			if next.ClaimRelease == nil {
-				if err != nil && ctx.Err() == nil {
+				if err != nil && work.Err() == nil {
 					setRetryAfter(w, time.Second)
 				}
 				break
@@ -1958,11 +1985,11 @@ func (s *Scheduler) Dispatch(
 			retried = true
 			timer := time.NewTimer(retryDelay)
 			select {
-			case <-ctx.Done():
+			case <-work.Done():
 				timer.Stop()
 			case <-timer.C:
 				queueStart := time.Now()
-				order.Claim, claimRelease = s.waitStickySource(ctx, cand, stickyNextTurn.wait())
+				order.Claim, claimRelease = s.waitStickySource(work, cand, stickyNextTurn.wait())
 				openingQueued += time.Since(queueStart)
 				if claimRelease != nil {
 					i--
@@ -2010,6 +2037,10 @@ func (s *Scheduler) Dispatch(
 	if status == http.StatusTooManyRequests {
 		problemType = "rate_limit_error"
 	}
+	expired := clientErr == nil && totalLimitReached(work)
+	if expired {
+		status, problemType = http.StatusGatewayTimeout, "upstream_error"
+	}
 	lastStatus = status // keep the failure log line in step with what the client saw
 	reason := lastErrSnippet
 	if reason == "" && len(skips) > 0 {
@@ -2028,6 +2059,9 @@ func (s *Scheduler) Dispatch(
 		})
 	}
 	message := "all candidate keys failed: " + obs.ScrubStringWithSecrets(reason, usedSecrets...)
+	if expired {
+		message = totalTimeoutMessage(totalSec, "")
+	}
 	if clientErr == nil {
 		if stream != nil && stream.committed {
 			stream.fail(endpoint, status, problemType, message)
