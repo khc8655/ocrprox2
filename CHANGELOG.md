@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [v20270101-02] - 2027-01-01
+
 - Vertex AI 适配按 magpie 的做法重写：添加供应商有“Vertex AI”页签，只填项目 ID、位置和 API Key；API Key 加项目地址可以直接用（之前会被当成 OAuth 令牌而 401）。
 - Vertex 拉取模型返回该位置的全部 Gemini 名单，不再只有 gemini-3.8-flash。
 - Vertex 原生接口支持网址图片、音频、文件和数组格式的工具结果；回复里的拒答、缓存 Token 能正确带回。Gemini 2.5 的 `reasoning_effort: low` 现在分配 4096 思考预算，之前是关闭思考。

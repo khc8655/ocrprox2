@@ -1,12 +1,12 @@
 {
-  "version": "v20270101-01",
-  "semver": "3.6.40",
+  "version": "v20270101-02",
+  "semver": "3.6.41",
   "release_date": "2027-01-01",
   "commit": "release",
-  "title": "LLMProxy2 3.6.40 — 总时长上限与上游模型 ID 修改",
+  "title": "LLMProxy2 3.6.41 — Vertex AI 适配重写",
   "changelog": [
-    "路由和多 Key 模型可以设总时长上限，排队和换来源都算在内，超过返回 504；不填为不限。",
-    "已保存的来源可以直接改上游模型 ID。",
-    "添加来源和添加 Key 时默认选第一把。"
+    "Vertex AI 只需项目 ID、位置和 API Key，API Key 加项目地址可以直接用。",
+    "拉取模型返回该位置的全部 Gemini 名单。",
+    "原生接口支持网址图片、音频、文件和数组格式的工具结果。"
   ]
 }
