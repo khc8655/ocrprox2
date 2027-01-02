@@ -513,10 +513,11 @@
     },
 
     // Model inference test. Full resolves the saved key on the server.
-    async testKey(data) {
+    async testKey(data, { signal } = {}) {
       const res = await HOST.request('/api/admin/test-key', {
         method: 'POST',
         body: JSON.stringify(data),
+        signal,
       });
       try {
         return await res.json();
@@ -562,10 +563,11 @@
       return res.json();
     },
 
-    async testCandidate(data) {
+    async testCandidate(data, { signal } = {}) {
       const res = await HOST.request('/api/admin/test-candidate', {
         method: 'POST',
         body: JSON.stringify(data),
+        signal,
       });
       return res.json();
     },

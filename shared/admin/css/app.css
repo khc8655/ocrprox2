@@ -2161,6 +2161,35 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
   background-color: var(--ok);
 }
 
+/* 上游模型胶囊：单击选中（方框打钩），右键 / 长按弹菜单，圆点是测试结果。 */
+.mlistbox-sc--chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+}
+.chip-menu { max-width: 100%; }
+.model-chip {
+  anchor-name: --menu-anchor;
+  gap: 6px;
+  min-height: 30px;
+  max-width: 100%;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.model-chip::before { margin-right: 0; }
+.model-chip .name { overflow-wrap: anywhere; white-space: normal; }
+.model-chip .dot { flex: none; }
+.model-chip--picked {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+.model-chip--picked::before {
+  border-color: var(--accent);
+  background-color: var(--accent);
+}
+
 /* Full 模型页顶部的接入卡片。 */
 .models-access { margin-block-end: var(--gap-4); }
 .access-copy-row {
@@ -3433,6 +3462,9 @@ button.overview-day:focus-visible { outline: 1px solid var(--accent); }
     text-align: start;
   }
   .dialog-fields .segp { flex-wrap: wrap; }
+  /* 模型列表工具条：搜索框单独一行，两个按钮才不会被挤出框外。 */
+  .mlistbox-tool { flex-wrap: wrap; }
+  .mlistbox-tool .search-box { flex-basis: 100%; }
   /* 四个添加方式放不进标题行：单独占一行，标题和关闭按钮留在第一行。 */
   #addProviderDialog .dialog-head { flex-wrap: wrap; }
   #addProviderDialog .dialog-head-actions { order: 1; flex-basis: 100%; margin-inline-start: 0; }
